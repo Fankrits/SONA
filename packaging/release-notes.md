@@ -21,6 +21,6 @@ controls.
   Music control needs `playerctl`.
 
 The Windows and Linux programs need a 64-bit CPU from about 2013 or later (x86-64-v3).
-Music control on Windows and macOS has not been tried on a real desktop yet.
+Music control on Windows has not been tried on a real desktop yet.
 
 Checksums are in `SHA256SUMS.txt`.
