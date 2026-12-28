@@ -1,5 +1,5 @@
-# Installs with the setup program, starts the app, and checks it is still running after a few
-# seconds. SHOT.png gets the screen. Meant for a throwaway machine such as a CI runner.
+# Installs with the setup program, starts the app, and checks that after a few seconds it is still
+# running and shows a window at the top of the screen. SHOT.png gets the screen. Meant for a throwaway machine such as a CI runner.
 #   packaging/windows/smoke-test.ps1 -Setup SETUP.exe -Shot SHOT.png
 param(
     [Parameter(Mandatory)][string]$Setup,
@@ -7,6 +7,38 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force (Split-Path $Shot) | Out-Null
+
+# The visible top-level windows of a process, which PowerShell cannot list by itself.
+Add-Type @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public static class ProcessWindows {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Rect { public int Left, Top, Right, Bottom; }
+
+    delegate bool Callback(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Callback callback, IntPtr data);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect rect);
+
+    public static List<Rect> Of(int process) {
+        var found = new List<Rect>();
+        EnumWindows((window, data) => {
+            int owner;
+            Rect rect;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner == process && IsWindowVisible(window) && GetWindowRect(window, out rect)) {
+                found.Add(rect);
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+}
+'@
 
 $install = Start-Process $Setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
 if ($install.ExitCode -ne 0) { throw "setup failed ($($install.ExitCode))" }
@@ -19,6 +51,11 @@ Start-Sleep -Seconds 10
 if ($app.HasExited) {
     Get-Content $out, $err
     throw "Blood Island exited with $($app.ExitCode)"
+}
+$windows = [ProcessWindows]::Of($app.Id)
+$windows | ForEach-Object { Write-Host "window: left $($_.Left) top $($_.Top) right $($_.Right) bottom $($_.Bottom)" }
+if (-not ($windows | Where-Object { $_.Top -eq 0 })) {
+    throw 'Blood Island has no window at the top of the screen'
 }
 
 # A build machine may have no desktop to capture, which is not the app's fault.

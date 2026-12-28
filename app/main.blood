@@ -3,6 +3,8 @@ namespace island
 
 priv const TICK_MS: i64 = 200
 priv const FRAME_MS: i64 = 33
+/// How long the window keeps its open size at startup on macOS, while it is being placed.
+priv const PLACE_NS: u64 = 1_000_000_000
 
 priv fn read_now() -> island.Now needs { std.sys.Clock } {
     let mono_ns = std.perf.now_ns()
@@ -59,6 +61,9 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
     }
     let saved = settings
     let state = island.State { now: island.read_now(), settings }
+    // macOS refuses to move a window as small as the closed island up under the menu bar. It
+    // accepts the open-sized one, and shrinking that afterwards keeps its top edge.
+    if std.os.target() is .MacOs { state.presence.settles_ns = state.now.mono_ns + PLACE_NS }
     let assets = island.Assets.new()
     let screen: Option<island.core.Screen> = .None
     let quit = false

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs the app from the disk image, opens it, and checks that after a few seconds it is still
-# running and shows a window. SHOT.png gets the screen. Meant for a throwaway machine such as a CI
+# running and shows a window at the top of the screen. SHOT.png gets the screen. Meant for a throwaway machine such as a CI
 # runner.
 #   packaging/macos/smoke-test.sh IMAGE.dmg SHOT.png
 set -euo pipefail
@@ -21,9 +21,10 @@ if ! pid=$(pgrep -x blood-island); then
     exit 1
 fi
 windows=$(swift "$(dirname "$0")/list-windows.swift" "$pid")
-if [ -z "$windows" ]; then
+# The second column is the distance from the top of the screen.
+if ! awk '$2 == 0 { found = 1 } END { exit !found }' <<<"$windows"; then
     cat "$log"
-    echo "Blood Island shows no window" >&2
+    echo "Blood Island has no window at the top of the screen: ${windows:-none}" >&2
     exit 1
 fi
 screencapture -x "$shot" || echo "could not capture the screen" >&2
