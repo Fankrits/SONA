@@ -31,7 +31,7 @@ Desktop only.
 | Linux (X11) | Any MPRIS player, through `playerctl` (install it) | Yes, on a virtual display with a stand-in player. The `.deb` and AppImage were installed and started on a clean Ubuntu 24.04 |
 | Linux (Wayland) | Same as X11 | No. Blood cannot yet pin the window to the top, so the compositor places it |
 | Windows 10/11 | Windows media controls, through Windows PowerShell | No. Blood's Windows support is experimental. The code compiles to LLVM IR and the helper script parses |
-| macOS 15+ (Apple Silicon) | Spotify and Apple Music only, through AppleScript | No. The code compiles to LLVM IR. The helper's shell logic runs under bash 3.2 with a stand-in `osascript` |
+| macOS 15+ (Apple Silicon) | Anything macOS shows as Now Playing, browsers included, through [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) | On a CircleCI Mac with a stand-in player. Not on a Mac with a camera notch |
 
 Linux notes:
 
@@ -42,7 +42,13 @@ Linux notes:
 - On Ubuntu 22.04 without a GPU driver, as in some virtual machines, the island stays black: the
   software renderer there cannot draw into a transparent window. Newer releases are fine.
 
-macOS asks once for permission to control the music app.
+macOS notes:
+
+- On a Mac with a camera notch the closed island is wider than the notch, with the cover on one side and the
+  equalizer on the other.
+- Apple offers no public way to read Now Playing, so a later macOS could close the door the adapter uses.
+  A program built from source, without the app bundle, asks Spotify and Apple Music through AppleScript
+  instead, for which macOS asks permission once.
 
 ## Build from source
 
@@ -114,12 +120,14 @@ core/                  pure logic, no UI or OS access
 media/                 now-playing helpers
   bridge.blood         starts the helper, reads reports, sends commands
   linux.blood          playerctl script
-  macos.blood          AppleScript script
+  macos.blood          Now Playing script
   windows.blood        PowerShell script
 app/                   the desktop program
   res/                 Windows icon
   main.blood           window, clocks, event loop
   model.blood          state, messages, update
+  pin.blood            keeps the window centred on macOS
+  native/              the C and Objective-C behind it
   store.blood          where the settings file lives
   assets.blood         icon and cover textures
   icons.blood          icon outlines
@@ -136,7 +144,7 @@ app/                   the desktop program
 packaging/             release packages
   icon/                app icon (SVG, and a PNG for macOS)
   linux/               build dependencies, .deb/.rpm/Arch/AppImage, smoke test
-  macos/               Info.plist, .dmg, smoke test
+  macos/               Info.plist, media adapter, .dmg, smoke test
   windows/             toolchain setup, build, installer, portable zip, smoke test
   ci/                  toolchain download, version, licence notices, publishing
 .circleci/config.yml   the release pipeline

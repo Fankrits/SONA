@@ -5,6 +5,8 @@ namespace island.view
 priv fn collapsed(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, fade: ui.StyleId) {
     let music = s.media.playback == .Playing || s.media.playback == .Paused
     let timing = !(s.timer.phase is .Idle)
+    // Nothing shows behind a camera notch, so the clock moves beside it.
+    let split = island.core.hides_center(s.settings.shape, s.cutout)
     let icon: island.Icon = if s.timer.phase is .Done { .Bell } else { .Timer }
     v.col("collapsed", ui.Box { h: .Fill, justify: .Center, style: fade }) { mut v =>
         v.row("readout", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
@@ -13,12 +15,13 @@ priv fn collapsed(s: island.State, assets: island.Assets, mut v: ui.View<island.
             } else if timing {
                 glyph(mut v, assets, "timer-icon", icon, 15.0, 1.0)
             }
-            v.space()
+            if !split { v.space() }
             if !music && !timing {
                 let face = type_style(mut v, 13.0, ui.FACE_SEMIBOLD, island.BRIGHT)
                 v.text("clock", island.core.clock_text(s.now.hour, s.now.minute), face)
-                v.space()
+                if !split { v.space() }
             }
+            if split { v.space() }
             if timing {
                 if music { glyph(mut v, assets, "timer-icon", icon, 12.0, island.ICON_DIM) }
                 let face = type_style(mut v, 13.0, ui.FACE_TABULAR_MONO, island.BRIGHT)

@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Puts the built macOS program into "Blood Island.app" on a disk image.
-#   packaging/macos/package.sh BINARY VERSION NOTICES OUTDIR
-# NOTICES is the directory packaging/ci/notices.sh wrote.
+#   packaging/macos/package.sh BINARY VERSION NOTICES ADAPTER OUTDIR
+# NOTICES is the directory packaging/ci/notices.sh wrote, ADAPTER the one build-adapter.sh wrote.
 set -euo pipefail
 umask 022 # installed files must not be group or world writable
 
-usage="usage: package.sh BINARY VERSION NOTICES OUTDIR"
+usage="usage: package.sh BINARY VERSION NOTICES ADAPTER OUTDIR"
 binary=${1:?$usage}
 version=${2:?$usage}
 notices=$(cd "${3:?$usage}" && pwd)
-out=$(mkdir -p "${4:?$usage}" && cd "$4" && pwd)
+adapter=$(cd "${4:?$usage}" && pwd)
+out=$(mkdir -p "${5:?$usage}" && cd "$5" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
@@ -27,6 +28,9 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$binary" "$app/Contents/MacOS/blood-island"
 sed "s/@VERSION@/$version/g" "$here/Info.plist" >"$app/Contents/Info.plist"
 install -m 644 "$notices"/* "$app/Contents/Resources/"
+install -m 644 "$adapter/mediaremote-adapter.pl" "$app/Contents/Resources/"
+mkdir "$app/Contents/Frameworks"
+cp -R "$adapter/MediaRemoteAdapter.framework" "$app/Contents/Frameworks/"
 
 iconset=$work/AppIcon.iconset
 mkdir "$iconset"
@@ -39,6 +43,7 @@ iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$iconset"
 
 # An ad-hoc signature. Without an Apple Developer ID the app cannot be notarised, so the first
 # launch needs "Open Anyway" in System Settings (see the README).
+codesign --force --sign - "$app/Contents/Frameworks/MediaRemoteAdapter.framework"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 

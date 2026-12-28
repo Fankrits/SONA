@@ -8,7 +8,7 @@ priv const QUARTER_TURN: f32 = 1.5707964
 pub fn draw(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     let open = s.presence.open
     let t = v.spring("open", if open { 1.0 } else { 0.0 }, motion.MORPH)
-    let sil = island.core.morph(s.settings.shape, t)
+    let sil = island.core.morph(s.settings.shape, s.cutout, t)
     v.col("island", ui.Box { h: .Fill, align: .Center }) { mut v =>
         v.row("silhouette", ui.Box { w: .Hug }) { mut v =>
             ear(mut v, "ear-left", sil.ear, true)

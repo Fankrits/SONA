@@ -1,0 +1,8 @@
+/// Keeps the window hanging centred from the top of the display. Only macOS needs it: there
+/// a resize keeps the window's left edge, and Blood UI cannot move a window that lies inside
+/// the menu bar. Elsewhere the call does nothing.
+namespace island
+
+pub extern service Pin {
+    fn pin_top(inset: f32) = "blood_island_pin_top";
+}

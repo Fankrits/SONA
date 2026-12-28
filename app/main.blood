@@ -3,8 +3,6 @@ namespace island
 
 priv const TICK_MS: i64 = 200
 priv const FRAME_MS: i64 = 33
-/// How long the window keeps its open size at startup on macOS, while it is being placed.
-priv const PLACE_NS: u64 = 1_000_000_000
 
 priv fn read_now() -> island.Now needs { std.sys.Clock } {
     let mono_ns = std.perf.now_ns()
@@ -21,7 +19,15 @@ priv fn screen_of(d: ui.DisplayMetrics) -> island.core.Screen {
     let top_left = d.top_left_origin()
     let f = d.frame_rect()
     let u = d.visible_rect()
+    let ears = d.aux_top_left_w + d.aux_top_right_w
+    let notch_h = std.simd.f32x4.to_array(d.safe_insets)[1u64]
+    let cutout = if d.has_notch() && ears > 0.0 && ears < f.w {
+        island.core.Cutout { w: f.w - ears, h: notch_h }
+    } else {
+        island.core.Cutout {}
+    }
     island.core.Screen {
+        cutout
         frame: island.core.Area { x: f.x, y: f.y, w: f.w, h: f.h, top_left }
         usable: island.core.Area { x: u.x, y: u.y, w: u.w, h: u.h, top_left }
     }
@@ -29,7 +35,7 @@ priv fn screen_of(d: ui.DisplayMetrics) -> island.core.Screen {
 
 /// An overlay window: no frame, above menu bars and other windows, never taking focus.
 priv fn window_spec(s: island.State, screen: Option<island.core.Screen>) -> ui.app.WindowSpec {
-    let size = island.core.window_extent(s.settings.shape, s.presence.needs_room(s.now.mono_ns))
+    let size = island.core.window_extent(s.settings.shape, s.cutout, s.presence.needs_room(s.now.mono_ns))
     let origin: Option<ui.app.Point> = match screen {
         .Some(sc) => {
             let p = island.core.window_origin(s.settings.shape, sc, size)
@@ -52,7 +58,7 @@ priv fn sync_media(mut state: island.State, mut bridge: island.media.Bridge) {
 }
 
 priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, ui.WindowHost, island.Pin } {
     let runner = ui.app.Runner.open<ui.app.Main, island.Msg>()
     defer runner.close()
     let settings = match path {
@@ -61,9 +67,6 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
     }
     let saved = settings
     let state = island.State { now: island.read_now(), settings }
-    // macOS refuses to move a window as small as the closed island up under the menu bar. It
-    // accepts the open-sized one, and shrinking that afterwards keeps its top edge.
-    if std.os.target() is .MacOs { state.presence.settles_ns = state.now.mono_ns + PLACE_NS }
     let assets = island.Assets.new()
     let screen: Option<island.core.Screen> = .None
     let quit = false
@@ -87,12 +90,15 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
         let _ = runner.with_window(ui.app.MAIN) { mut w =>
             if screen is .None {
                 if ui.Window.window_display(w) is .Some(d) {
-                    screen = .Some(island.screen_of(d))
+                    let found = island.screen_of(d)
+                    state.cutout = found.cutout
+                    screen = .Some(found)
                     assets.load_icons(mut w, d.scale)
                 }
             }
             assets.show_cover(mut w, state.media)
         }
+        if screen is .Some(sc) { island.Pin.pin_top(island.core.top_inset(state.settings.shape, sc)) }
         if state.settings != saved {
             saved = state.settings
             if path is .Some(p) {
@@ -108,7 +114,7 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide {
         std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio,
-        ui.WindowHost,
+        ui.WindowHost, island.Pin,
     } {
         let path = island.settings_path()
         let bridge = island.media.Bridge.start()?

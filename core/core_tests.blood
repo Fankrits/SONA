@@ -65,20 +65,39 @@ test "only the island's shape counts as hovering it, not the room around it" {
 }
 
 test "the body morphs from closed to open" {
-    assert morph(.Notch, 0.0) == CLOSED_NOTCH
-    assert morph(.Notch, 1.0) == OPEN_NOTCH
-    assert morph(.Pill, 0.0) == CLOSED_PILL
-    assert morph(.Pill, 1.0) == OPEN_PILL
-    let half = morph(.Notch, 0.5)
+    assert morph(.Notch, Cutout {}, 0.0) == CLOSED_NOTCH
+    assert morph(.Notch, Cutout {}, 1.0) == OPEN_NOTCH
+    assert morph(.Pill, Cutout {}, 0.0) == CLOSED_PILL
+    assert morph(.Pill, Cutout {}, 1.0) == OPEN_PILL
+    let half = morph(.Notch, Cutout {}, 0.5)
     assert half.w == 320.0 && half.h == 110.0
     // A spring that dips below zero must not shrink the island past its closed size.
-    assert morph(.Notch, -0.2) == CLOSED_NOTCH
+    assert morph(.Notch, Cutout {}, -0.2) == CLOSED_NOTCH
 }
 
 test "the window hugs the closed island and leaves shadow room when open" {
-    assert window_extent(.Notch, false) == Extent { w: 212.0, h: 32.0 }
-    assert window_extent(.Notch, true) == Extent { w: 516.0, h: 212.0 }
-    assert window_extent(.Pill, false) == Extent { w: 200.0, h: 34.0 }
+    assert window_extent(.Notch, Cutout {}, false) == Extent { w: 212.0, h: 32.0 }
+    assert window_extent(.Notch, Cutout {}, true) == Extent { w: 516.0, h: 212.0 }
+    assert window_extent(.Pill, Cutout {}, false) == Extent { w: 200.0, h: 34.0 }
+}
+
+test "a camera notch widens the closed notch but not the pill" {
+    let cutout = Cutout { w: 185.0, h: 37.0 }
+    let s = closed(.Notch, cutout)
+    assert s.w == 185.0 + 2.0 * WING && s.h == 37.0
+    assert closed(.Pill, cutout) == CLOSED_PILL
+    assert hides_center(.Notch, cutout) && !hides_center(.Pill, cutout)
+    assert !hides_center(.Notch, Cutout {})
+}
+
+test "a pill hangs below the menu bar and a notch does not" {
+    // macOS counts y upward: a 24 point menu bar leaves the usable area ending below the top.
+    let screen = Screen {
+        frame: Area { x: 0.0, y: 0.0, w: 1440.0, h: 900.0, top_left: false }
+        usable: Area { x: 0.0, y: 0.0, w: 1440.0, h: 876.0, top_left: false }
+    }
+    assert top_inset(.Notch, screen) == 0.0
+    assert top_inset(.Pill, screen) == 24.0 + PILL_GAP
 }
 
 test "the window keeps its room until a closing island has settled" {

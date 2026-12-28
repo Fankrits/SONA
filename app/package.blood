@@ -5,7 +5,12 @@ Package {
     version: "0.1.0"
     entry: "island.main"
     // The Windows program is a desktop app, without a console window of its own.
-    ffi: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
+    ffi: Ffi {
+        symbols: ["blood_island_*"]
+        macos: Link { c_sources: ["native/pin_mac.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit"] }
+        linux: Link { c_sources: ["native/pin_stub.c"] }
+        windows: Link { c_sources: ["native/pin_stub.c"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    }
     windows: Windows {
         icon: "res/blood-island.ico"
         product: "Blood Island"

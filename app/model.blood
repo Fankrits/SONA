@@ -43,6 +43,8 @@ pub struct State {
     /// While the seek bar is dragged, reports must not move it.
     pub scrubbing: bool = false
     pub settings: island.core.Settings = island.core.Settings {}
+    /// The camera notch of the display the island is on.
+    pub cutout: island.core.Cutout = island.core.Cutout {}
     /// A media command waiting for the event loop to hand it to the helper.
     pub outbox: Option<island.core.MediaCommand> = .None
 }

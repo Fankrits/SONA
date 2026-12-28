@@ -113,12 +113,11 @@ jobs:
             version=$(bash packaging/ci/version.sh)
             blood build island.main -o dist/bin/blood-island
             bash packaging/ci/notices.sh dist/notices
-            bash packaging/macos/package.sh dist/bin/blood-island "$version" dist/notices dist/packages
+            bash packaging/macos/build-adapter.sh dist/adapter
+            bash packaging/macos/package.sh dist/bin/blood-island "$version" dist/notices dist/adapter dist/packages
       - run:
           name: Install and run the app
-          command: |
-            mkdir -p dist/screenshots
-            bash packaging/macos/smoke-test.sh dist/packages/*.dmg dist/screenshots/macos.png
+          command: bash packaging/macos/smoke-test.sh dist/packages/*.dmg dist/screenshots
       - store-packages
 
   windows:

@@ -21,13 +21,34 @@ pub const OPEN_NOTCH: island.core.Silhouette = island.core.Silhouette { w: 440.0
 pub const CLOSED_PILL: island.core.Silhouette = island.core.Silhouette { w: 200.0, h: 34.0, top: 17.0, bottom: 17.0 }
 pub const OPEN_PILL: island.core.Silhouette = island.core.Silhouette { w: 440.0, h: 188.0, top: 30.0, bottom: 30.0 }
 
+/// The camera notch at the top of a display, or all zero where there is none.
+@derive(Copy, Eq, Show)
+pub struct Cutout {
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+/// Width of the closed island on each side of a camera notch.
+pub const WING: f32 = 64.0
+
+/// Whether the middle of the closed island is behind the camera notch.
+pub fn hides_center(shape: island.core.Shape, cutout: island.core.Cutout) -> bool {
+    shape == .Notch && cutout.w > 0.0
+}
+
 /// Space between a pill and the top of the usable screen area.
 pub const PILL_GAP: f32 = 8.0
 /// Room around the open island for its shadow and the spring's overshoot.
 pub const SHADOW_MARGIN: f32 = 24.0
 
-pub fn closed(shape: island.core.Shape) -> island.core.Silhouette {
+pub fn closed(shape: island.core.Shape, cutout: island.core.Cutout) -> island.core.Silhouette {
     match shape {
+        .Notch if island.core.hides_center(shape, cutout) => island.core.Silhouette {
+            w: cutout.w + 2.0 * island.core.WING
+            h: std.f32.max(cutout.h, island.core.CLOSED_NOTCH.h)
+            ear: island.core.CLOSED_NOTCH.ear
+            bottom: island.core.CLOSED_NOTCH.bottom
+        }
         .Notch => island.core.CLOSED_NOTCH
         .Pill => island.core.CLOSED_PILL
     }
@@ -41,8 +62,8 @@ pub fn opened(shape: island.core.Shape) -> island.core.Silhouette {
 }
 
 /// The body part way from closed (`t` = 0) to open (`t` = 1). `t` may overshoot 1 a little.
-pub fn morph(shape: island.core.Shape, t: f32) -> island.core.Silhouette {
-    let a = island.core.closed(shape)
+pub fn morph(shape: island.core.Shape, cutout: island.core.Cutout, t: f32) -> island.core.Silhouette {
+    let a = island.core.closed(shape, cutout)
     let b = island.core.opened(shape)
     // A spring can dip below zero on the way closed.
     let k = std.f32.max(t, 0.0)
@@ -74,7 +95,7 @@ pub struct Extent {
 
 /// Size of the native window: exactly the island while closed, so it blocks no clicks around
 /// it, with shadow room while open.
-pub fn window_extent(shape: island.core.Shape, roomy: bool) -> island.core.Extent {
+pub fn window_extent(shape: island.core.Shape, cutout: island.core.Cutout, roomy: bool) -> island.core.Extent {
     if roomy {
         let s = island.core.opened(shape)
         island.core.Extent {
@@ -82,7 +103,7 @@ pub fn window_extent(shape: island.core.Shape, roomy: bool) -> island.core.Exten
             h: s.h + island.core.SHADOW_MARGIN
         }
     } else {
-        let s = island.core.closed(shape)
+        let s = island.core.closed(shape, cutout)
         island.core.Extent { w: s.outer_width(), h: s.h }
     }
 }
@@ -123,6 +144,7 @@ pub struct Area {
 pub struct Screen {
     pub frame: island.core.Area
     pub usable: island.core.Area
+    pub cutout: island.core.Cutout = island.core.Cutout {}
 }
 
 @derive(Copy, Eq, Show)
@@ -148,6 +170,21 @@ pub fn window_origin(shape: island.core.Shape, screen: island.core.Screen, size:
             let p = island.core.top_center(screen.usable, size)
             let down = if screen.usable.top_left { island.core.PILL_GAP } else { -island.core.PILL_GAP }
             island.core.Position { x: p.x, y: p.y + down }
+        }
+    }
+}
+
+/// How far below the top of the display the window hangs.
+pub fn top_inset(shape: island.core.Shape, screen: island.core.Screen) -> f32 {
+    match shape {
+        .Notch => 0.0
+        .Pill => {
+            let bar = if screen.usable.top_left {
+                screen.usable.y - screen.frame.y
+            } else {
+                screen.frame.y + screen.frame.h - (screen.usable.y + screen.usable.h)
+            }
+            bar + island.core.PILL_GAP
         }
     }
 }
