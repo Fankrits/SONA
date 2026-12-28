@@ -1,0 +1,27 @@
+/// Colours and sizes the views share, in one place.
+///
+/// Everything sits on black, so fills and text are opaque greys. A see-through white would be
+/// blended in linear light and look far brighter than its alpha suggests.
+namespace island
+
+pub fn gray(level: u8) -> ui.Color { ui.Color.srgb(level, level, level, 1.0) }
+
+pub fn rgb(c: island.core.Rgb) -> ui.Color { ui.Color.srgb(c.r, c.g, c.b, 1.0) }
+
+// Greys, from text down to the faintest fill.
+pub const BRIGHT: u8 = 0xff
+pub const SECONDARY: u8 = 0x98
+pub const PRESSED: u8 = 0x4c
+pub const TRACK: u8 = 0x3c
+pub const SELECTED: u8 = 0x36
+pub const BORDER: u8 = 0x30
+pub const HOVER: u8 = 0x28
+pub const TILE: u8 = 0x1e
+
+// Icons are white images dimmed by opacity, which is linear: these look like the greys above.
+pub const ICON_DIM: f32 = 0.31
+pub const ICON_FAINT: f32 = 0.16
+
+// Cover art sides in points, closed and open.
+pub const COVER_SMALL: f32 = 20.0
+pub const COVER_LARGE: f32 = 100.0

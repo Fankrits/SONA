@@ -1,0 +1,128 @@
+/// The small controls the tabs share.
+namespace island.view
+
+/// Text of `size` points in `face`, in the grey `shade`.
+priv fn type_style(mut v: ui.View<island.Msg>, size: f32, face: u8, shade: u8) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(island.gray(shade)) })
+}
+
+/// An icon of `side` points at `alpha`.
+priv fn glyph(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, icon: island.Icon, side: f32, alpha: f32) {
+    let ink = v.style(ui.Style { opacity: alpha })
+    v.image_styled(key, ui.Size { w: side, h: side }, assets.icon(icon), ink)
+}
+
+/// How a round icon button looks.
+@derive(Copy)
+pub struct Button {
+    pub side: f32 = 30.0
+    pub glyph: f32 = 16.0
+    /// Grey of the circle behind the icon at rest; 0 draws none.
+    pub fill: u8 = 0
+    /// Opacity of the icon.
+    pub ink: f32 = 1.0
+}
+
+/// A capsule or circle that lightens under the pointer. A `fill` of 0 is see-through at rest.
+priv fn pressable(fill: u8, pad: ui.Insets) -> ui.Style {
+    ui.Style {
+        bg: if fill > 0 { .Some(island.gray(fill)) } else { .None }
+        hover_bg: .Some(island.gray(if fill > 0 { fill + 0x10 } else { island.HOVER }))
+        pressed_bg: .Some(island.gray(island.PRESSED))
+        corners: .Capsule
+        pad
+    }
+}
+
+/// A round button showing only an icon; `label` names it for screen readers.
+priv fn icon_button(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, label: str, icon: island.Icon, look: island.view.Button, msg: island.Msg) {
+    let style = v.style(pressable(look.fill, ui.Insets.zero()))
+    let size = ui.Box { w: .Fixed { pt: look.side }, h: .Fixed { pt: look.side }, align: .Center, justify: .Center, style }
+    v.col(key, size) { mut v => glyph(mut v, assets, "glyph", icon, look.glyph, look.ink) }
+    v.on_click(msg)
+    v.describe_click_label(label)
+}
+
+/// A capsule button with words, and an icon before them when one is given.
+priv fn chip(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, label: str, icon: Option<island.Icon>, fill: u8, msg: island.Msg) {
+    let style = v.style(pressable(fill, ui.Insets.xy(16.0, 6.0)))
+    v.row(key, ui.Box { w: .Hug, gap: 6.0, align: .Center, style }) { mut v =>
+        if icon is .Some(which) { glyph(mut v, assets, "glyph", which, 13.0, 1.0) }
+        let words = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.BRIGHT)
+        v.text("label", label, words)
+    }
+    v.on_click(msg)
+    v.describe_click_label(label)
+}
+
+/// Cover art `side` points square, or a note on a grey tile without one.
+priv fn artwork(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, image: ui.ImageId, side: f32, radius: f32) {
+    let tile = v.style(ui.Style { bg: .Some(island.gray(island.TILE)), radius, clip_children: true })
+    let size = ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: tile }
+    v.col(key, size) { mut v =>
+        if image.is_none() {
+            glyph(mut v, assets, "note", .Note, side * 0.5, island.ICON_FAINT)
+        } else {
+            v.image("cover", ui.Size { w: side, h: side }, image)
+        }
+    }
+}
+
+/// Four bars that bounce while music plays and rest low while it is paused.
+priv fn equalizer(mut v: ui.View<island.Msg>, key: str, ink: ui.Color, playing: bool) {
+    v.canvas(key, ui.Size { w: 18.0, h: 14.0 }) { mut c, time =>
+        for bar in 0..island.core.EQUALIZER_BARS {
+            let level = if playing { island.core.bar_level(bar, time.ns) } else { 0.25 }
+            let x = 2.1 + bar.to_f32() * 4.6
+            let top = ui.canvas.Pt.new(x, 7.0 - 5.6 * level)
+            let bottom = ui.canvas.Pt.new(x, 7.0 + 5.6 * level)
+            c.line(top, bottom, ui.canvas.StrokeStyle { width: 2.6, ink, caps: ui.CAP_ROUND })
+        }
+    }
+}
+
+/// A rail filled to `ratio`, with a round knob when it can be dragged. Call inside a stack.
+priv fn track(mut v: ui.View<island.Msg>, ratio: f32, width: f32, ink: ui.Color, knob: bool) {
+    let filled = width * unit(ratio)
+    v.row("rail-row", ui.Box { h: .Fill, align: .Center }) { mut v =>
+        let rail = v.style(ui.Style { bg: .Some(island.gray(island.TRACK)), corners: .Capsule, clip_children: true })
+        v.row("rail", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 4.0 }, style: rail }) { mut v =>
+            let fill = v.style(ui.Style { bg: .Some(ink), corners: .Capsule })
+            v.rect("fill", ui.Box { w: .Fixed { pt: filled }, h: .Fill, style: fill })
+        }
+    }
+    if knob {
+        let left = (width - 10.0) * unit(ratio)
+        let inset = ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 }
+        v.row("knob-row", ui.Box { h: .Fill, align: .Center, pad: inset }) { mut v =>
+            let dot = v.style(ui.Style { bg: .Some(island.gray(island.BRIGHT)), corners: .Circle })
+            v.rect("knob", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: dot })
+        }
+    }
+}
+
+/// A rail that only shows how much is left.
+priv fn progress(mut v: ui.View<island.Msg>, key: str, ratio: f32, width: f32, ink: ui.Color) {
+    v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 8.0 } }) { mut v =>
+        track(mut v, ratio, width, ink, false)
+    }
+}
+
+/// A rail that a press or drag moves, as long as the track's length is known.
+priv fn seek_bar(mut v: ui.View<island.Msg>, key: str, ratio: f32, width: f32, ink: ui.Color, duration_ms: u64) {
+    v.stack(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 16.0 } }) { mut v =>
+        track(mut v, ratio, width, ink, duration_ms > 0)
+        if duration_ms == 0 { return }
+        // On top of the drawing, so the pointer lands here.
+        v.rect("grab", ui.Box { h: .Fill })
+        v.on_drag { ev: ui.DragEvent =>
+            let ms = island.seek_position(ev.ratio_x(), duration_ms)
+            match ev.kind {
+                .Start | .Move => .Some(.Scrub(ms))
+                .End => .Some(.Seek(ms))
+                .Cancel => .Some(.ScrubCancel)
+            }
+        }
+        v.describe_range(unit(ratio), 0.0, 1.0, false, true)
+    }
+}

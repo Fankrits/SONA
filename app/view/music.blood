@@ -1,0 +1,71 @@
+/// The music tab: cover, track, seek bar and transport.
+namespace island.view
+
+priv const SEEK_WIDTH: f32 = 204.0
+priv const TIME_WIDTH: f32 = 34.0
+
+priv fn music(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    match s.media.playback {
+        .Playing | .Paused => player(s, assets, mut v)
+        .Stopped => notice(mut v, assets, "Nothing playing", "Start something in your music player")
+        .Unavailable => notice(mut v, assets, "Media controls unavailable", s.media.title)
+    }
+}
+
+priv fn player(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    v.row("player", ui.Box { h: .Fill, gap: 16.0, align: .Center }) { mut v =>
+        artwork(mut v, assets, "art", assets.cover, island.COVER_LARGE, 14.0)
+        v.col("details", ui.Box { gap: 4.0 }) { mut v =>
+            let title = type_style(mut v, 16.0, ui.FACE_SEMIBOLD, island.BRIGHT)
+            let artist = type_style(mut v, 13.0, ui.FACE_REGULAR, island.SECONDARY)
+            v.text("title", island.core.ellipsize(s.media.title, 30), title)
+            v.text("artist", island.core.ellipsize(s.media.artist, 36), artist)
+            seek_row(s, assets, mut v)
+            transport(assets, mut v, s.media.playback == .Playing)
+        }
+    }
+}
+
+priv fn seek_row(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let duration = s.media.duration_ms
+    let position = if s.scrubbing {
+        s.media.position_ms
+    } else {
+        island.core.position_at(s.media, s.media_ns, s.now.mono_ns)
+    }
+    let ratio = if duration > 0 { position.to_f32() / duration.to_f32() } else { 0.0 }
+    let total: str = if duration > 0 { island.core.track_time(duration) } else { "--:--" }
+    v.row("seek-row", ui.Box { h: .Fixed { pt: 18.0 }, gap: 8.0, align: .Center }) { mut v =>
+        let time = type_style(mut v, 11.0, ui.FACE_TABULAR_MONO, island.SECONDARY)
+        v.col("elapsed-box", ui.Box { w: .Fixed { pt: TIME_WIDTH }, align: .End }) { mut v =>
+            v.text("elapsed", island.core.track_time(position), time)
+        }
+        seek_bar(mut v, "seek", ratio, SEEK_WIDTH, island.rgb(assets.accent), duration)
+        v.col("total-box", ui.Box { w: .Fixed { pt: TIME_WIDTH } }) { mut v => v.text("total", total, time) }
+    }
+}
+
+priv fn transport(assets: island.Assets, mut v: ui.View<island.Msg>, playing: bool) {
+    let side = island.view.Button { side: 30.0, glyph: 18.0 }
+    let main = island.view.Button { side: 34.0, glyph: 20.0, fill: island.HOVER }
+    let toggle: island.Icon = if playing { .Pause } else { .Play }
+    let name: str = if playing { "Pause" } else { "Play" }
+    v.row("transport", ui.Box { h: .Fixed { pt: 34.0 }, gap: 18.0, align: .Center, justify: .Center }) { mut v =>
+        icon_button(mut v, assets, "prev", "Previous track", .SkipBack, side, .Media(.Previous))
+        icon_button(mut v, assets, "play", name, toggle, main, .Media(.Toggle))
+        icon_button(mut v, assets, "next", "Next track", .SkipForward, side, .Media(.Next))
+    }
+}
+
+/// Shown in place of the player when there is no track to show.
+priv fn notice(mut v: ui.View<island.Msg>, assets: island.Assets, heading: str, detail: str) {
+    v.row("notice", ui.Box { h: .Fill, gap: 16.0, align: .Center }) { mut v =>
+        artwork(mut v, assets, "art", ui.ImageId.none(), island.COVER_LARGE, 14.0)
+        v.col("words", ui.Box { gap: 4.0 }) { mut v =>
+            let title = type_style(mut v, 16.0, ui.FACE_SEMIBOLD, island.BRIGHT)
+            let small = type_style(mut v, 12.0, ui.FACE_REGULAR, island.SECONDARY)
+            v.text("heading", heading, title)
+            v.text("detail", island.core.ellipsize(detail, 44), small)
+        }
+    }
+}

@@ -1,0 +1,67 @@
+/// Linux helper: MPRIS players through `playerctl`, with `curl` for covers kept on a server.
+namespace island.media
+
+pub const LINUX_SCRIPT: str = r#"
+tab=$(printf '\t')
+sep=$(printf '\037')
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/blood-island
+if ! command -v playerctl >/dev/null 2>&1; then
+    printf 'error\tInstall playerctl to control music\t\t0\t0\t\n'
+    exit 0
+fi
+
+# MPRIS counts in microseconds. Anything else becomes 0.
+to_ms() {
+    case $1 in
+        ''|*[!0-9]*) printf 0 ;;
+        *) printf '%s' "$(($1 / 1000))" ;;
+    esac
+}
+
+# The cover as a local file, or nothing. A cover on a server is downloaded once, in the
+# background, so a slow network never delays the reports.
+art_path() {
+    case $1 in
+        file://*)
+            encoded=${1#file://}
+            file=$(printf '%b' "${encoded//%/\\x}")
+            [ -f "$file" ] && printf '%s' "$file" ;;
+        http://*|https://*)
+            file=$cache/art-$(printf '%s' "$1" | cksum | cut -d ' ' -f 1)
+            if [ -f "$file" ]; then
+                printf '%s' "$file"
+            elif [ ! -f "$file.part" ] && command -v curl >/dev/null 2>&1; then
+                mkdir -p "$cache" && rm -f "$cache"/art-* && : > "$file.part"
+                { curl -sfL --max-time 10 -o "$file.part" "$1" && mv "$file.part" "$file" ||
+                    rm -f "$file.part"; } >/dev/null 2>&1 &
+            fi ;;
+    esac
+}
+
+format="{{lc(status)}}$sep{{title}}$sep{{artist}}$sep{{position}}$sep{{mpris:length}}$sep{{mpris:artUrl}}"
+while true; do
+    found=$(playerctl metadata --format "$format" 2>/dev/null)
+    if [ -n "$found" ]; then
+        found=${found//$tab/ }
+        found=${found//$'\n'/ }
+        IFS=$sep read -r status title artist position length art <<< "$found"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$status" "$title" "$artist" \
+            "$(to_ms "$position")" "$(to_ms "$length")" "$(art_path "$art")" || exit 0
+    else
+        printf 'stopped\t\t\t0\t0\t\n' || exit 0
+    fi
+    if IFS= read -r -t 1 cmd; then
+        case $cmd in
+            toggle) playerctl play-pause ;;
+            next) playerctl next ;;
+            prev) playerctl previous ;;
+            'seek '*)
+                ms=${cmd#seek }
+                case $ms in
+                    ''|*[!0-9]*) ;;
+                    *) playerctl position "$((ms / 1000)).$(printf '%03d' "$((ms % 1000))")" ;;
+                esac ;;
+        esac >/dev/null 2>&1
+    fi
+done
+"#

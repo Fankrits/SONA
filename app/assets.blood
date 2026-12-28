@@ -1,0 +1,83 @@
+/// Images the views draw: the icons, rasterized for this display, and the current cover.
+namespace island
+
+/// Larger cover files are ignored rather than read into memory.
+priv const COVER_MAX_BYTES: u64 = 8388608
+/// Icons are rasterized once at this size in points and scaled down when drawn.
+priv const ICON_RASTER_PT: f32 = 24.0
+
+pub struct Assets {
+    pub icons: Map<island.Icon, ui.ImageId>
+    pub cover: ui.ImageId
+    pub cover_small: ui.ImageId
+    /// The file and track `cover` was loaded for, so it is only decoded when either changes.
+    /// Some players write every cover to the same file.
+    pub cover_path: str
+    pub cover_title: str
+    pub accent: island.core.Rgb
+    pub scale: f32
+}
+
+pub fn Assets.new() -> island.Assets {
+    island.Assets {
+        icons: Map.new()
+        cover: ui.ImageId.none()
+        cover_small: ui.ImageId.none()
+        cover_path: ""
+        cover_title: ""
+        accent: island.core.DEFAULT_ACCENT
+        scale: 1.0
+    }
+}
+
+/// The image for `icon`, or none before the first window is open.
+pub fn Assets.icon(a: island.Assets, icon: island.Icon) -> ui.ImageId {
+    a.icons.lookup(icon) ?? ui.ImageId.none()
+}
+
+/// Rasterizes and uploads every icon for a display with `scale` pixels per point.
+pub fn Assets.load_icons(mut a: island.Assets, mut w: ui.Window, scale: f32) needs { ui.WindowHost } {
+    a.scale = std.f32.max(scale, 1.0)
+    let side = island.pixels(ICON_RASTER_PT, a.scale)
+    for icon in island.ALL_ICONS {
+        // The icons are built in and checked by a test; a failure would only lose that glyph.
+        let document = std.bytes.of_str(island.icon_svg(icon))
+        let .Some(surface) = (try svg.render(document.view_of(), side, side)).ok() else { continue }
+        a.icons.insert(icon, w.upload_image(surface.pixels.view_of(), surface.width, surface.height))
+    }
+}
+
+/// Shows `track`'s cover, or none when it has no readable one.
+pub fn Assets.show_cover(mut a: island.Assets, mut w: ui.Window, track: island.core.Track) needs { std.sys.Fs, ui.WindowHost } {
+    if track.art == a.cover_path && track.title == a.cover_title { return }
+    a.cover_path = track.art.clone()
+    a.cover_title = track.title.clone()
+    w.release_image(a.cover)
+    w.release_image(a.cover_small)
+    a.cover = ui.ImageId.none()
+    a.cover_small = ui.ImageId.none()
+    a.accent = island.core.DEFAULT_ACCENT
+    let .Some(art) = island.load_square(track.art) else { return }
+    a.accent = island.core.accent(art.pixels.view_of())
+    a.cover = island.upload_scaled(mut w, art, island.pixels(island.COVER_LARGE, a.scale))
+    a.cover_small = island.upload_scaled(mut w, art, island.pixels(island.COVER_SMALL, a.scale))
+}
+
+priv fn pixels(points: f32, scale: f32) -> u64 { std.f32.round(points * scale).to_u64() }
+
+/// The picture in the file at `path`, cropped to a square.
+priv fn load_square(path: str) -> Option<image.Image> needs { std.sys.Fs } {
+    if path.is_empty() { return .None }
+    let .Some(bytes) = (try std.sys.Fs.read_regular_bounded(path, COVER_MAX_BYTES)).ok() else { return .None }
+    let .Some(art) = (try image.decode(bytes.view_of(), image.Caps.default())).ok() else { return .None }
+    let w = art.w.to_u64()
+    let h = art.h.to_u64()
+    let side = std.num.min(w, h)
+    .Some(image.Image { w: side.to_u32(), h: side.to_u32(), pixels: island.core.center_square(art.pixels.view_of(), w, h) })
+}
+
+priv fn upload_scaled(mut w: ui.Window, art: image.Image, side: u64) -> ui.ImageId needs { ui.WindowHost } {
+    let size = side.to_u32()
+    let .Some(scaled) = (try image.resample(art, size, size, .Lanczos)).ok() else { return ui.ImageId.none() }
+    w.upload_image(scaled.pixels.view_of(), side, side)
+}

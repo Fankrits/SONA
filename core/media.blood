@@ -1,0 +1,90 @@
+/// Now-playing data and the line protocol shared with the per-OS media helpers.
+///
+/// Helper to app, one line per second, tab separated:
+/// `<status> <title> <artist> <position_ms> <duration_ms> <art_path>`
+/// where status is `playing`, `paused`, `stopped` or `error` (then `title` holds the message)
+/// and `art_path` is a cached cover image, or empty.
+/// App to helper: `toggle`, `next`, `prev` or `seek <ms>`.
+namespace island.core
+
+@derive(Copy, Eq, Show)
+pub enum Playback { Stopped, Paused, Playing, Unavailable }
+
+@derive(Eq, Show)
+pub struct Track {
+    pub playback: island.core.Playback = island.core.Playback.Stopped
+    pub title: str = ""
+    pub artist: str = ""
+    pub position_ms: u64 = 0
+    pub duration_ms: u64 = 0
+    pub art: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum MediaCommand {
+    Toggle
+    Next
+    Previous
+    /// Jump to this position in milliseconds.
+    Seek(u64)
+}
+
+/// The protocol line, newline included, that asks a helper to run `command`.
+pub fn command_line(command: island.core.MediaCommand) -> str {
+    match command {
+        .Toggle => "toggle\n"
+        .Next => "next\n"
+        .Previous => "prev\n"
+        .Seek(ms) => "seek ${ms}\n"
+    }
+}
+
+/// Parses one helper line. `.None` for anything that does not follow the protocol.
+pub fn parse_track(line: str) -> Option<island.core.Track> {
+    let parts = line.replace("\r", "").split("\t")
+    if parts.len() != 6 { return .None }
+    let playback: island.core.Playback = if parts[0] == "playing" {
+        .Playing
+    } else if parts[0] == "paused" {
+        .Paused
+    } else if parts[0] == "stopped" {
+        .Stopped
+    } else if parts[0] == "error" {
+        .Unavailable
+    } else {
+        return .None
+    }
+    .Some(island.core.Track {
+        playback
+        title: parts[1].clone()
+        artist: parts[2].clone()
+        position_ms: std.num.parse_u64(parts[3]) ?? 0
+        duration_ms: std.num.parse_u64(parts[4]) ?? 0
+        art: parts[5].clone()
+    })
+}
+
+/// The position now, counting on from a report received at `reported_ns` while playing.
+pub fn position_at(track: island.core.Track, reported_ns: u64, now_ns: u64) -> u64 {
+    if track.playback != .Playing || now_ns <= reported_ns { return track.position_ms }
+    let position = track.position_ms + (now_ns - reported_ns) / 1000000
+    if track.duration_ms > 0 && position > track.duration_ms { track.duration_ms } else { position }
+}
+
+/// Shortens `text` to at most `max` characters, marking a cut with `…`.
+pub fn ellipsize(text: str, max: u64) -> str {
+    let count: u64 = 0
+    let cut: u64 = 0
+    for c in text.chars() {
+        count += 1
+        if count < max { cut += island.core.utf8_len(c) }
+    }
+    if count <= max { return text.clone() }
+    let out = text[0..cut].clone()
+    out.push("…")
+    out
+}
+
+priv fn utf8_len(c: u32) -> u64 {
+    if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+}

@@ -1,0 +1,92 @@
+/// macOS helper: Spotify and Apple Music through AppleScript (Apple has no public
+/// now-playing API). macOS asks once for Automation permission.
+namespace island.media
+
+pub const MACOS_SCRIPT: str = r#"
+tab=$(printf '\t')
+sep=$(printf '\037')
+cache=$HOME/Library/Caches/blood-island
+running() { [ "$(osascript -e "application \"$1\" is running" 2>/dev/null)" = true ]; }
+
+# State, title, artist, position and length in milliseconds, then what names the cover:
+# Spotify gives its address, Music gives the track's id. Numbers are rounded to whole
+# milliseconds because AppleScript writes decimals in the user's locale.
+query() {
+    if [ "$1" = Spotify ]; then
+        length='(duration of t)'
+        cover='(artwork url of t)'
+    else
+        length='(round ((duration of t) * 1000))'
+        cover='(persistent ID of t)'
+    fi
+    osascript -e "tell application \"$1\"
+        set s to character id 31
+        set t to current track
+        return (player state as text) & s & (name of t) & s & (artist of t) & s & (round ((player position) * 1000)) & s & $length & s & $cover
+    end tell" 2>/dev/null
+}
+
+# Apple Music hands over the picture itself; this writes it to the file named.
+save_music_cover() {
+    osascript - "$1" >/dev/null 2>&1 <<'APPLESCRIPT'
+on run argv
+    tell application "Music" to set picture to raw data of artwork 1 of current track
+    set target to open for access (POSIX file (item 1 of argv)) with write permission
+    set eof target to 0
+    write picture to target
+    close access target
+end run
+APPLESCRIPT
+}
+
+art_path() {
+    [ -n "$2" ] || return 0
+    file=$cache/art-$(printf '%s' "$2" | cksum | cut -d ' ' -f 1)
+    if [ -f "$file" ]; then
+        printf '%s' "$file"
+        return 0
+    fi
+    [ -f "$file.part" ] && return 0
+    mkdir -p "$cache" && rm -f "$cache"/art-* && : > "$file.part"
+    if [ "$1" = Spotify ]; then
+        { curl -sfL --max-time 10 -o "$file.part" "$2" && mv "$file.part" "$file" ||
+            rm -f "$file.part"; } >/dev/null 2>&1 &
+    elif save_music_cover "$file.part"; then
+        mv "$file.part" "$file" && printf '%s' "$file"
+    fi
+    # A track without a cover leaves the empty .part file, so it is not asked for again.
+}
+
+while true; do
+    app=
+    if running Spotify; then app=Spotify; elif running Music; then app=Music; fi
+    found=
+    if [ -n "$app" ]; then found=$(query "$app"); fi
+    if [ -n "$found" ]; then
+        found=${found//$tab/ }
+        found=${found//$'\n'/ }
+        IFS=$sep read -r -a part <<< "$found"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "${part[0]}" "${part[1]}" "${part[2]}" \
+            "${part[3]}" "${part[4]}" "$(art_path "$app" "${part[5]}")" || exit 0
+    else
+        printf 'stopped\t\t\t0\t0\t\n' || exit 0
+    fi
+    # macOS ships bash 3.2, where a timeout and a closed pipe look alike. The report
+    # written each round is what notices that the app is gone.
+    if IFS= read -r -t 1 cmd && [ -n "$app" ]; then
+        verb=
+        case $cmd in
+            toggle) verb="playpause" ;;
+            next) verb="next track" ;;
+            prev) verb="previous track" ;;
+            'seek '*)
+                ms=${cmd#seek }
+                case $ms in
+                    ''|*[!0-9]*) ;;
+                    *) verb="set player position to ($ms / 1000)" ;;
+                esac ;;
+        esac
+        [ -n "$verb" ] && osascript -e "tell application \"$app\" to $verb" >/dev/null 2>&1
+    fi
+done
+"#

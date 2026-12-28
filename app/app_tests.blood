@@ -1,0 +1,210 @@
+namespace island
+
+const SEC: u64 = 1000000000
+
+/// The open notch's window, which is what a scene lays the views out in.
+const OPEN_W: f32 = 516.0
+const OPEN_H: f32 = 212.0
+
+priv fn open_state(tab: island.Tab) -> island.State {
+    island.State { presence: island.core.Presence { open: true }, tab }
+}
+
+/// The id of `key` inside the open island's content.
+priv fn in_content(key: str) -> ui.Id {
+    ui.key("island").child("silhouette").child("body").child("expanded").child("content").child(key)
+}
+
+/// Lays `s` out once, then activates the control at `id`.
+priv fn tap(mut s: island.State, id: ui.Id) {
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    w.input_with(mut s, .Activate { id }, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
+        island.update(mut s, msg, island.Now {})
+        move cmds
+    }
+}
+
+/// Where the node `id` lands when `s` is drawn in a window of `width` by `height`.
+priv fn rect_in(s: island.State, width: f32, height: f32, id: ui.Id) -> ui.Rect {
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(256, width, height)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let .Some(r) = w.rect_of(id) else {
+        assert false
+        return ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    }
+    r
+}
+
+priv fn body_id() -> ui.Id { ui.key("island").child("silhouette").child("body") }
+
+test "a finished timer opens the island on the timer tab" {
+    let s = State {}
+    update(mut s, .StartTimer(5), Now {})
+    update(mut s, .Tick, Now { mono_ns: 4 * SEC })
+    assert !s.presence.open
+    update(mut s, .Tick, Now { mono_ns: 5 * SEC })
+    assert s.presence.open && s.tab == .Timer && s.timer.phase is .Done
+}
+
+test "after leaving, the window stays large until the closing morph has landed" {
+    let s = State {}
+    update(mut s, .Hover(true), Now { mono_ns: SEC })
+    assert s.presence.open && s.presence.needs_room(SEC)
+    update(mut s, .Hover(false), Now { mono_ns: 2 * SEC })
+    assert !s.presence.open && s.presence.needs_room(2 * SEC)
+    assert !s.presence.needs_room(2 * SEC + close_ns())
+    assert close_ns() > SEC / 10 && close_ns() < SEC
+}
+
+test "a report does not move a seek bar that is being dragged" {
+    let s = State {}
+    report(mut s, island.core.Track { playback: .Playing, title: "t", position_ms: 1000, duration_ms: 100000 }, 0)
+    update(mut s, .Scrub(40000), Now { mono_ns: SEC })
+    report(mut s, island.core.Track { playback: .Playing, title: "t", position_ms: 2000, duration_ms: 100000 }, 2 * SEC)
+    assert s.media.position_ms == 40000 && s.outbox is .None
+    update(mut s, .Seek(50000), Now { mono_ns: 3 * SEC })
+    assert s.media.position_ms == 50000 && s.outbox is .Some(.Seek(50000))
+}
+
+test "seek positions stay inside the track" {
+    assert seek_position(0.5, 200000) == 100000
+    assert seek_position(-1.0, 200000) == 0
+}
+
+test "the closed and open bodies sit centered at the top of the window" {
+    let closed = rect_in(State {}, 212.0, 32.0, body_id())
+    assert closed.x == 6.0 && closed.y == 0.0 && closed.w == 200.0 && closed.h == 32.0
+    let open = rect_in(open_state(.Music), OPEN_W, OPEN_H, body_id())
+    assert open.x == 38.0 && open.y == 0.0 && open.w == 440.0 && open.h == 188.0
+}
+
+test "moving the pointer onto the closed island opens it" {
+    let s = State {}
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(256, 212.0, 32.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    w.input_with(mut s, ui.Input.Move { x: 106.0, y: 16.0 }, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
+        island.update(mut s, msg, island.Now {})
+        move cmds
+    }
+    assert s.presence.open
+}
+
+/// Feeds one input event through the island's views and into the model.
+priv fn feed(mut w: ui.Scene<island.Msg>, mut s: island.State, assets: island.Assets, event: ui.Input) {
+    w.input_with(mut s, event, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
+        island.update(mut s, msg, island.Now {})
+        move cmds
+    }
+}
+
+test "the island stays open when its window grows under a still pointer" {
+    let s = State {}
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(256, 212.0, 32.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    feed(mut w, mut s, assets, .Move { x: 106.0, y: 16.0 })
+    assert s.presence.open
+    // Opening resizes the window; the pointer keeps its old position until it next moves.
+    feed(mut w, mut s, assets, .Resize { width: OPEN_W, height: OPEN_H })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    // The next event of any kind delivers what the new layout noticed.
+    feed(mut w, mut s, assets, .Tick { now_ns: 1 })
+    assert s.presence.open
+    feed(mut w, mut s, assets, .Move { x: 258.0, y: 16.0 })
+    assert s.presence.open
+    // Moving into the shadow room around the island is a real leave.
+    feed(mut w, mut s, assets, .Move { x: 4.0, y: 200.0 })
+    assert !s.presence.open
+}
+
+test "clicking a preset starts the countdown" {
+    let s = open_state(.Timer)
+    tap(mut s, in_content("timer-tab").child("presets").child("p5"))
+    assert s.timer.remaining_ns(0) == 300 * SEC
+}
+
+test "the header switches tabs" {
+    let s = open_state(.Music)
+    tap(mut s, in_content("header").child("tab-settings"))
+    assert s.tab == .Settings
+}
+
+test "the settings tab switches the island's shape" {
+    let s = open_state(.Settings)
+    tap(mut s, in_content("settings-tab").child("shape-row").child("shape").child("pill"))
+    assert s.settings.shape == .Pill
+}
+
+test "the play button queues one media command" {
+    let s = open_state(.Music)
+    s.media = island.core.Track { playback: .Paused, title: "Song", duration_ms: 1000 }
+    tap(mut s, in_content("player").child("details").child("transport").child("play"))
+    assert s.outbox is .Some(.Toggle)
+}
+
+test "pressing the seek bar in the middle seeks to the middle" {
+    let s = open_state(.Music)
+    s.media = island.core.Track { playback: .Paused, title: "Song", duration_ms: 200000 }
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let grab = in_content("player").child("details").child("seek-row").child("seek").child("grab")
+    let .Some(r) = w.rect_of(grab) else {
+        assert false
+        return
+    }
+    let x = r.x + r.w / 2.0
+    let y = r.y + r.h / 2.0
+    for event in [ui.Input.Down { x, y }, ui.Input.Up { x, y }] {
+        w.input_with(mut s, event, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
+            island.update(mut s, msg, island.Now {})
+            move cmds
+        }
+    }
+    assert s.outbox is .Some(.Seek(100000))
+}
+
+test "every icon rasterizes to something visible" {
+    for icon in ALL_ICONS {
+        let document = std.bytes.of_str(icon_svg(icon))
+        let .Some(surface) = (try svg.render(document.view_of(), 48, 48)).ok() else {
+            assert false
+            return
+        }
+        let painted: u64 = 0
+        for i in 0..48u64 * 48 {
+            if surface.pixels[i * 4 + 3] > 127 { painted += 1 }
+        }
+        // Even the thinnest glyph covers more than a twentieth of its square.
+        assert painted > 115
+    }
+}
+
+test "settings survive a restart" {
+    provide { std.sys.MemFs } {
+        let path = "/home/ada/.config/blood-island/settings.json"
+        assert load_settings(path) == island.core.Settings {}
+        let written = try save_settings(path, island.core.Settings { shape: .Pill })
+        assert written.is_ok()
+        assert load_settings(path).shape == .Pill
+    }
+}
+
+test "the settings file follows the desktop's config directory" {
+    let .Ok(env) = try std.sys.EnvMap.empty().set("HOME", "/home/ada") else {
+        assert false
+        return
+    }
+    provide { std.sys.Env.Fixed(move env) } {
+        assert settings_path() == .Some("/home/ada/.config/blood-island/settings.json")
+    }
+}

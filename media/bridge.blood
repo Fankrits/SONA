@@ -1,0 +1,55 @@
+/// Owns the helper process. Every call returns at once so the UI never waits on a player.
+namespace island.media
+
+pub linear struct Bridge {
+    child: std.sys.IoChild
+    buffer: std.bytes.Bytes
+}
+
+priv fn helper() -> std.sys.Command {
+    let target = std.os.target()
+    if target is .Windows {
+        let cmd = std.sys.command("powershell.exe")
+        cmd.args = ["-NoProfile", "-NonInteractive", "-Command", island.media.WINDOWS_SCRIPT.clone()]
+        return cmd
+    }
+    let script = if target is .Linux { island.media.LINUX_SCRIPT } else { island.media.MACOS_SCRIPT }
+    let cmd = std.sys.command("bash")
+    cmd.args = ["-c", script.clone()]
+    cmd
+}
+
+/// Starts the helper for this operating system.
+pub fn Bridge.start() -> island.media.Bridge needs { std.sys.Process } fails { std.sys.IoError } {
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Inherit
+    let child = std.sys.spawn_io(island.media.helper(), options)?
+    island.media.Bridge { child, buffer: std.bytes.Bytes.new() }
+}
+
+/// The newest complete report since the last call, or `.None` if nothing new arrived.
+pub fn Bridge.poll(mut b: island.media.Bridge) -> Option<island.core.Track> {
+    let _ = b.child.read_stdout_within(mut b.buffer, 0) ?? 0
+    let latest: Option<island.core.Track> = .None
+    let text = std.text.from_utf8_lossy(b.buffer.view_of())
+    let lines = text.split("\n")
+    for i in 0..lines.len() - 1 {
+        if island.core.parse_track(lines[i]) is .Some(track) { latest = .Some(track) }
+    }
+    if lines.len() > 1 {
+        b.buffer.clear()
+        b.buffer.push_str(lines[lines.len() - 1])
+    }
+    latest
+}
+
+pub fn Bridge.send(mut b: island.media.Bridge, command: island.core.MediaCommand) {
+    let line = island.core.command_line(command)
+    // A helper that has exited has already reported why; there is nothing to retry.
+    b.child.write_all(std.bytes.of_str(line)) ?? ()
+}
+
+pub fn Bridge.stop(move b: island.media.Bridge) needs { std.sys.Process } {
+    let island.media.Bridge { child, .. } = move b
+    child.abort()
+}

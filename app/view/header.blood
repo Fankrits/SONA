@@ -1,0 +1,21 @@
+/// The open island's top bar: the tabs on the left, settings on the right.
+namespace island.view
+
+priv fn header(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    v.row("header", ui.Box { h: .Fixed { pt: 30.0 }, gap: 4.0, align: .Center }) { mut v =>
+        tab(mut v, assets, "tab-music", "Music", .Music, .Music, s.tab)
+        tab(mut v, assets, "tab-timer", "Timer", .Timer, .Timer, s.tab)
+        tab(mut v, assets, "tab-clock", "Clock", .Clock, .Clock, s.tab)
+        v.space()
+        tab(mut v, assets, "tab-settings", "Settings", .Gear, .Settings, s.tab)
+    }
+}
+
+priv fn tab(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, label: str, icon: island.Icon, target: island.Tab, current: island.Tab) {
+    let selected = target == current
+    let look = island.view.Button {
+        fill: if selected { island.SELECTED } else { 0 }
+        ink: if selected { 1.0 } else { island.ICON_DIM }
+    }
+    icon_button(mut v, assets, key, label, icon, look, .Select(target))
+}

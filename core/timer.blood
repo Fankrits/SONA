@@ -1,0 +1,65 @@
+/// Countdown timer driven by a caller-supplied monotonic clock in nanoseconds.
+namespace island.core
+
+pub const NS_PER_SEC: u64 = 1000000000
+
+@derive(Copy, Eq, Show)
+pub enum TimerPhase {
+    Idle
+    Running { pub deadline_ns: u64 }
+    Paused { pub remaining_ns: u64 }
+    Done
+}
+
+@derive(Copy, Eq, Show)
+pub struct Countdown {
+    pub duration_ns: u64 = 0
+    pub phase: island.core.TimerPhase = island.core.TimerPhase.Idle
+}
+
+/// Starts a fresh countdown of `seconds`, replacing any current one.
+pub fn Countdown.start(mut c: island.core.Countdown, seconds: u64, now_ns: u64) {
+    c.duration_ns = seconds * island.core.NS_PER_SEC
+    c.phase = .Running { deadline_ns: now_ns + c.duration_ns }
+}
+
+/// Pauses a running countdown or resumes a paused one.
+pub fn Countdown.toggle(mut c: island.core.Countdown, now_ns: u64) {
+    match c.phase {
+        .Running { .. } => c.phase = .Paused { remaining_ns: c.remaining_ns(now_ns) }
+        .Paused { remaining_ns } => c.phase = .Running { deadline_ns: now_ns + remaining_ns }
+        .Idle | .Done => {}
+    }
+}
+
+pub fn Countdown.reset(mut c: island.core.Countdown) {
+    c.duration_ns = 0
+    c.phase = .Idle
+}
+
+/// Moves an expired running countdown to `Done`.
+pub fn Countdown.tick(mut c: island.core.Countdown, now_ns: u64) {
+    if c.phase is .Running { .. } && c.remaining_ns(now_ns) == 0 {
+        c.phase = .Done
+    }
+}
+
+pub fn Countdown.remaining_ns(c: island.core.Countdown, now_ns: u64) -> u64 {
+    match c.phase {
+        .Running { deadline_ns } => if deadline_ns > now_ns { deadline_ns - now_ns } else { 0 }
+        .Paused { remaining_ns } => remaining_ns
+        .Idle | .Done => 0
+    }
+}
+
+/// Fraction still left, from 1.0 (just started) down to 0.0.
+pub fn Countdown.fraction_left(c: island.core.Countdown, now_ns: u64) -> f32 {
+    if c.duration_ns == 0 { return 0.0 }
+    let ms_left = c.remaining_ns(now_ns) / 1000000
+    let ms_total = c.duration_ns / 1000000
+    ms_left.to_f32() / ms_total.to_f32()
+}
+
+pub fn Countdown.is_active(c: island.core.Countdown) -> bool {
+    c.phase is .Running { .. } || c.phase is .Paused { .. }
+}

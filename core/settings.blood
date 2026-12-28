@@ -1,0 +1,27 @@
+/// The choices that survive a restart, stored as a small JSON file.
+namespace island.core
+
+@derive(Copy, Eq, Show)
+pub struct Settings {
+    pub shape: island.core.Shape = island.core.Shape.Notch
+}
+
+/// The file's layout, kept apart from `Settings` so an unknown value cannot break loading.
+@derive(std.Json)
+priv struct SettingsFile {
+    shape: str = "notch"
+}
+
+pub fn encode_settings(s: island.core.Settings) -> str {
+    let shape = match s.shape {
+        .Notch => "notch"
+        .Pill => "pill"
+    }
+    std.json.encode(SettingsFile { shape: shape.clone() })
+}
+
+/// Anything unreadable gives the defaults: a bad file must not stop the island from starting.
+pub fn decode_settings(text: str) -> island.core.Settings {
+    let file = std.json.decode<SettingsFile>(text) ?? SettingsFile {}
+    island.core.Settings { shape: if file.shape == "pill" { .Pill } else { .Notch } }
+}

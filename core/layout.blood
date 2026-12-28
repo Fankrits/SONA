@@ -1,0 +1,153 @@
+/// Window geometry: the island's two shapes, their sizes, and where the window sits.
+namespace island.core
+
+/// A notch hangs from the screen edge; a pill floats just below it.
+@derive(Copy, Eq, Show)
+pub enum Shape { Notch, Pill }
+
+/// Size and corner radii of the island body. `ear` is the concave curve that joins a notch to
+/// the screen edge.
+@derive(Copy, Eq, Show)
+pub struct Silhouette {
+    pub w: f32
+    pub h: f32
+    pub ear: f32 = 0.0
+    pub top: f32 = 0.0
+    pub bottom: f32 = 0.0
+}
+
+pub const CLOSED_NOTCH: island.core.Silhouette = island.core.Silhouette { w: 200.0, h: 32.0, ear: 6.0, bottom: 12.0 }
+pub const OPEN_NOTCH: island.core.Silhouette = island.core.Silhouette { w: 440.0, h: 188.0, ear: 14.0, bottom: 26.0 }
+pub const CLOSED_PILL: island.core.Silhouette = island.core.Silhouette { w: 200.0, h: 34.0, top: 17.0, bottom: 17.0 }
+pub const OPEN_PILL: island.core.Silhouette = island.core.Silhouette { w: 440.0, h: 188.0, top: 30.0, bottom: 30.0 }
+
+/// Space between a pill and the top of the usable screen area.
+pub const PILL_GAP: f32 = 8.0
+/// Room around the open island for its shadow and the spring's overshoot.
+pub const SHADOW_MARGIN: f32 = 24.0
+
+pub fn closed(shape: island.core.Shape) -> island.core.Silhouette {
+    match shape {
+        .Notch => island.core.CLOSED_NOTCH
+        .Pill => island.core.CLOSED_PILL
+    }
+}
+
+pub fn opened(shape: island.core.Shape) -> island.core.Silhouette {
+    match shape {
+        .Notch => island.core.OPEN_NOTCH
+        .Pill => island.core.OPEN_PILL
+    }
+}
+
+/// The body part way from closed (`t` = 0) to open (`t` = 1). `t` may overshoot 1 a little.
+pub fn morph(shape: island.core.Shape, t: f32) -> island.core.Silhouette {
+    let a = island.core.closed(shape)
+    let b = island.core.opened(shape)
+    // A spring can dip below zero on the way closed.
+    let k = std.f32.max(t, 0.0)
+    island.core.Silhouette {
+        w: island.core.lerp(a.w, b.w, k)
+        h: island.core.lerp(a.h, b.h, k)
+        ear: island.core.lerp(a.ear, b.ear, k)
+        top: island.core.lerp(a.top, b.top, k)
+        bottom: island.core.lerp(a.bottom, b.bottom, k)
+    }
+}
+
+pub fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Width of the island including the ears on both sides.
+pub fn Silhouette.outer_width(s: island.core.Silhouette) -> f32 { s.w + 2.0 * s.ear }
+
+/// Whether the point lies on the island, drawn centered at the top of a `window_w` wide window.
+pub fn Silhouette.covers(s: island.core.Silhouette, window_w: f32, x: f32, y: f32) -> bool {
+    let left = island.core.centered_x(0.0, window_w, s.outer_width())
+    x >= left && x <= left + s.outer_width() && y >= 0.0 && y <= s.h
+}
+
+@derive(Copy, Eq, Show)
+pub struct Extent {
+    pub w: f32
+    pub h: f32
+}
+
+/// Size of the native window: exactly the island while closed, so it blocks no clicks around
+/// it, with shadow room while open.
+pub fn window_extent(shape: island.core.Shape, roomy: bool) -> island.core.Extent {
+    if roomy {
+        let s = island.core.opened(shape)
+        island.core.Extent {
+            w: s.outer_width() + 2.0 * island.core.SHADOW_MARGIN
+            h: s.h + island.core.SHADOW_MARGIN
+        }
+    } else {
+        let s = island.core.closed(shape)
+        island.core.Extent { w: s.outer_width(), h: s.h }
+    }
+}
+
+/// Whether the island is open, and how long its window must stay large while it closes.
+@derive(Copy, Eq, Show)
+pub struct Presence {
+    pub open: bool = false
+    pub settles_ns: u64 = 0
+}
+
+pub fn Presence.set(mut p: island.core.Presence, open: bool, now_ns: u64, close_ns: u64) {
+    if p.open && !open { p.settles_ns = now_ns + close_ns }
+    p.open = open
+}
+
+/// Whether the window still needs room for the open island.
+pub fn Presence.needs_room(p: island.core.Presence, now_ns: u64) -> bool { p.open || now_ns < p.settles_ns }
+
+/// Left edge that centers a window of `width` on a display starting at `screen_x`.
+pub fn centered_x(screen_x: f32, screen_w: f32, width: f32) -> f32 {
+    screen_x + (screen_w - width) / 2.0
+}
+
+/// A rectangle of a display, in logical points.
+@derive(Copy, Eq, Show)
+pub struct Area {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    /// Windows and Linux count y downward from the top; macOS counts upward from the bottom.
+    pub top_left: bool
+}
+
+/// A display's full frame, and the part left free by menu bars, docks and panels.
+@derive(Copy, Eq, Show)
+pub struct Screen {
+    pub frame: island.core.Area
+    pub usable: island.core.Area
+}
+
+@derive(Copy, Eq, Show)
+pub struct Position {
+    pub x: f32
+    pub y: f32
+}
+
+/// Window origin that pins a window of `size` to the top center of `area`.
+pub fn top_center(area: island.core.Area, size: island.core.Extent) -> island.core.Position {
+    island.core.Position {
+        x: island.core.centered_x(area.x, area.w, size.w)
+        y: if area.top_left { area.y } else { area.y + area.h - size.h }
+    }
+}
+
+/// Where the window goes: a notch hangs from the very top of the screen, a pill floats below
+/// whatever menu bar or panel is there.
+pub fn window_origin(shape: island.core.Shape, screen: island.core.Screen, size: island.core.Extent) -> island.core.Position {
+    match shape {
+        .Notch => island.core.top_center(screen.frame, size)
+        .Pill => {
+            let p = island.core.top_center(screen.usable, size)
+            let down = if screen.usable.top_left { island.core.PILL_GAP } else { -island.core.PILL_GAP }
+            island.core.Position { x: p.x, y: p.y + down }
+        }
+    }
+}

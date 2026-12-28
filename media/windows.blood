@@ -1,0 +1,97 @@
+/// Windows helper: the system media controls (SMTC) from Windows PowerShell 5.1.
+/// The script must not contain double quotes, so it survives Windows argument quoting.
+namespace island.media
+
+pub const WINDOWS_SCRIPT: str = r#"
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+    $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+function Await($operation, $type) {
+    $task = $asTask.MakeGenericMethod($type).Invoke($null, @($operation))
+    $null = $task.Wait(2000)
+    $task.Result
+}
+$managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+$propertiesType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType = WindowsRuntime]
+$streamType = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime]
+$inputType = [Windows.Storage.Streams.IInputStream, Windows.Storage.Streams, ContentType = WindowsRuntime]
+# Called through reflection: PowerShell cannot pass a WinRT stream to it directly.
+$asStream = [System.IO.WindowsRuntimeStreamExtensions].GetMethod('AsStreamForRead', [Type[]]@($inputType))
+$manager = Await ($managerType::RequestAsync()) $managerType
+$tab = [char]9
+if (-not $manager) {
+    [Console]::Out.WriteLine('error' + $tab + 'Windows media controls are unavailable' + $tab + $tab + '0' + $tab + '0' + $tab)
+    exit
+}
+$cache = Join-Path $env:LOCALAPPDATA 'blood-island'
+$null = New-Item -ItemType Directory -Force -Path $cache
+$md5 = [System.Security.Cryptography.MD5]::Create()
+
+# Saves the cover under a name made from its bytes, so the name changes only when it does.
+function Save-Cover($thumbnail) {
+    if (-not $thumbnail) { return '' }
+    $stream = Await ($thumbnail.OpenReadAsync()) $streamType
+    if (-not $stream) { return '' }
+    $memory = New-Object System.IO.MemoryStream
+    $source = $asStream.Invoke($null, @($stream))
+    $source.CopyTo($memory)
+    $source.Dispose()
+    $bytes = $memory.ToArray()
+    if ($bytes.Length -eq 0) { return '' }
+    $name = 'art-' + [System.BitConverter]::ToString($md5.ComputeHash($bytes)).Replace('-', '')
+    $path = Join-Path $cache $name
+    if (-not (Test-Path -LiteralPath $path)) {
+        Remove-Item (Join-Path $cache 'art-*')
+        [System.IO.File]::WriteAllBytes($path, $bytes)
+    }
+    $path
+}
+
+$stdin = New-Object System.IO.StreamReader ([Console]::OpenStandardInput())
+$pending = $stdin.ReadLineAsync()
+while ($true) {
+    $session = $manager.GetCurrentSession()
+    $line = 'stopped' + $tab + $tab + $tab + '0' + $tab + '0' + $tab
+    $start = 0
+    if ($session) {
+        $track = Await ($session.TryGetMediaPropertiesAsync()) $propertiesType
+        $state = 'paused'
+        if ($session.GetPlaybackInfo().PlaybackStatus -eq 'Playing') { $state = 'playing' }
+        $timeline = $session.GetTimelineProperties()
+        $start = $timeline.StartTime.Ticks
+        $duration = [long]($timeline.EndTime - $timeline.StartTime).TotalMilliseconds
+        $position = [long]($timeline.Position - $timeline.StartTime).TotalMilliseconds
+        # Players update the timeline now and then, so count on from their last update.
+        if ($state -eq 'playing' -and $timeline.LastUpdatedTime.Year -gt 2000) {
+            $position += [long]([DateTimeOffset]::UtcNow - $timeline.LastUpdatedTime).TotalMilliseconds
+        }
+        if ($duration -lt 0) { $duration = 0 }
+        if ($position -lt 0) { $position = 0 }
+        if ($duration -gt 0 -and $position -gt $duration) { $position = $duration }
+        $title = $track.Title -replace '[\t\r\n]', ' '
+        $artist = $track.Artist -replace '[\t\r\n]', ' '
+        $art = Save-Cover $track.Thumbnail
+        $line = $state + $tab + $title + $tab + $artist + $tab + $position + $tab + $duration + $tab + $art
+    }
+    [Console]::Out.WriteLine($line)
+    [Console]::Out.Flush()
+    if ($pending.Wait(1000)) {
+        $command = $pending.Result
+        if ($null -eq $command) { break }
+        if ($session) {
+            if ($command -eq 'toggle') { $null = Await ($session.TryTogglePlayPauseAsync()) ([bool]) }
+            if ($command -eq 'next') { $null = Await ($session.TrySkipNextAsync()) ([bool]) }
+            if ($command -eq 'prev') { $null = Await ($session.TrySkipPreviousAsync()) ([bool]) }
+            $ms = [long]0
+            if ($command -like 'seek *' -and [long]::TryParse($command.Substring(5), [ref]$ms)) {
+                # The player counts in ticks of 100 nanoseconds from the start of its timeline.
+                $null = Await ($session.TryChangePlaybackPositionAsync($start + $ms * 10000)) ([bool])
+            }
+        }
+        $pending = $stdin.ReadLineAsync()
+    }
+}
+"#

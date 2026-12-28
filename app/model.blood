@@ -1,0 +1,106 @@
+/// Application state and every way it can change. Time is passed in, so this stays pure.
+namespace island
+
+@derive(Copy, Eq, Show)
+pub enum Tab { Music, Timer, Clock, Settings }
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Tick
+    /// Another animation frame for the equalizer.
+    Frame
+    Hover(bool)
+    Select(island.Tab)
+    StartTimer(u64)
+    ToggleTimer
+    ResetTimer
+    Media(island.core.MediaCommand)
+    /// The seek bar is being dragged to this position.
+    Scrub(u64)
+    /// The drag ended: ask the player to jump.
+    Seek(u64)
+    ScrubCancel
+    SetShape(island.core.Shape)
+    Quit
+}
+
+/// The readings `update` needs from the machine's clocks.
+@derive(Copy)
+pub struct Now {
+    pub mono_ns: u64 = 0
+    pub hour: u64 = 0
+    pub minute: u64 = 0
+}
+
+pub struct State {
+    pub presence: island.core.Presence = island.core.Presence {}
+    pub tab: island.Tab = island.Tab.Music
+    pub now: island.Now = island.Now {}
+    pub timer: island.core.Countdown = island.core.Countdown {}
+    pub media: island.core.Track = island.core.Track {}
+    /// When `media.position_ms` was true, for counting on between reports.
+    pub media_ns: u64 = 0
+    /// While the seek bar is dragged, reports must not move it.
+    pub scrubbing: bool = false
+    pub settings: island.core.Settings = island.core.Settings {}
+    /// A media command waiting for the event loop to hand it to the helper.
+    pub outbox: Option<island.core.MediaCommand> = .None
+}
+
+/// How long the closing spring takes, after which the window can shrink again.
+pub fn close_ns() -> u64 {
+    (motion.settling(motion.MORPH.exit, 0.002) * 1000000000.0).to_u64()
+}
+
+/// The track position under a seek bar pressed at `ratio` of its width.
+pub fn seek_position(ratio: f32, duration_ms: u64) -> u64 {
+    (std.f32.max(ratio, 0.0) * duration_ms.to_f32()).to_u64()
+}
+
+pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
+    s.now = now
+    match msg {
+        .Tick => {
+            let was_done = s.timer.phase is .Done
+            s.timer.tick(now.mono_ns)
+            if !was_done && s.timer.phase is .Done {
+                s.presence.set(true, now.mono_ns, island.close_ns())
+                s.tab = .Timer
+            }
+        }
+        .Frame => {}
+        .Hover(inside) => s.presence.set(inside, now.mono_ns, island.close_ns())
+        .Select(tab) => s.tab = tab
+        .StartTimer(seconds) => s.timer.start(seconds, now.mono_ns)
+        .ToggleTimer => s.timer.toggle(now.mono_ns)
+        .ResetTimer => s.timer.reset()
+        .Media(command) => s.outbox = .Some(command)
+        .Scrub(ms) => {
+            s.scrubbing = true
+            island.move_position(mut s, ms)
+        }
+        .Seek(ms) => {
+            s.scrubbing = false
+            island.move_position(mut s, ms)
+            s.outbox = .Some(.Seek(ms))
+        }
+        .ScrubCancel => s.scrubbing = false
+        .SetShape(shape) => s.settings.shape = shape
+        .Quit => {}
+    }
+}
+
+/// Takes in a helper report that arrived at `now_ns`.
+pub fn report(mut s: island.State, move track: island.core.Track, now_ns: u64) {
+    if s.scrubbing && track.title == s.media.title {
+        track.position_ms = s.media.position_ms
+    } else {
+        s.media_ns = now_ns
+    }
+    s.media = track
+}
+
+priv fn move_position(mut s: island.State, ms: u64) {
+    s.media.position_ms = ms
+    s.media_ns = s.now.mono_ns
+}

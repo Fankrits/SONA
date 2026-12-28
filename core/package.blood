@@ -1,0 +1,5 @@
+/// Pure island logic: no UI, no OS access, so every rule is testable headless.
+Package {
+    name: "island.core"
+    caps: []
+}

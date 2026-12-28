@@ -1,0 +1,180 @@
+namespace island.core
+
+const SEC: u64 = 1000000000
+
+test "countdown runs, pauses, resumes and finishes" {
+    let c = island.core.Countdown {}
+    c.start(60, 0)
+    assert c.remaining_ns(10 * SEC) == 50 * SEC
+    c.toggle(10 * SEC)
+    assert c.remaining_ns(500 * SEC) == 50 * SEC
+    c.toggle(500 * SEC)
+    c.tick(549 * SEC)
+    assert c.is_active()
+    c.tick(550 * SEC)
+    assert c.phase is .Done
+}
+
+test "reset returns to idle" {
+    let c = island.core.Countdown {}
+    c.start(5, 0)
+    c.reset()
+    assert c == island.core.Countdown {}
+    assert c.fraction_left(0) == 0.0
+}
+
+test "readouts are zero padded" {
+    assert countdown_text(60 * SEC) == "1:00"
+    assert countdown_text(1) == "0:01"
+    assert countdown_text(0) == "0:00"
+    assert clock_text(9, 5) == "09:05"
+    assert track_time(0) == "0:00"
+    assert track_time(243999) == "4:03"
+}
+
+test "island is centered on a secondary display" {
+    assert centered_x(1920.0, 1920.0, 420.0) == 2670.0
+}
+
+test "a notch hangs from the frame and a pill floats below the usable top" {
+    let screen = Screen {
+        frame: Area { x: 0.0, y: 0.0, w: 1000.0, h: 800.0, top_left: true }
+        usable: Area { x: 0.0, y: 30.0, w: 1000.0, h: 770.0, top_left: true }
+    }
+    let size = Extent { w: 200.0, h: 40.0 }
+    assert window_origin(.Notch, screen, size) == Position { x: 400.0, y: 0.0 }
+    assert window_origin(.Pill, screen, size) == Position { x: 400.0, y: 38.0 }
+}
+
+test "window origin follows the bottom-left convention on macOS" {
+    let screen = Screen {
+        frame: Area { x: 0.0, y: 0.0, w: 1000.0, h: 800.0, top_left: false }
+        usable: Area { x: 0.0, y: 0.0, w: 1000.0, h: 776.0, top_left: false }
+    }
+    let size = Extent { w: 200.0, h: 40.0 }
+    assert window_origin(.Notch, screen, size) == Position { x: 400.0, y: 760.0 }
+    assert window_origin(.Pill, screen, size) == Position { x: 400.0, y: 728.0 }
+}
+
+test "only the island's shape counts as hovering it, not the room around it" {
+    // The closed notch spans 212 points, centered in the open window.
+    assert CLOSED_NOTCH.covers(516.0, 258.0, 16.0)
+    assert CLOSED_NOTCH.covers(516.0, 152.0, 0.0)
+    assert !CLOSED_NOTCH.covers(516.0, 151.0, 16.0)
+    assert !CLOSED_NOTCH.covers(516.0, 258.0, 33.0)
+}
+
+test "the body morphs from closed to open" {
+    assert morph(.Notch, 0.0) == CLOSED_NOTCH
+    assert morph(.Notch, 1.0) == OPEN_NOTCH
+    assert morph(.Pill, 0.0) == CLOSED_PILL
+    assert morph(.Pill, 1.0) == OPEN_PILL
+    let half = morph(.Notch, 0.5)
+    assert half.w == 320.0 && half.h == 110.0
+    // A spring that dips below zero must not shrink the island past its closed size.
+    assert morph(.Notch, -0.2) == CLOSED_NOTCH
+}
+
+test "the window hugs the closed island and leaves shadow room when open" {
+    assert window_extent(.Notch, false) == Extent { w: 212.0, h: 32.0 }
+    assert window_extent(.Notch, true) == Extent { w: 516.0, h: 212.0 }
+    assert window_extent(.Pill, false) == Extent { w: 200.0, h: 34.0 }
+}
+
+test "the window keeps its room until a closing island has settled" {
+    let p = Presence {}
+    assert !p.needs_room(0)
+    p.set(true, SEC, 500)
+    assert p.needs_room(SEC)
+    p.set(false, 2 * SEC, 500)
+    assert p.needs_room(2 * SEC + 499)
+    assert !p.needs_room(2 * SEC + 500)
+    // Closing an island that was never open must not reserve room.
+    let idle = Presence {}
+    idle.set(false, SEC, 500)
+    assert !idle.needs_room(SEC)
+}
+
+test "helper lines parse into tracks" {
+    let track = parse_track("playing\tSong\tBand\t1500\t200000\t/tmp/a.png\r")
+    let .Some(t) = track else { assert false; return }
+    assert t.playback == .Playing && t.title == "Song" && t.artist == "Band"
+    assert t.position_ms == 1500 && t.duration_ms == 200000 && t.art == "/tmp/a.png"
+    assert parse_track("stopped\t\t\t0\t0\t") is .Some(_)
+    assert parse_track("playing\tSong\tBand") is .None
+    assert parse_track("loud\ta\tb\t0\t0\t") is .None
+}
+
+test "unreadable positions become zero" {
+    let .Some(t) = parse_track("paused\ta\tb\t\tNaN\t") else { assert false; return }
+    assert t.position_ms == 0 && t.duration_ms == 0
+}
+
+test "commands are written one per line" {
+    assert command_line(.Toggle) == "toggle\n"
+    assert command_line(.Previous) == "prev\n"
+    assert command_line(.Seek(42000)) == "seek 42000\n"
+}
+
+test "position counts on while playing and stops at the end" {
+    let t = Track { playback: .Playing, position_ms: 1000, duration_ms: 5000 }
+    assert position_at(t, SEC, 3 * SEC) == 3000
+    assert position_at(t, SEC, 60 * SEC) == 5000
+    let paused = Track { playback: .Paused, position_ms: 1000, duration_ms: 5000 }
+    assert position_at(paused, SEC, 3 * SEC) == 1000
+}
+
+test "long titles are cut on character boundaries" {
+    assert ellipsize("short", 10) == "short"
+    assert ellipsize("เพลงไทยยาวมาก", 5) == "เพลง…"
+}
+
+test "equalizer bars stay within bounds and move" {
+    for bar in 0..EQUALIZER_BARS {
+        let moved = false
+        let first = bar_level(bar, 0)
+        for step in 0..200u64 {
+            let level = bar_level(bar, step * 17000000)
+            assert level >= 0.249 && level <= 1.001
+            if level != first { moved = true }
+        }
+        assert moved
+    }
+}
+
+test "a wide cover is cropped to its middle square" {
+    // 4 by 2 pixels, each pixel's red channel holding its index.
+    let wide: Vec<u8> = []
+    for i in 0..8u64 {
+        wide.push(i.to_u8())
+        wide.push(0)
+        wide.push(0)
+        wide.push(255)
+    }
+    let square = center_square(wide.view_of(), 4, 2)
+    assert square.len() == 16
+    assert square[0] == 1 && square[4] == 2 && square[8] == 5 && square[12] == 6
+}
+
+test "the accent follows the colourful part of a cover" {
+    // Eight red pixels: every fourth one is sampled.
+    let red: Vec<u8> = []
+    for _ in 0..8u64 {
+        red.push(180)
+        red.push(20)
+        red.push(20)
+        red.push(255)
+    }
+    let a = accent(red.view_of())
+    assert a.r == 235 && a.g < 60 && a.b < 60
+    assert accent([]) == DEFAULT_ACCENT
+    assert accent([0, 0, 0, 255]) == DEFAULT_ACCENT
+}
+
+test "settings survive a round trip and ignore a broken file" {
+    let pill = Settings { shape: .Pill }
+    assert decode_settings(encode_settings(pill)) == pill
+    assert decode_settings("{\"shape\":\"round\"}") == Settings {}
+    assert decode_settings("not json") == Settings {}
+    assert decode_settings("{}") == Settings {}
+}

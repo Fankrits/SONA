@@ -1,0 +1,47 @@
+/// The timer tab: presets, then the countdown, then the alert when it ends.
+namespace island.view
+
+priv const PRESET_MINUTES: [u64; 3] = [1, 5, 25]
+priv const PRESET_KEYS: [str; 3] = ["p1", "p5", "p25"]
+
+priv fn timer(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    v.col("timer-tab", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+        match s.timer.phase {
+            .Idle => presets(assets, mut v)
+            .Running { .. } | .Paused { .. } => countdown(s, assets, mut v)
+            .Done => finished(assets, mut v)
+        }
+    }
+}
+
+priv fn presets(assets: island.Assets, mut v: ui.View<island.Msg>) {
+    v.row("presets", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
+        for i in 0..3u64 {
+            let minutes = PRESET_MINUTES[i]
+            chip(mut v, assets, PRESET_KEYS[i], "${minutes} min", .None, island.HOVER, .StartTimer(minutes * 60))
+        }
+    }
+}
+
+priv fn countdown(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let left = island.core.countdown_text(s.timer.remaining_ns(s.now.mono_ns))
+    let big = type_style(mut v, 34.0, ui.FACE_TABULAR_MONO, island.BRIGHT)
+    v.text("remaining", left, big)
+    progress(mut v, "progress", s.timer.fraction_left(s.now.mono_ns), 260.0, island.gray(0xee))
+    let paused = s.timer.phase is .Paused { .. }
+    let toggle: island.Icon = if paused { .Play } else { .Pause }
+    let name: str = if paused { "Resume" } else { "Pause" }
+    let main = island.view.Button { side: 34.0, glyph: 18.0, fill: island.SELECTED }
+    let side = island.view.Button { side: 34.0, glyph: 18.0, fill: island.HOVER }
+    v.row("controls", ui.Box { w: .Hug, gap: 14.0 }) { mut v =>
+        icon_button(mut v, assets, "toggle", name, toggle, main, .ToggleTimer)
+        icon_button(mut v, assets, "reset", "Reset", .Reset, side, .ResetTimer)
+    }
+}
+
+priv fn finished(assets: island.Assets, mut v: ui.View<island.Msg>) {
+    glyph(mut v, assets, "bell", .Bell, 30.0, 1.0)
+    let heading = type_style(mut v, 16.0, ui.FACE_SEMIBOLD, island.BRIGHT)
+    v.text("done", "Time's up", heading)
+    chip(mut v, assets, "dismiss", "Dismiss", .None, island.SELECTED, .ResetTimer)
+}

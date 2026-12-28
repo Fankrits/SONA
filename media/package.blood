@@ -1,0 +1,8 @@
+/// Talks to each desktop's media service through a small helper process.
+Package {
+    name: "island.media"
+    caps: [.Process]
+    deps: [
+        Dep { name: "island.core" }
+    ]
+}

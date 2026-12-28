@@ -1,0 +1,38 @@
+/// Where the settings file lives, and reading and writing it.
+namespace island
+
+/// The per-user settings file, or `.None` when the environment names no home.
+pub fn settings_path() -> Option<str> needs { std.sys.Env } {
+    let dir = match std.os.target() {
+        .Windows => {
+            let base = std.sys.Env.var_non_empty("APPDATA")?
+            "${base}/blood-island"
+        }
+        .MacOs => {
+            let home = std.sys.Env.var_non_empty("HOME")?
+            "${home}/Library/Application Support/blood-island"
+        }
+        _ => {
+            if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(base) {
+                "${base}/blood-island"
+            } else {
+                let home = std.sys.Env.var_non_empty("HOME")?
+                "${home}/.config/blood-island"
+            }
+        }
+    }
+    .Some("${dir}/settings.json")
+}
+
+/// The saved settings, or the defaults when there is no readable file.
+pub fn load_settings(path: str) -> island.core.Settings needs { std.sys.Fs } {
+    let .Some(text) = (try std.sys.Fs.read_text(path)).ok() else { return island.core.Settings {} }
+    island.core.decode_settings(text)
+}
+
+/// Writes the settings so a crash can never leave half a file.
+pub fn save_settings(path: str, settings: island.core.Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    let text = island.core.encode_settings(settings)
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of())?
+}

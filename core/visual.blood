@@ -1,0 +1,75 @@
+/// Decorative numbers: the equalizer bars and the accent colour taken from a cover.
+namespace island.core
+
+pub const EQUALIZER_BARS: u64 = 4
+
+/// Height of equalizer bar `bar`, within 0.25..=1.0, at time `t_ns`. It moves to its own beat:
+/// no audio is analysed.
+pub fn bar_level(bar: u64, t_ns: u64) -> f32 {
+    // Each bar gets its own period, so the four never move in step.
+    let period_ms: u64 = 620 + bar * 130
+    let turn = ((t_ns / 1000000) % period_ms).to_f32() / period_ms.to_f32()
+    let angle = turn * 6.2831855 + bar.to_f32() * 1.9
+    let wave = 0.7 * std.f32.sin(angle) + 0.3 * std.f32.sin(2.0 * angle + bar.to_f32())
+    0.625 + 0.375 * wave
+}
+
+/// The largest centred square of a `width` by `height` RGBA8 picture.
+pub fn center_square(rgba: [u8], width: u64, height: u64) -> Vec<u8> {
+    let side = std.num.min(width, height)
+    let left = (width - side) / 2
+    let top = (height - side) / 2
+    let out: Vec<u8> = Vec.with_capacity(side * side * 4)
+    for y in 0..side {
+        let start = ((top + y) * width + left) * 4
+        for byte in rgba[start..start + side * 4] { out.push(byte) }
+    }
+    out
+}
+
+@derive(Copy, Eq, Show)
+pub struct Rgb {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+}
+
+/// Used when there is no cover, or the cover has no colour to borrow.
+pub const DEFAULT_ACCENT: island.core.Rgb = island.core.Rgb { r: 235, g: 235, b: 240 }
+
+/// A colour that stands for a cover and reads on black: the average of its pixels, weighted
+/// toward the saturated ones, then brightened. `rgba` is tightly packed RGBA8.
+pub fn accent(rgba: [u8]) -> island.core.Rgb {
+    let red: u64 = 0
+    let green: u64 = 0
+    let blue: u64 = 0
+    let total: u64 = 0
+    // Every fourth pixel is plenty for an average.
+    let at: u64 = 0
+    while at + 3 < rgba.len() {
+        if rgba[at + 3] >= 128 {
+            let r = rgba[at].to_u64()
+            let g = rgba[at + 1].to_u64()
+            let b = rgba[at + 2].to_u64()
+            let high = std.num.max(r, std.num.max(g, b))
+            let low = std.num.min(r, std.num.min(g, b))
+            let weight = (high - low) * high / 255 + 1
+            red += r * weight
+            green += g * weight
+            blue += b * weight
+            total += weight
+        }
+        at += 16
+    }
+    if total == 0 { return island.core.DEFAULT_ACCENT }
+    let r = red / total
+    let g = green / total
+    let b = blue / total
+    let high = std.num.max(r, std.num.max(g, b))
+    if high < 40 { return island.core.DEFAULT_ACCENT }
+    island.core.Rgb {
+        r: (r * 235 / high).to_u8()
+        g: (g * 235 / high).to_u8()
+        b: (b * 235 / high).to_u8()
+    }
+}

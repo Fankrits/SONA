@@ -1,0 +1,114 @@
+/// Window setup and the event loop: the only file that touches the operating system.
+namespace island
+
+priv const TICK_MS: i64 = 200
+priv const FRAME_MS: i64 = 33
+
+priv fn read_now() -> island.Now needs { std.sys.Clock } {
+    let mono_ns = std.perf.now_ns()
+    let wall = std.time.Timestamp { ns: std.time.wall_ns() }
+    let local = std.time.local(wall) ?? std.time.utc(wall)
+    island.Now {
+        mono_ns
+        hour: local.time.hour.to_u64()
+        minute: local.time.minute.to_u64()
+    }
+}
+
+priv fn screen_of(d: ui.DisplayMetrics) -> island.core.Screen {
+    let top_left = d.top_left_origin()
+    let f = d.frame_rect()
+    let u = d.visible_rect()
+    island.core.Screen {
+        frame: island.core.Area { x: f.x, y: f.y, w: f.w, h: f.h, top_left }
+        usable: island.core.Area { x: u.x, y: u.y, w: u.w, h: u.h, top_left }
+    }
+}
+
+/// An overlay window: no frame, above menu bars and other windows, never taking focus.
+priv fn window_spec(s: island.State, screen: Option<island.core.Screen>) -> ui.app.WindowSpec {
+    let size = island.core.window_extent(s.settings.shape, s.presence.needs_room(s.now.mono_ns))
+    let origin: Option<ui.app.Point> = match screen {
+        .Some(sc) => {
+            let p = island.core.window_origin(s.settings.shape, sc, size)
+            .Some(ui.app.Point.new(p.x, p.y))
+        }
+        .None => .None
+    }
+    ui.app.WindowSpec {
+        kind: .OverlayHud { size: ui.app.Size { w: size.w, h: size.h }, origin }
+    }
+}
+
+/// Exchanges data with the media helper between two turns of the event loop.
+priv fn sync_media(mut state: island.State, mut bridge: island.media.Bridge) {
+    if state.outbox is .Some(command) {
+        bridge.send(command)
+        state.outbox = .None
+    }
+    if bridge.poll() is .Some(track) { island.report(mut state, track, std.perf.now_ns()) }
+}
+
+priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    let runner = ui.app.Runner.open<ui.app.Main, island.Msg>()
+    defer runner.close()
+    let settings = match path {
+        .Some(p) => island.load_settings(p)
+        .None => island.core.Settings {}
+    }
+    let saved = settings
+    let state = island.State { now: island.read_now(), settings }
+    let assets = island.Assets.new()
+    let screen: Option<island.core.Screen> = .None
+    let quit = false
+
+    while !quit && runner.next(
+        mut state,
+        { s, mut sh =>
+            sh.window_with(ui.app.MAIN, "Blood Island", island.window_spec(s, screen))
+            sh.every("tick", std.time.millis(TICK_MS), .Tick)
+            // Shrink the window as soon as the closing morph has landed.
+            if s.now.mono_ns < s.presence.settles_ns { sh.at("settle", s.presence.settles_ns, .Tick) }
+            if s.media.playback == .Playing { sh.every("equalizer", std.time.millis(FRAME_MS), .Frame) }
+        },
+        { _id, s, mut v => island.view.draw(s, assets, mut v) },
+        { mut s, move msg, mut _cmds =>
+            if msg is .Quit { quit = true }
+            island.update(mut s, msg, island.read_now())
+        },
+    ) {
+        island.sync_media(mut state, mut bridge)
+        let _ = runner.with_window(ui.app.MAIN) { mut w =>
+            if screen is .None {
+                if ui.Window.window_display(w) is .Some(d) {
+                    screen = .Some(island.screen_of(d))
+                    assets.load_icons(mut w, d.scale)
+                }
+            }
+            assets.show_cover(mut w, state.media)
+        }
+        if state.settings != saved {
+            saved = state.settings
+            if path is .Some(p) {
+                if (try island.save_settings(p, saved)).is_err() {
+                    std.sys.Stdio.eprintln("blood-island: could not save the settings")
+                }
+            }
+        }
+    }
+    if runner.open_error_count() > 0 { 2 } else { 0 }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide {
+        std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio,
+        ui.WindowHost,
+    } {
+        let path = island.settings_path()
+        let bridge = island.media.Bridge.start()?
+        let code = island.run(mut bridge, path)
+        bridge.stop()
+        code
+    }
+}

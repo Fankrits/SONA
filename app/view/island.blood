@@ -1,0 +1,99 @@
+/// The island itself: its silhouette, the morph between closed and open, and hover.
+namespace island.view
+
+/// Segments in each of a notch's two concave corners.
+priv const EAR_STEPS: u64 = 12
+priv const QUARTER_TURN: f32 = 1.5707964
+
+pub fn draw(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let open = s.presence.open
+    let t = v.spring("open", if open { 1.0 } else { 0.0 }, motion.MORPH)
+    let sil = island.core.morph(s.settings.shape, t)
+    v.col("island", ui.Box { h: .Fill, align: .Center }) { mut v =>
+        v.row("silhouette", ui.Box { w: .Hug }) { mut v =>
+            ear(mut v, "ear-left", sil.ear, true)
+            body(s, assets, mut v, sil, t)
+            ear(mut v, "ear-right", sil.ear, false)
+        }
+    }
+    // Listen on the whole window and test the shape here. A handler on the shape itself would
+    // be told the pointer left whenever the window grows under it, before the pointer moved.
+    v.on_input { move ev =>
+        match ev.kind {
+            .Move => {
+                let on = sil.covers(ev.rect.w, ev.x, ev.y)
+                if on != open { .Send(.Hover(on)) } else { .Pass }
+            }
+            .Leave if open => .Send(.Hover(false))
+            _ => .Pass
+        }
+    }
+}
+
+priv fn unit(x: f32) -> f32 { std.f32.min(std.f32.max(x, 0.0), 1.0) }
+
+/// The black body. It holds both layers, which cross-fade as it grows.
+priv fn body(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, sil: island.core.Silhouette, t: f32) {
+    let shade = unit(t)
+    let pill = s.settings.shape == .Pill
+    let frame = v.style(ui.Style {
+        bg: .Some(island.gray(0))
+        radii: .Some(ui.CornerRadii.new(sil.top, sil.top, sil.bottom, sil.bottom))
+        border: if pill { .Some(island.gray(island.BORDER)) } else { .None }
+        border_w: if pill { 1.0 } else { 0.0 }
+        shadow_blur: 18.0 * shade
+        shadow_dy: 6.0 * shade
+        shadow_alpha: 0.5 * shade
+        clip_children: true
+    })
+    // The closed readout is gone by the time the open one is easy to see.
+    let closing = v.style(ui.Style { opacity: unit(1.0 - t * 3.0) })
+    let opening = v.style(ui.Style { opacity: unit((t - 0.2) / 0.7) })
+    v.stack("body", ui.Box { w: .Fixed { pt: sil.w }, h: .Fixed { pt: sil.h }, style: frame }) { mut v =>
+        if t < 0.34 { collapsed(s, assets, mut v, closing) }
+        if t > 0.2 { expanded(s, assets, mut v, opening) }
+    }
+}
+
+priv fn expanded(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, fade: ui.StyleId) {
+    let full = island.core.opened(s.settings.shape)
+    let inset = ui.Insets { left: 18.0, top: 8.0, right: 18.0, bottom: 14.0 }
+    v.col("expanded", ui.Box { h: .Fill, align: .Center, style: fade }) { mut v =>
+        // Laid out at the open size throughout, so opening reveals it instead of reflowing it.
+        v.col("content", ui.Box { w: .Fixed { pt: full.w }, h: .Fixed { pt: full.h }, gap: 6.0, pad: inset }) { mut v =>
+            header(s, assets, mut v)
+            match s.tab {
+                .Music => music(s, assets, mut v)
+                .Timer => timer(s, assets, mut v)
+                .Clock => clock(s, mut v)
+                .Settings => settings(s, assets, mut v)
+            }
+        }
+    }
+}
+
+priv fn ear(mut v: ui.View<island.Msg>, key: str, r: f32, left: bool) {
+    if r < 1.0 { return }
+    v.canvas(key, ui.Size { w: r, h: r }) { mut c, _time => paint_ear(mut c, r, left) }
+}
+
+/// A square with a quarter circle cut out of it: the concave join between a notch and the
+/// screen edge, drawn as a fan from the corner that touches the body.
+priv fn paint_ear(mut c: ui.canvas.Ctx, r: f32, left: bool) {
+    let hub = ui.canvas.Pt.new(if left { r } else { 0.0 }, 0.0)
+    // Only the curve is an outer edge. The others meet the body, a neighbour or the screen,
+    // where anti-aliasing would show as a seam.
+    let flags = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA
+    for i in 0..EAR_STEPS {
+        let from = curve_point(r, left, i)
+        let to = curve_point(r, left, i + 1)
+        c.tri_solid(hub, from, to, island.gray(0), flags)
+    }
+}
+
+priv fn curve_point(r: f32, left: bool, step: u64) -> ui.canvas.Pt {
+    let angle = QUARTER_TURN * (step.to_f32() / EAR_STEPS.to_f32() - 1.0)
+    let x = r * std.f32.cos(angle)
+    let y = r + r * std.f32.sin(angle)
+    ui.canvas.Pt.new(if left { x } else { r - x }, y)
+}

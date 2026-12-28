@@ -1,0 +1,30 @@
+/// The settings tab: the island's shape, and quitting. The island never takes keyboard focus,
+/// so this is the way out.
+namespace island.view
+
+priv fn settings(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    v.col("settings-tab", ui.Box { h: .Fill, gap: 14.0, justify: .Center }) { mut v =>
+        v.row("shape-row", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center }) { mut v =>
+            let label = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.BRIGHT)
+            v.text("shape-label", "Island shape", label)
+            v.space()
+            shape_picker(assets, mut v, s.settings.shape)
+        }
+        v.row("quit-row", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center }) { mut v =>
+            let label = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.SECONDARY)
+            v.text("quit-label", "Blood Island", label)
+            v.space()
+            chip(mut v, assets, "quit", "Quit", .Some(.Power), island.HOVER, .Quit)
+        }
+    }
+}
+
+priv fn shape_picker(assets: island.Assets, mut v: ui.View<island.Msg>, current: island.core.Shape) {
+    let tray = v.style(ui.Style { bg: .Some(island.gray(island.TILE)), corners: .Capsule, pad: ui.Insets.all(2.0) })
+    v.row("shape", ui.Box { w: .Hug, gap: 2.0, style: tray }) { mut v =>
+        let notch = if current == .Notch { island.SELECTED } else { 0 }
+        let pill = if current == .Pill { island.SELECTED } else { 0 }
+        chip(mut v, assets, "notch", "Notch", .None, notch, .SetShape(.Notch))
+        chip(mut v, assets, "pill", "Pill", .None, pill, .SetShape(.Pill))
+    }
+}
