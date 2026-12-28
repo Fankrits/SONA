@@ -11,6 +11,3 @@ for offset in [3.0, 0.0] {
             mouseButton: .left)!.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: 0.2)
 }
-// Shows in the log whether the system accepted the events.
-let now = CGEvent(source: nil)!.location
-print("pointer at \(now.x) \(now.y), may post events: \(CGPreflightPostEventAccess())")
