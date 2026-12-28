@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Blood Island
-Comment=Clock, timer and music controls in a notch at the top of the screen
+Comment=Timer and music controls in a notch at the top of the screen
 Exec=blood-island
 Icon=blood-island
 Terminal=false
 Categories=Utility;
-Keywords=notch;island;music;timer;clock;
+Keywords=notch;island;music;timer;
 StartupNotify=false

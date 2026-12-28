@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds mediaremote-adapter, at a pinned commit, into DIR: the framework and its Perl script.
+# Builds mediaremote-adapter, at a pinned commit, into DIR, laid out as in the app bundle:
+# Frameworks/ holds the framework and Resources/ its Perl script.
 #   packaging/macos/build-adapter.sh DIR
 set -euo pipefail
 
@@ -15,7 +16,7 @@ git -C "$work/src" checkout -q FETCH_HEAD
 cmake -S "$work/src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$work/build" --target MediaRemoteAdapter
 
-mkdir -p "$dir"
-rm -rf "$dir/MediaRemoteAdapter.framework"
-cp -R "$work/build/MediaRemoteAdapter.framework" "$dir/"
-cp "$work/src/bin/mediaremote-adapter.pl" "$dir/"
+mkdir -p "$dir/Frameworks" "$dir/Resources"
+rm -rf "$dir/Frameworks/MediaRemoteAdapter.framework"
+cp -R "$work/build/MediaRemoteAdapter.framework" "$dir/Frameworks/"
+cp "$work/src/bin/mediaremote-adapter.pl" "$dir/Resources/"

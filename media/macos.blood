@@ -19,6 +19,9 @@ use_adapter=
 report() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$@" || exit 0; }
 report_stopped() { report stopped '' '' 0 0 ''; }
 
+# What names a cover. Not the album: browsers send the picture first and fill that in after.
+cover_name='.bundleIdentifier + .title + (.artist // "")'
+
 # A new cover file for the key, or nothing while there is no picture yet.
 cover_file() { printf '%s/art-%s' "$cache" "$(printf '%s' "$1" | cksum | cut -d ' ' -f 1)"; }
 
@@ -36,6 +39,22 @@ save_adapter_cover() {
     esac
 }
 
+# Browsers offer a new song's cover for about a second, which the poll below can miss, so this
+# listens for every change. The alarm ends the listener, so it cannot outlive the app for long.
+watch_covers() {
+    local line json file
+    while kill -0 "$1" 2>/dev/null; do
+        /usr/bin/perl -e 'alarm 10; exec @ARGV' /usr/bin/perl "$adapter_script" "$framework" \
+            stream --no-diff --debounce=0 2>/dev/null |
+            while IFS= read -r line; do
+                case $line in *'"artworkData":"'*) ;; *) continue ;; esac
+                json=$(jq -c .payload <<<"$line")
+                file=$(cover_file "$(jq -r "$cover_name"' | gsub("[\t\n\u001f]"; " ")' <<<"$json")")
+                [ -f "$file" ] || save_adapter_cover "$json" "$file"
+            done
+    done
+}
+
 report_adapter() {
     local json fields file art=
     json=$(adapter get --now)
@@ -49,7 +68,7 @@ report_adapter() {
         .artist // "",
         ((.elapsedTimeNow // .elapsedTime // 0) * 1000 | floor),
         ((.duration // 0) * 1000 | floor),
-        .bundleIdentifier + .title + (.album // "")
+        '"$cover_name"'
     ] | map(tostring | gsub("[\t\n\u001f]"; " ")) | join("\u001f")' <<<"$json")
     IFS=$sep read -r -a part <<< "$fields"
     file=$(cover_file "${part[5]}")
@@ -148,6 +167,7 @@ control_scripted() {
 }
 
 app=
+[ -n "$use_adapter" ] && watch_covers $PPID >/dev/null &
 while true; do
     if [ -n "$use_adapter" ]; then report_adapter; else report_scripted; fi
     # macOS ships bash 3.2, where a timeout and a closed pipe look alike. The report

@@ -18,7 +18,6 @@ notes say how to install each and what the system asks at first start.
 - **Music:** cover art, title, artist, previous, play/pause, next, and a seek bar you can click or drag.
   While closed it shows the cover and an equalizer that moves while something plays
 - **Timer:** 1, 5 and 25 minute presets, pause and reset. The island opens by itself when it ends
-- **Clock**
 - **Settings:** the shape, and **Quit**. The island never takes keyboard focus, so there is no key to close it
 - Clicks next to the closed island go to the windows underneath
 
@@ -31,7 +30,7 @@ Desktop only.
 | Linux (X11) | Any MPRIS player, through `playerctl` (install it) | Yes, on a virtual display with a stand-in player. The `.deb` and AppImage were installed and started on a clean Ubuntu 24.04 |
 | Linux (Wayland) | Same as X11 | No. Blood cannot yet pin the window to the top, so the compositor places it |
 | Windows 10/11 | Windows media controls, through Windows PowerShell | No. Blood's Windows support is experimental. The code compiles to LLVM IR and the helper script parses |
-| macOS 15+ (Apple Silicon) | Anything macOS shows as Now Playing, browsers included, through [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) | On a CircleCI Mac with a stand-in player. Not on a Mac with a camera notch |
+| macOS 15+ (Apple Silicon) | Anything macOS shows as Now Playing, browsers included, through [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) | Yes, on a MacBook with a camera notch running macOS 27, with music in Zen Browser |
 
 Linux notes:
 
@@ -69,6 +68,14 @@ Then, in this folder:
 blood pkg fetch
 blood test
 blood run island.main
+```
+
+On macOS, a run from source controls only Spotify and Apple Music. To control any player, browsers
+included, build the adapter (needs CMake) and point the app at it:
+
+```sh
+bash packaging/macos/build-adapter.sh dist/adapter
+BLOOD_ISLAND_CONTENTS="$PWD/dist/adapter" blood run island.main
 ```
 
 Linux also needs Clang 18 or later (the UI is C23), a Vulkan driver, `wgpu-native` v29 in
@@ -112,7 +119,7 @@ The settings file holds `{"shape":"notch"}` or `{"shape":"pill"}`. If it is miss
 workspace.blood        members and pinned compiler version
 core/                  pure logic, no UI or OS access
   timer.blood          countdown state machine
-  format.blood         clock and timer text
+  format.blood         timer and track text
   layout.blood         shapes, sizes, morph and window placement
   visual.blood         equalizer levels, cover cropping, accent colour
   media.blood          track data and the helper line protocol
@@ -138,7 +145,6 @@ app/                   the desktop program
     header.blood       tabs
     music.blood        \
     timer.blood         | one file per tab
-    clock.blood         |
     settings.blood     /
     widgets.blood      buttons, seek bar, equalizer, artwork
 packaging/             release packages

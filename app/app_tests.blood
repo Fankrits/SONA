@@ -76,6 +76,13 @@ test "seek positions stay inside the track" {
     assert seek_position(-1.0, 200000) == 0
 }
 
+test "the wings beside a camera notch are slimmer until a timer runs" {
+    let s = State { cutout: island.core.Cutout { w: 180.0, h: 32.0 } }
+    assert s.notch().wing == island.core.SLIM_WING
+    s.timer.start(60, 0)
+    assert s.notch().wing == island.core.WING
+}
+
 test "the closed and open bodies sit centered at the top of the window" {
     let closed = rect_in(State {}, 212.0, 32.0, body_id())
     assert closed.x == 6.0 && closed.y == 0.0 && closed.w == 200.0 && closed.h == 32.0

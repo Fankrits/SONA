@@ -2,7 +2,7 @@
 namespace island
 
 @derive(Copy, Eq, Show)
-pub enum Tab { Music, Timer, Clock, Settings }
+pub enum Tab { Music, Timer, Settings }
 
 @derive(Copy, Eq, Show)
 pub enum Msg {
@@ -24,12 +24,10 @@ pub enum Msg {
     Quit
 }
 
-/// The readings `update` needs from the machine's clocks.
+/// The reading `update` needs from the machine's clock.
 @derive(Copy)
 pub struct Now {
     pub mono_ns: u64 = 0
-    pub hour: u64 = 0
-    pub minute: u64 = 0
 }
 
 pub struct State {
@@ -47,6 +45,13 @@ pub struct State {
     pub cutout: island.core.Cutout = island.core.Cutout {}
     /// A media command waiting for the event loop to hand it to the helper.
     pub outbox: Option<island.core.MediaCommand> = .None
+}
+
+/// The camera notch, with wings widened only for a countdown.
+pub fn State.notch(s: island.State) -> island.core.Cutout {
+    let cutout = s.cutout
+    if s.timer.phase is .Idle { cutout.wing = island.core.SLIM_WING }
+    cutout
 }
 
 /// How long the closing spring takes, after which the window can shrink again.

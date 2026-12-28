@@ -1,4 +1,4 @@
-/// Text formatting for the island's clock, timer and track readouts.
+/// Text formatting for the island's timer and track readouts.
 namespace island.core
 
 /// Two-digit, zero-padded number below 100.
@@ -18,9 +18,4 @@ pub fn countdown_text(remaining_ns: u64) -> str {
 /// `m:ss` for a position or length within a track.
 pub fn track_time(ms: u64) -> str {
     island.core.minutes_seconds(ms / 1000)
-}
-
-/// 24-hour `HH:MM`.
-pub fn clock_text(hour: u64, minute: u64) -> str {
-    "${island.core.pad2(hour)}:${island.core.pad2(minute)}"
 }

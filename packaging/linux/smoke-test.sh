@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs a package the way a user would and starts the app on a virtual display. It must still
-# be running after a few seconds, with the island at the top centre showing the clock.
+# be running after a few seconds, with the island at the top centre drawn.
 #   packaging/linux/smoke-test.sh PACKAGE SHOT.png    (.deb, .rpm, .pkg.tar.zst or .AppImage)
 # CI runs it in clean containers. Ubuntu 22.04's software renderer cannot draw into the
 # island's transparent window, so the .deb and the AppImage are tried on 24.04.
@@ -56,13 +56,12 @@ if ! kill -0 "$app" 2>/dev/null; then
     exit 1
 fi
 import -window root "$shot"
-# The island is black at the top centre, its clock text bright; beside it the background shows.
+# The island is black at the top centre; beside it the background shows.
 top=$(convert "$shot" -format '%[hex:p{640,1}]' info:)
 side=$(convert "$shot" -format '%[hex:p{100,1}]' info:)
-text=$(convert "$shot" -crop 212x32+534+0 +repage -format '%[fx:maxima > 0.8]' info:)
-if [[ $top != 000000* || $side != 2F4F6F* || $text != 1 ]]; then
+if [[ $top != 000000* || $side != 2F4F6F* ]]; then
     cat "$log"
-    echo "the island is missing or empty (centre $top, side $side, text $text)" >&2
+    echo "the island is missing (centre $top, side $side)" >&2
     exit 1
 fi
-echo "Blood Island is running, showing the clock at the top centre"
+echo "Blood Island is running, with the island at the top centre"

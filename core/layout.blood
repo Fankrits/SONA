@@ -26,10 +26,14 @@ pub const OPEN_PILL: island.core.Silhouette = island.core.Silhouette { w: 440.0,
 pub struct Cutout {
     pub w: f32 = 0.0
     pub h: f32 = 0.0
+    /// Width of the closed island on each side of the notch.
+    pub wing: f32 = island.core.WING
 }
 
-/// Width of the closed island on each side of a camera notch.
-pub const WING: f32 = 64.0
+/// Room beside a camera notch for a countdown.
+pub const WING: f32 = 48.0
+/// The cover and the equalizer need less.
+pub const SLIM_WING: f32 = 32.0
 
 /// Whether the middle of the closed island is behind the camera notch.
 pub fn hides_center(shape: island.core.Shape, cutout: island.core.Cutout) -> bool {
@@ -44,7 +48,7 @@ pub const SHADOW_MARGIN: f32 = 24.0
 pub fn closed(shape: island.core.Shape, cutout: island.core.Cutout) -> island.core.Silhouette {
     match shape {
         .Notch if island.core.hides_center(shape, cutout) => island.core.Silhouette {
-            w: cutout.w + 2.0 * island.core.WING
+            w: cutout.w + 2.0 * cutout.wing
             h: std.f32.max(cutout.h, island.core.CLOSED_NOTCH.h)
             ear: island.core.CLOSED_NOTCH.ear
             bottom: island.core.CLOSED_NOTCH.bottom

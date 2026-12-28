@@ -1,29 +1,23 @@
 /// The closed island: cover and equalizer while music plays, the countdown while a timer runs,
-/// and the time otherwise.
+/// and nothing otherwise.
 namespace island.view
 
 priv fn collapsed(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, fade: ui.StyleId) {
     let music = s.media.playback == .Playing || s.media.playback == .Paused
     let timing = !(s.timer.phase is .Idle)
-    // Nothing shows behind a camera notch, so the clock moves beside it.
     let split = island.core.hides_center(s.settings.shape, s.cutout)
     let icon: island.Icon = if s.timer.phase is .Done { .Bell } else { .Timer }
     v.col("collapsed", ui.Box { h: .Fill, justify: .Center, style: fade }) { mut v =>
-        v.row("readout", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        v.row("readout", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(if split { 6.0 } else { 12.0 }, 0.0) }) { mut v =>
             if music {
                 artwork(mut v, assets, "art", assets.cover_small, island.COVER_SMALL, 5.0)
             } else if timing {
                 glyph(mut v, assets, "timer-icon", icon, 15.0, 1.0)
             }
-            if !split { v.space() }
-            if !music && !timing {
-                let face = type_style(mut v, 13.0, ui.FACE_SEMIBOLD, island.BRIGHT)
-                v.text("clock", island.core.clock_text(s.now.hour, s.now.minute), face)
-                if !split { v.space() }
-            }
-            if split { v.space() }
+            v.space()
             if timing {
-                if music { glyph(mut v, assets, "timer-icon", icon, 12.0, island.ICON_DIM) }
+                // A wing beside the camera notch has room for the countdown alone.
+                if music && !split { glyph(mut v, assets, "timer-icon", icon, 12.0, island.ICON_DIM) }
                 let face = type_style(mut v, 13.0, ui.FACE_TABULAR_MONO, island.BRIGHT)
                 v.text("left", island.core.countdown_text(s.timer.remaining_ns(s.now.mono_ns)), face)
             } else if music {

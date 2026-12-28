@@ -1,5 +1,5 @@
-Blood Island @VERSION@: a notch or island at the top of the screen with a clock, a timer and
-music controls.
+Blood Island @VERSION@: a notch or island at the top of the screen with a timer and music
+controls.
 
 | Your system | Download |
 |---|---|

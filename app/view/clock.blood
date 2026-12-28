@@ -1,9 +1,0 @@
-/// The clock tab.
-namespace island.view
-
-priv fn clock(s: island.State, mut v: ui.View<island.Msg>) {
-    v.col("clock-tab", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-        let big = type_style(mut v, 56.0, ui.FACE_SEMIBOLD, island.BRIGHT)
-        v.text("time", island.core.clock_text(s.now.hour, s.now.minute), big)
-    }
-}

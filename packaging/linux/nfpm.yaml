@@ -7,7 +7,7 @@ version: ${VERSION}
 section: utils
 priority: optional
 maintainer: Fankrits <Fankrits@users.noreply.github.com>
-description: A notch or island at the top of the screen with a clock, a timer and music controls.
+description: A notch or island at the top of the screen with a timer and music controls.
 homepage: https://github.com/Fankrits/blood-island
 
 archlinux:

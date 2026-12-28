@@ -13,7 +13,6 @@ assets, out = sys.argv[1], sys.argv[2]
 ICONS = [  # (Blood variant, weight, file stem)
     ("Music", "fill", "music-notes-fill"),
     ("Timer", "fill", "timer-fill"),
-    ("Clock", "fill", "clock-fill"),
     ("Gear", "fill", "gear-six-fill"),
     ("Play", "fill", "play-fill"),
     ("Pause", "fill", "pause-fill"),

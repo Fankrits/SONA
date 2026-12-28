@@ -28,9 +28,9 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$binary" "$app/Contents/MacOS/blood-island"
 sed "s/@VERSION@/$version/g" "$here/Info.plist" >"$app/Contents/Info.plist"
 install -m 644 "$notices"/* "$app/Contents/Resources/"
-install -m 644 "$adapter/mediaremote-adapter.pl" "$app/Contents/Resources/"
+install -m 644 "$adapter/Resources/mediaremote-adapter.pl" "$app/Contents/Resources/"
 mkdir "$app/Contents/Frameworks"
-cp -R "$adapter/MediaRemoteAdapter.framework" "$app/Contents/Frameworks/"
+cp -R "$adapter/Frameworks/MediaRemoteAdapter.framework" "$app/Contents/Frameworks/"
 
 iconset=$work/AppIcon.iconset
 mkdir "$iconset"
