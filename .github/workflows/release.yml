@@ -6,7 +6,6 @@ name: release
 on:
   push:
     tags: ["v*"]
-    branches: ["ci/**"]
   workflow_dispatch:
 
 permissions:
@@ -179,5 +178,11 @@ jobs:
         run: |
           (cd dist && sha256sum -- * >SHA256SUMS.txt)
           sed "s/@VERSION@/$VERSION/g" packaging/release-notes.md >notes.md
-          gh release create "$GITHUB_REF_NAME" dist/* --title "Blood Island $VERSION" \
-            --notes-file notes.md --prerelease --verify-tag
+          # A release may exist already (a re-run, or one drafted by hand): complete it.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md --prerelease --draft=false
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "Blood Island $VERSION" \
+              --notes-file notes.md --prerelease --verify-tag
+          fi

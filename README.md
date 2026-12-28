@@ -3,6 +3,13 @@
 A notch / island for the desktop, written in [Blood](https://github.com/anomalyco/blood) with its native `ui` library.
 Inspired by [rustyisland](https://github.com/CHEYCKIT/rustyisland) (MIT). No code is copied from it.
 
+## Install
+
+Download the package for your system from
+[Releases](https://github.com/Fankrits/blood-island/releases): a setup program or portable zip for
+Windows, a `.dmg` for macOS, and `.deb`, `.rpm`, Arch and AppImage packages for Linux. The release
+notes say how to install each and what the system asks at first start.
+
 ## What it does
 
 - A black island at the top center of the screen, in two shapes: **Notch** (flush with the edge) or **Pill**
@@ -21,7 +28,7 @@ Desktop only.
 
 | System | Music source | Tried |
 |---|---|---|
-| Linux (X11) | Any MPRIS player, through `playerctl` (install it) | Yes, on a virtual display with a stand-in player |
+| Linux (X11) | Any MPRIS player, through `playerctl` (install it) | Yes, on a virtual display with a stand-in player. The `.deb` and AppImage were installed and started on a clean Ubuntu 24.04 |
 | Linux (Wayland) | Same as X11 | No. Blood cannot yet pin the window to the top, so the compositor places it |
 | Windows 10/11 | Windows media controls, through Windows PowerShell | No. Blood's Windows support is experimental. The code compiles to LLVM IR and the helper script parses |
 | macOS 15+ (Apple Silicon) | Spotify and Apple Music only, through AppleScript | No. The code compiles to LLVM IR. The helper's shell logic runs under bash 3.2 with a stand-in `osascript` |
@@ -31,10 +38,13 @@ Linux notes:
 - Rounded corners and the shadow need a **compositor**. GNOME, KDE and most desktops have one. On a bare window
   manager run one such as `picom`, or the island sits in a black box.
 - Covers that a player keeps on a web server are downloaded with `curl`.
+- The packages need glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36) and a Vulkan driver.
+- On Ubuntu 22.04 without a GPU driver, as in some virtual machines, the island stays black: the
+  software renderer there cannot draw into a transparent window. Newer releases are fine.
 
 macOS asks once for permission to control the music app.
 
-## Run
+## Build from source
 
 Install Blood (Linux and macOS):
 
@@ -50,12 +60,25 @@ On Windows, use `tools/install/install.ps1` from the same repository and follow 
 Then, in this folder:
 
 ```sh
+blood pkg fetch
 blood test
 blood run island.main
 ```
 
-Linux also needs Clang 19+ (`BLOOD_CC=clang-19`), a Vulkan driver, `wgpu-native` v29 in `/usr/local`, and the
-development packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig.
+Linux also needs Clang 18 or later (the UI is C23), a Vulkan driver, `wgpu-native` v29 in
+`/usr/local`, and the development packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and
+Fontconfig. [`packaging/linux/install-deps.sh`](packaging/linux/install-deps.sh) installs them on
+Ubuntu 22.04.
+
+## Releasing
+
+1. Set `version` in `app/package.blood`.
+2. Push a tag to match, for example `git tag v0.2.0 && git push origin v0.2.0`.
+
+The [release workflow](.github/workflows/release.yml) builds on Ubuntu 22.04, macOS 15 and Windows
+Server 2025, installs and starts every package, and publishes them as a pre-release. Running it by
+hand (**Actions** > **release** > **Run workflow**) does all but publish. While the repository is
+private, runs use paid minutes, and macOS minutes count ten times.
 
 ## Files it writes
 
@@ -83,6 +106,7 @@ media/                 now-playing helpers
   macos.blood          AppleScript script
   windows.blood        PowerShell script
 app/                   the desktop program
+  res/                 Windows icon
   main.blood           window, clocks, event loop
   model.blood          state, messages, update
   store.blood          where the settings file lives
@@ -98,7 +122,15 @@ app/                   the desktop program
     clock.blood         |
     settings.blood     /
     widgets.blood      buttons, seek bar, equalizer, artwork
+packaging/             release packages
+  icon/                app icon (SVG, and a PNG for macOS)
+  linux/               build dependencies, .deb/.rpm/Arch/AppImage, smoke test
+  macos/               Info.plist, .dmg, smoke test
+  windows/             installer, portable zip, smoke test
+  ci/                  toolchain download, version, licence notices
+.github/workflows/     the release workflow
 tools/gen_icons.py     writes app/icons.blood from the Phosphor SVGs
+tools/render_icon.py   writes the app icon files from packaging/icon
 .claude/skills/blood   official Blood agent skill (MIT), copied from the 0.0.25 toolchain
 ```
 
