@@ -1,0 +1,4 @@
+# Scripts and sources keep LF line endings on every system, Windows included.
+* text=auto eol=lf
+*.png binary
+*.ico binary

@@ -1,7 +1,16 @@
 /// The desktop island: a notch or pill at the top of the screen.
 Package {
     name: "island"
+    // The release version. A release tag must match it (see .github/workflows/release.yml).
+    version: "0.1.0"
     entry: "island.main"
+    // The Windows program is a desktop app, without a console window of its own.
+    ffi: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
+    windows: Windows {
+        icon: "res/blood-island.ico"
+        product: "Blood Island"
+        description: "Blood Island"
+    }
     deps: [
         Dep { name: "island.core" }
         Dep { name: "island.media", caps: [.Process] }

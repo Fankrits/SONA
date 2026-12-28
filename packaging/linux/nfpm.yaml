@@ -1,0 +1,78 @@
+# The .deb, .rpm and Arch packages. package.sh runs nfpm inside its staged usr/ tree.
+# playerctl reads and controls the music player; curl fetches covers kept on a server.
+name: blood-island
+arch: amd64
+platform: linux
+version: ${VERSION}
+section: utils
+priority: optional
+maintainer: Fankrits <Fankrits@users.noreply.github.com>
+description: A notch or island at the top of the screen with a clock, a timer and music controls.
+homepage: https://github.com/Fankrits/blood-island
+
+archlinux:
+  packager: Fankrits <Fankrits@users.noreply.github.com>
+
+# Listed one by one, so no package claims system directories such as the icon theme's.
+contents:
+  - src: usr/bin/blood-island
+    dst: /usr/bin/blood-island
+  - src: usr/share/applications/blood-island.desktop
+    dst: /usr/share/applications/blood-island.desktop
+  - src: usr/share/icons/hicolor/scalable/apps/blood-island.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/blood-island.svg
+  - src: usr/share/icons/hicolor/256x256/apps/blood-island.png
+    dst: /usr/share/icons/hicolor/256x256/apps/blood-island.png
+  - src: usr/share/doc/blood-island/
+    dst: /usr/share/doc/blood-island/
+    type: tree
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libgcc-s1
+      - libfontconfig1
+      - libfreetype6
+      - libharfbuzz0b
+      - libvulkan1
+      - libwayland-client0
+      - libxcb1
+      - libxcb-randr0
+      - libxkbcommon0
+    recommends:
+      - playerctl
+      - curl
+      - mesa-vulkan-drivers
+  rpm:
+    # Library names rather than package names, so one .rpm installs on Fedora and openSUSE.
+    depends:
+      - libc.so.6(GLIBC_2.35)(64bit)
+      - libgcc_s.so.1()(64bit)
+      - libfontconfig.so.1()(64bit)
+      - libfreetype.so.6()(64bit)
+      - libharfbuzz.so.0()(64bit)
+      - libvulkan.so.1()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libxcb.so.1()(64bit)
+      - libxcb-randr.so.0()(64bit)
+      - libxkbcommon.so.0()(64bit)
+    recommends:
+      - playerctl
+      - curl
+      - mesa-vulkan-drivers
+  archlinux:
+    depends:
+      - glibc
+      - gcc-libs
+      - fontconfig
+      - freetype2
+      - harfbuzz
+      - libxcb
+      - libxkbcommon
+      - vulkan-icd-loader
+      - wayland
+    # nfpm lists these as optional dependencies on Arch.
+    recommends:
+      - "playerctl: show and control the music player"
+      - "curl: covers kept on a server"

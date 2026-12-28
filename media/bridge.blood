@@ -22,7 +22,9 @@ priv fn helper() -> std.sys.Command {
 /// Starts the helper for this operating system.
 pub fn Bridge.start() -> island.media.Bridge needs { std.sys.Process } fails { std.sys.IoError } {
     let options = std.sys.SpawnOptions.piped()
-    options.stderr = .Inherit
+    // The helper's errors help when debugging. On Windows, inheriting them would open a console
+    // window for PowerShell beside the windowless app, so they are discarded there.
+    options.stderr = if std.os.target() is .Windows { .Null } else { .Inherit }
     let child = std.sys.spawn_io(island.media.helper(), options)?
     island.media.Bridge { child, buffer: std.bytes.Bytes.new() }
 }

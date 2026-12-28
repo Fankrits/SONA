@@ -200,11 +200,15 @@ test "settings survive a restart" {
 }
 
 test "the settings file follows the desktop's config directory" {
-    let .Ok(env) = try std.sys.EnvMap.empty().set("HOME", "/home/ada") else {
-        assert false
-        return
-    }
+    let env = std.sys.EnvMap.empty()
+        .set("HOME", "/home/ada")?
+        .set("APPDATA", "C:/Users/ada/AppData/Roaming")?
     provide { std.sys.Env.Fixed(move env) } {
-        assert settings_path() == .Some("/home/ada/.config/blood-island/settings.json")
+        let folder = match std.os.target() {
+            .Windows => "C:/Users/ada/AppData/Roaming"
+            .MacOs => "/home/ada/Library/Application Support"
+            _ => "/home/ada/.config"
+        }
+        assert settings_path() == .Some("${folder}/blood-island/settings.json")
     }
 }
