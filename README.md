@@ -72,13 +72,24 @@ Ubuntu 22.04.
 
 ## Releasing
 
+CircleCI builds releases, as set out in [`.circleci/config.yml`](.circleci/config.yml).
+
+Set up once:
+
+1. In CircleCI, add this repository as a project.
+2. On GitHub, create a fine-grained token for this repository only, with **Contents: Read and write**.
+3. In CircleCI, under **Organization Settings** > **Contexts**, create the context
+   `blood-island-release` and add the variable `GH_TOKEN` holding that token.
+
+Then, for each release:
+
 1. Set `version` in `app/package.blood`.
 2. Push a tag to match, for example `git tag v0.2.0 && git push origin v0.2.0`.
 
-The [release workflow](.github/workflows/release.yml) builds on Ubuntu 22.04, macOS 15 and Windows
-Server 2025, installs and starts every package, and publishes them as a pre-release. Running it by
-hand (**Actions** > **release** > **Run workflow**) does all but publish. While the repository is
-private, runs use paid minutes, and macOS minutes count ten times.
+The pipeline builds on Ubuntu 22.04, macOS 15 and Windows Server 2025, installs and starts every
+package, and publishes them as a pre-release. Other pushes run nothing. To build and test without
+publishing, trigger a pipeline by hand with the parameter `package` set to `true`. macOS minutes
+cost the most credits.
 
 ## Files it writes
 
@@ -126,9 +137,9 @@ packaging/             release packages
   icon/                app icon (SVG, and a PNG for macOS)
   linux/               build dependencies, .deb/.rpm/Arch/AppImage, smoke test
   macos/               Info.plist, .dmg, smoke test
-  windows/             installer, portable zip, smoke test
-  ci/                  toolchain download, version, licence notices
-.github/workflows/     the release workflow
+  windows/             toolchain setup, build, installer, portable zip, smoke test
+  ci/                  toolchain download, version, licence notices, publishing
+.circleci/config.yml   the release pipeline
 tools/gen_icons.py     writes app/icons.blood from the Phosphor SVGs
 tools/render_icon.py   writes the app icon files from packaging/icon
 .claude/skills/blood   official Blood agent skill (MIT), copied from the 0.0.25 toolchain

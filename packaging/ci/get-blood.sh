@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Unpacks the Blood toolchain that workspace.blood pins into DIR, after checking it against the
-# release's SHA256SUMS.txt. Runs on Linux, macOS and Windows (Git Bash). In GitHub Actions it
-# also puts blood on PATH and sets BLOOD_HOME.
+# release's SHA256SUMS.txt. Runs on Linux, macOS and Windows (Git Bash). On CircleCI it also
+# puts blood on PATH and sets BLOOD_HOME for the steps that follow.
 #   packaging/ci/get-blood.sh DIR
 set -euo pipefail
 
@@ -38,13 +38,9 @@ esac
 # The Windows archive keeps its programs in bin/.
 bin=$dir
 if [ -d "$dir/bin" ]; then bin=$dir/bin; fi
-if [ -n "${GITHUB_PATH:-}" ]; then
-    home=$dir
-    if command -v cygpath >/dev/null; then
-        bin=$(cygpath -w "$bin")
-        home=$(cygpath -w "$dir")
-    fi
-    echo "$bin" >>"$GITHUB_PATH"
-    echo "BLOOD_HOME=$home" >>"$GITHUB_ENV"
+if [ -n "${BASH_ENV:-}" ]; then
+    # $PATH stays literal here, to be expanded when a later step reads the file.
+    # shellcheck disable=SC2016
+    printf 'export PATH="%s:$PATH"\nexport BLOOD_HOME="%s"\n' "$bin" "$dir" >>"$BASH_ENV"
 fi
 echo "Blood $version unpacked into $dir"

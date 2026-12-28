@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Installs the app from the disk image, opens it, and checks it is still running after a few
-# seconds. SHOT.png gets the screen. Meant for a throwaway machine such as a CI runner.
+# Installs the app from the disk image, opens it, and checks that after a few seconds it is still
+# running and shows a window. SHOT.png gets the screen. Meant for a throwaway machine such as a CI
+# runner.
 #   packaging/macos/smoke-test.sh IMAGE.dmg SHOT.png
 set -euo pipefail
 
@@ -14,11 +15,18 @@ hdiutil detach "$mount" -quiet
 log=$(mktemp)
 open --stdout "$log" --stderr "$log" "/Applications/Blood Island.app"
 sleep 10
-if ! pgrep -x blood-island >/dev/null; then
+if ! pid=$(pgrep -x blood-island); then
     cat "$log"
     echo "Blood Island is not running" >&2
     exit 1
 fi
-screencapture -x "$shot"
+windows=$(swift "$(dirname "$0")/list-windows.swift" "$pid")
+if [ -z "$windows" ]; then
+    cat "$log"
+    echo "Blood Island shows no window" >&2
+    exit 1
+fi
+screencapture -x "$shot" || echo "could not capture the screen" >&2
 pkill -x blood-island
-echo "Blood Island is running"
+echo "Blood Island is running, with windows (x y width height):"
+echo "$windows"

@@ -9,8 +9,8 @@ if [ -z "$version" ]; then
     echo "no version in app/package.blood" >&2
     exit 1
 fi
-if [ "${GITHUB_REF_TYPE:-}" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-    echo "tag $GITHUB_REF_NAME does not match the version $version in app/package.blood" >&2
+if [ -n "${CIRCLE_TAG:-}" ] && [ "$CIRCLE_TAG" != "v$version" ]; then
+    echo "tag $CIRCLE_TAG does not match the version $version in app/package.blood" >&2
     exit 1
 fi
 echo "$version"

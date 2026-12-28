@@ -25,7 +25,7 @@ if [ -z "${BLOOD_CC:-}" ]; then
         as_root tee /etc/apt/sources.list.d/llvm.list >/dev/null
     as_root apt-get update -q
     as_root apt-get install -y -q --no-install-recommends "clang-$llvm" "lld-$llvm"
-    if [ -n "${GITHUB_ENV:-}" ]; then echo "BLOOD_CC=clang-$llvm" >>"$GITHUB_ENV"; fi
+    if [ -n "${BASH_ENV:-}" ]; then echo "export BLOOD_CC=clang-$llvm" >>"$BASH_ENV"; fi
 fi
 
 # Only wgpu-native's static library is installed, so the program carries it and needs no

@@ -1,0 +1,173 @@
+# Builds the Linux, macOS and Windows packages, and tests each by installing it and starting the
+# app. Pushing a tag v<version> (the version in app/package.blood) publishes them as a GitHub
+# release; a run started by hand with `package` set builds and tests without publishing. Other
+# pushes run nothing. The scripts are in packaging/.
+version: 2.1
+
+functions:
+  setup-github-cli: github.com/circleci-functions/setup-github-cli@v0.4.0
+
+parameters:
+  package:
+    description: Build and test every package without publishing. For runs started by hand.
+    type: boolean
+    default: false
+
+executors:
+  small:
+    docker:
+      - image: cimg/base:current
+    resource_class: small
+  linux:
+    machine:
+      # The oldest Ubuntu the packages support, so they need no glibc newer than 2.35.
+      image: ubuntu-2204:current
+    resource_class: medium
+  macos:
+    macos:
+      # macOS 15, the oldest macOS Blood supports.
+      xcode: "16.4.0"
+    resource_class: m4pro.medium
+    environment:
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
+  windows:
+    machine:
+      image: windows-server-2025-gui:current
+      shell: powershell.exe -ExecutionPolicy Bypass
+    resource_class: windows.medium
+
+commands:
+  store-packages:
+    description: Keep the packages and screenshots, and hand the packages to the publish job.
+    steps:
+      - store_artifacts:
+          path: dist/packages
+          destination: packages
+      - store_artifacts:
+          path: dist/screenshots
+          destination: screenshots
+      - persist_to_workspace:
+          root: dist
+          paths: [packages]
+
+jobs:
+  version:
+    executor: small
+    steps:
+      - checkout
+      - run:
+          name: Check that a tag matches the app version
+          command: bash packaging/ci/version.sh
+
+  linux:
+    executor: linux
+    steps:
+      - checkout
+      - run:
+          name: Install build dependencies
+          command: bash packaging/linux/install-deps.sh
+      - run:
+          name: Get Blood
+          command: bash packaging/ci/get-blood.sh "$HOME/blood"
+      - run:
+          name: Check, lint and test
+          command: |
+            blood pkg fetch
+            blood check
+            blood lint
+            blood test
+      - run:
+          name: Build and package
+          command: |
+            version=$(bash packaging/ci/version.sh)
+            blood build island.main -o dist/bin/blood-island
+            bash packaging/ci/notices.sh dist/notices
+            bash packaging/linux/package.sh dist/bin/blood-island "$version" dist/notices dist/packages
+      - run:
+          name: Install and run each package on a clean system
+          command: |
+            mkdir -p dist/screenshots
+            try() { docker run --rm -v "$PWD:/src" -w /src "$1" bash packaging/linux/smoke-test.sh "$2" "$3"; }
+            try ubuntu:24.04 dist/packages/*.deb dist/screenshots/deb.png
+            try fedora:latest dist/packages/*.rpm dist/screenshots/rpm.png
+            try archlinux:latest dist/packages/*.pkg.tar.zst dist/screenshots/arch.png
+            try ubuntu:24.04 dist/packages/*.AppImage dist/screenshots/appimage.png
+      - store-packages
+
+  macos:
+    executor: macos
+    steps:
+      - checkout
+      - run:
+          name: Get Blood
+          command: bash packaging/ci/get-blood.sh "$HOME/blood"
+      - run:
+          name: Check and test
+          command: |
+            blood pkg fetch
+            blood check
+            blood test
+      - run:
+          name: Build and package
+          command: |
+            version=$(bash packaging/ci/version.sh)
+            blood build island.main -o dist/bin/blood-island
+            bash packaging/ci/notices.sh dist/notices
+            bash packaging/macos/package.sh dist/bin/blood-island "$version" dist/notices dist/packages
+      - run:
+          name: Install and run the app
+          command: |
+            mkdir -p dist/screenshots
+            bash packaging/macos/smoke-test.sh dist/packages/*.dmg dist/screenshots/macos.png
+      - store-packages
+
+  windows:
+    executor: windows
+    steps:
+      - checkout
+      - run:
+          name: Set up the toolchain
+          command: .\packaging\windows\setup.ps1
+      - run:
+          name: Check, test, build and package
+          command: .\packaging\windows\build.ps1
+      - run:
+          name: Install and run the app
+          command: |
+            $setup = (Get-Item dist\packages\*-setup.exe).FullName
+            .\packaging\windows\smoke-test.ps1 -Setup $setup -Shot "$PWD\dist\screenshots\windows.png"
+      - store-packages
+
+  publish:
+    executor: small
+    steps:
+      - checkout
+      - attach_workspace:
+          at: dist
+      - setup-github-cli:
+          with:
+            version: 2.108.0
+      - run:
+          name: Publish the GitHub release
+          command: bash packaging/ci/publish.sh dist/packages
+
+workflows:
+  release:
+    jobs:
+      - version:
+          # Version tags, and runs started by hand with `package` set.
+          filters: &build pipeline.git.tag matches /^v.*/ or pipeline.parameters.package
+      - linux:
+          requires: [version]
+          filters: *build
+      - macos:
+          requires: [version]
+          filters: *build
+      - windows:
+          requires: [version]
+          filters: *build
+      - publish:
+          # Holds GH_TOKEN, so only this job can write to the repository.
+          context: blood-island-release
+          requires: [linux, macos, windows]
+          filters: pipeline.git.tag matches /^v.*/

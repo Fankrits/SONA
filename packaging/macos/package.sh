@@ -15,6 +15,13 @@ root=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# The release notes and Info.plist promise macOS 15: refuse a program that needs anything newer.
+minos=$(vtool -show-build "$binary" | awk '$1 == "minos" { print $2 }')
+if [ "$minos" != 15.0 ]; then
+    echo "$binary is built for macOS $minos, not 15.0 (set MACOSX_DEPLOYMENT_TARGET=15.0)" >&2
+    exit 1
+fi
+
 app="$work/image/Blood Island.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$binary" "$app/Contents/MacOS/blood-island"
