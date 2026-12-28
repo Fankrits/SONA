@@ -54,11 +54,11 @@ expect_window() {
     windows=$(swift "$here/list-windows.swift" "$pid")
     echo "$2: $windows" | tr '\n' ' '
     echo
+    screencapture -x "$shots/macos-$2.png" || echo "could not capture the screen" >&2
     awk -v width="$1" '
         $1 == "screen" { screen = $2 }
         $1 != "screen" && $2 == 0 && $3 == width && ($1 + $3 / 2 - screen / 2) ^ 2 <= 1 { found = 1 }
         END { exit !found }' <<<"$windows" || fail "No centred window $1 points wide while $2"
-    screencapture -x "$shots/macos-$2.png" || echo "could not capture the screen" >&2
 }
 
 screen=$(swift "$here/list-windows.swift" "$pid" | awk '$1 == "screen" { print $2 }')
