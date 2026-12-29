@@ -20,6 +20,8 @@ pub const CLOSED_NOTCH: island.core.Silhouette = island.core.Silhouette { w: 200
 pub const OPEN_NOTCH: island.core.Silhouette = island.core.Silhouette { w: 440.0, h: 188.0, ear: 14.0, bottom: 26.0 }
 pub const CLOSED_PILL: island.core.Silhouette = island.core.Silhouette { w: 200.0, h: 34.0, top: 17.0, bottom: 17.0 }
 pub const OPEN_PILL: island.core.Silhouette = island.core.Silhouette { w: 440.0, h: 188.0, top: 30.0, bottom: 30.0 }
+/// Open height when the search tab is active.
+pub const SEARCH_H: f32 = 368.0
 
 /// The camera notch at the top of a display, or all zero where there is none.
 @derive(Copy, Eq, Show)
@@ -63,6 +65,12 @@ pub fn opened(shape: island.core.Shape) -> island.core.Silhouette {
         .Notch => island.core.OPEN_NOTCH
         .Pill => island.core.OPEN_PILL
     }
+}
+
+/// The open silhouette, expanded vertically when `tall` (the search tab) is active.
+pub fn opened_for(shape: island.core.Shape, tall: bool) -> island.core.Silhouette {
+    let s = island.core.opened(shape)
+    if tall { island.core.Silhouette { w: s.w, h: island.core.SEARCH_H, ear: s.ear, top: s.top, bottom: s.bottom } } else { s }
 }
 
 /// Multiplier for the island's corner and ear radii.
@@ -134,6 +142,35 @@ pub struct Extent {
 /// it, with shadow room while open.
 pub fn window_extent(shape: island.core.Shape, cutout: island.core.Cutout, roomy: bool) -> island.core.Extent {
     island.core.extent_with(shape, cutout, .Regular, roomy)
+}
+
+/// Like `morph_with`, with `tall_t` smoothly springing between normal open height and `SEARCH_H`.
+pub fn morph_for(shape: island.core.Shape, cutout: island.core.Cutout, corners: island.core.Corners, t: f32, tall_t: f32) -> island.core.Silhouette {
+    let a = island.core.closed(shape, cutout).with_corners(corners)
+    let b = island.core.opened(shape).with_corners(corners)
+    let k = std.f32.max(t, 0.0)
+    let h_open = island.core.lerp(b.h, island.core.SEARCH_H, std.f32.max(tall_t, 0.0))
+    island.core.Silhouette {
+        w: island.core.lerp(a.w, b.w, k)
+        h: island.core.lerp(a.h, h_open, k)
+        ear: island.core.lerp(a.ear, b.ear, k)
+        top: island.core.lerp(a.top, b.top, k)
+        bottom: island.core.lerp(a.bottom, b.bottom, k)
+    }
+}
+
+/// Like `extent_with`, sizing for the scaled corner and ear radii, and `tall` for search height.
+pub fn extent_for(shape: island.core.Shape, cutout: island.core.Cutout, corners: island.core.Corners, roomy: bool, tall: bool) -> island.core.Extent {
+    if roomy {
+        let s = island.core.opened_for(shape, tall).with_corners(corners)
+        island.core.Extent {
+            w: s.outer_width() + 2.0 * island.core.SHADOW_MARGIN
+            h: s.h + island.core.SHADOW_MARGIN
+        }
+    } else {
+        let s = island.core.closed(shape, cutout).with_corners(corners)
+        island.core.Extent { w: s.outer_width(), h: s.h }
+    }
 }
 
 /// Like `window_extent`, sizing for the scaled corner and ear radii.

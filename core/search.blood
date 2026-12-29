@@ -1,0 +1,312 @@
+/// Fuzzy search engine for apps, files, and web queries.
+/// Fuzzy scoring adapted from blood-launcher (https://github.com/davidpdrsn/blood-launcher).
+namespace island.core
+
+const SCORE_MATCH: u64 = 16
+const GAP_START: u64 = 3
+const GAP_EXTENSION: u64 = 1
+const BONUS_BOUNDARY: u64 = 8
+const BONUS_DELIMITER: u64 = 9
+const BONUS_WHITE: u64 = 10
+const BONUS_CAMEL: u64 = 5
+const BONUS_CONSECUTIVE: u64 = 4
+
+@derive(Copy, Eq, Show)
+pub enum SearchKind { App, File, Web }
+
+@derive(Eq, Show)
+pub struct SearchResult {
+    pub kind: island.core.SearchKind
+    pub title: str
+    pub subtitle: str
+    pub target: str
+}
+
+@derive(Copy, Eq)
+priv enum CharClass { White, NonWord, Delimiter, Lower, Upper, Letter, Number }
+
+priv fn class_of(c: u32) -> island.core.CharClass {
+    if c >= 'a' && c <= 'z' { return .Lower }
+    if c >= 'A' && c <= 'Z' { return .Upper }
+    if c >= '0' && c <= '9' { return .Number }
+    if c == ' ' || (c >= 9 && c <= 13) || c == 0xa0 { return .White }
+    if c == '/' || c == ',' || c == ':' || c == ';' || c == '|' { return .Delimiter }
+    if c < 0xc0 { return .NonWord }
+    .Letter
+}
+
+priv fn bonus_for(before: island.core.CharClass, class: island.core.CharClass) -> u64 {
+    let word = !(class is .White) && !(class is .NonWord) && !(class is .Delimiter)
+    if word {
+        match before {
+            .White => return BONUS_WHITE
+            .Delimiter => return BONUS_DELIMITER
+            .NonWord => return BONUS_BOUNDARY
+            _ => ()
+        }
+    }
+    if (before is .Lower && class is .Upper) || (!(before is .Number) && class is .Number) { return BONUS_CAMEL }
+    match class { .White => BONUS_WHITE, .NonWord => BONUS_BOUNDARY, _ => 0 }
+}
+
+@derive(Copy)
+priv struct Cell { score: u64 = 0, bonus: u64 = 0, live: bool = false }
+
+priv fn sat_sub(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+/// Returns a positive fuzzy-match score when every character of `needle` appears in order in
+/// `hay`, or 0 when there is no match.
+pub fn fuzzy_score(needle: str, hay: str) -> u64 {
+    let q = std.text.lower(needle.trim())
+    if q.is_empty() { return 0 }
+    let want: Vec<u32> = []
+    for c in q.chars() { let u: u32 = c; want.push(u) }
+    let folded: Vec<u32> = []
+    for c in std.text.lower(hay).chars() { let u: u32 = c; folded.push(u) }
+    let bonus: Vec<u64> = []
+    let before = island.core.CharClass.White
+    for c in hay.chars() {
+        let class = island.core.class_of(c)
+        bonus.push(island.core.bonus_for(before, class))
+        before = class
+    }
+    let n = std.num.min(folded.len(), bonus.len())
+    let row: Vec<island.core.Cell> = [island.core.Cell {} for _ in 0..n]
+    let first = n
+    let i: u64 = 0
+    for j in 0..n {
+        if i < want.len() && folded[j] == want[i] {
+            if i == 0 { first = j }
+            i += 1
+        }
+    }
+    if i < want.len() || want.is_empty() { return 0 }
+    for j in first..n {
+        if folded[j] == want[0] {
+            row[j] = island.core.Cell { score: bonus[j] * 2 + SCORE_MATCH, bonus: bonus[j], live: true }
+        }
+    }
+    for k in 1..want.len() {
+        let gap: u64 = 0
+        let last: u64 = 0
+        let cell = island.core.Cell {}
+        let started = false
+        for j in 0..n {
+            let old = row[j]
+            let next = island.core.Cell {}
+            if j > 0 && started && folded[j] == want[k] { next = island.core.step_cell(gap, bonus[j], cell) }
+            row[j] = next
+            gap = std.num.max(island.core.sat_sub(last, GAP_START), island.core.sat_sub(gap, GAP_EXTENSION))
+            if old.live { started = true }
+            last = old.score
+            cell = old
+        }
+    }
+    let best: u64 = 0
+    for cell in row { best = std.num.max(best, cell.score) }
+    best
+}
+
+priv fn step_cell(gap: u64, bonus: u64, cell: island.core.Cell) -> island.core.Cell {
+    if !cell.live { return island.core.Cell { score: gap + bonus + SCORE_MATCH, bonus, live: true } }
+    let run = std.num.max(cell.bonus, BONUS_CONSECUTIVE)
+    if bonus >= BONUS_BOUNDARY && bonus > run { run = bonus }
+    let joined = cell.score + std.num.max(run, bonus)
+    let skipped = gap + bonus
+    if joined > skipped {
+        island.core.Cell { score: joined + SCORE_MATCH, bonus: run, live: true }
+    } else {
+        island.core.Cell { score: skipped + SCORE_MATCH, bonus, live: true }
+    }
+}
+
+/// The filename without a trailing `.app` suffix when naming an application.
+pub fn app_name(path: str) -> str {
+    let name = island.core.file_name(path)
+    if name.ends_with(".app") && name.len() > 4 {
+        return name[0..name.len() - 4].clone()
+    }
+    name
+}
+
+/// The parent folder of `path` for showing as a compact subtitle.
+pub fn parent_dir(path: str) -> str {
+    let at = path.rfind("/") catch { std.NotFound {} => return "" }
+    if at == 0 { return "/" }
+    path[0..at].clone()
+}
+
+/// Percent-encodes UTF-8 bytes outside RFC 3986 unreserved characters for query strings.
+pub fn url_encode(text: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let bytes = std.bytes.of_str(text)
+    let out = ""
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        let unreserved = (b >= 65 && b <= 90)
+            || (b >= 97 && b <= 122)
+            || (b >= 48 && b <= 57)
+            || b == 45 || b == 95 || b == 46 || b == 126
+        if unreserved {
+            out.push(text[i..i + 1])
+        } else if b == 32 {
+            out.push("+")
+        } else {
+            let hi = (b >> 4).to_u64()
+            let lo = (b & 15).to_u64()
+            out.push("%")
+            out.push(hex[hi..hi + 1])
+            out.push(hex[lo..lo + 1])
+        }
+    }
+    out
+}
+
+/// True when `query` looks like a URL or bare domain (e.g. `https://a.com` or `github.com`).
+pub fn looks_like_url(query: str) -> bool {
+    let q = query.trim()
+    if q.is_empty() || q.contains(" ") { return false }
+    if q.starts_with("https://") || q.starts_with("http://") { return true }
+    let dot = q.rfind(".") catch { std.NotFound {} => return false }
+    dot > 0 && dot + 2 < q.len()
+}
+
+/// The URL opened when choosing a direct URL result.
+pub fn direct_url(query: str) -> str {
+    let q = query.trim()
+    if q.starts_with("https://") || q.starts_with("http://") { return q.clone() }
+    "https://${q}"
+}
+
+/// The web search URL for `query` using the chosen engine.
+pub fn web_search_url_for(query: str, engine: island.core.SearchEngine) -> str {
+    let encoded = island.core.url_encode(query.trim())
+    match engine {
+        .Google => "https://www.google.com/search?q=${encoded}"
+        .DuckDuckGo => "https://duckduckgo.com/?q=${encoded}"
+        .Brave => "https://search.brave.com/search?q=${encoded}"
+        .Perplexity => "https://www.perplexity.ai/search?q=${encoded}"
+    }
+}
+
+/// Display name of a web search engine.
+pub fn search_engine_name(engine: island.core.SearchEngine) -> str {
+    let name: str = match engine {
+        .Google => "Google Search"
+        .DuckDuckGo => "DuckDuckGo"
+        .Brave => "Brave Search"
+        .Perplexity => "Perplexity"
+    }
+    name.clone()
+}
+
+/// The web search URL for `query` (Google).
+pub fn web_search_url(query: str) -> str {
+    island.core.web_search_url_for(query, .Google)
+}
+
+priv struct ScoredHit {
+    exact: bool
+    prefix: bool
+    is_app: bool
+    score: u64
+    lower: str
+    result: island.core.SearchResult
+}
+
+priv fn hit_order(a: island.core.ScoredHit, b: island.core.ScoredHit) -> Ordering {
+    if a.exact != b.exact { return if a.exact { .Less } else { .Greater } }
+    if a.prefix != b.prefix { return if a.prefix { .Less } else { .Greater } }
+    if a.is_app != b.is_app { return if a.is_app { .Less } else { .Greater } }
+    if a.score != b.score { return if a.score > b.score { .Less } else { .Greater } }
+    std.text.cmp(a.lower, b.lower)
+}
+
+/// Ranks fuzzy-matched apps and files, plus direct URL and web search actions.
+pub fn rank_results(query: str, apps: [str], files: [str], max_results: u64) -> Vec<island.core.SearchResult> {
+    island.core.rank_results_with(query, apps, files, max_results, true, .Google)
+}
+
+/// Ranks fuzzy-matched apps and files, optionally adding direct URL and web search actions.
+pub fn rank_results_with(
+    query: str,
+    apps: [str],
+    files: [str],
+    max_results: u64,
+    include_web: bool,
+    engine: island.core.SearchEngine,
+) -> Vec<island.core.SearchResult> {
+    let trimmed = query.trim()
+    if trimmed.is_empty() || max_results == 0 { return [] }
+    let q = std.text.lower(trimmed)
+    let hits: Vec<island.core.ScoredHit> = []
+
+    for path in apps {
+        let name = island.core.app_name(path)
+        let score = island.core.fuzzy_score(q, name)
+        if score == 0 { continue }
+        let lower = std.text.lower(name)
+        hits.push(island.core.ScoredHit {
+            exact: lower == q
+            prefix: lower.starts_with(q)
+            is_app: true
+            score
+            lower
+            result: island.core.SearchResult {
+                kind: .App
+                title: name
+                subtitle: "Application"
+                target: path.clone()
+            }
+        })
+    }
+
+    for path in files {
+        let name = island.core.file_name(path)
+        let score = island.core.fuzzy_score(q, name)
+        if score == 0 { continue }
+        let lower = std.text.lower(name)
+        hits.push(island.core.ScoredHit {
+            exact: lower == q
+            prefix: lower.starts_with(q)
+            is_app: false
+            score
+            lower
+            result: island.core.SearchResult {
+                kind: .File
+                title: name
+                subtitle: island.core.parent_dir(path)
+                target: path.clone()
+            }
+        })
+    }
+
+    hits.sort_by({ a, b => island.core.hit_order(a, b) })
+
+    let url_hit = include_web && island.core.looks_like_url(trimmed)
+    let web_slots: u64 = if !include_web { 0 } else if url_hit { 2 } else { 1 }
+    let local_limit = if max_results > web_slots { max_results - web_slots } else { 0 }
+    let out: Vec<island.core.SearchResult> = []
+    let taken = std.num.min(hits.len(), local_limit)
+    for i in 0..taken {
+        out.push(hits[i].result.clone())
+    }
+    if url_hit {
+        let url = island.core.direct_url(trimmed)
+        out.push(island.core.SearchResult {
+            kind: .Web
+            title: "Open ${trimmed}"
+            subtitle: url.clone()
+            target: url
+        })
+    }
+    if include_web {
+        out.push(island.core.SearchResult {
+            kind: .Web
+            title: "Search the web for \"${trimmed}\""
+            subtitle: island.core.search_engine_name(engine)
+            target: island.core.web_search_url_for(trimmed, engine)
+        })
+    }
+    out
+}

@@ -29,6 +29,17 @@ pub enum CoverShape { Rounded, Square, Circle }
 @derive(Copy, Eq, Show)
 pub enum Animation { Standard, Calm, Snappy, Bouncy }
 
+/// Which search engine the web search result opens.
+@derive(Copy, Eq, Show)
+pub enum SearchEngine { Google, DuckDuckGo, Brave, Perplexity }
+
+/// Global hotkey that toggles Search open/closed (macOS).
+@derive(Copy, Eq, Show)
+pub enum SearchShortcut { Off, OptionSpace, ControlSpace, ShiftCommandK }
+
+pub const SEARCH_MAX_MIN: u64 = 3
+pub const SEARCH_MAX_LIMIT: u64 = 8
+
 @derive(Eq, Show)
 pub struct Settings {
     pub shape: island.core.Shape = island.core.Shape.Notch
@@ -51,6 +62,16 @@ pub struct Settings {
     pub animation: island.core.Animation = island.core.Animation.Standard
     pub closed_art: bool = true
     pub closed_equalizer: bool = true
+    /// Whether the island shows the search tab.
+    pub search: bool = true
+    pub search_apps_on: bool = true
+    pub search_files_on: bool = true
+    pub search_web_on: bool = true
+    pub search_engine: island.core.SearchEngine = island.core.SearchEngine.Google
+    pub search_shortcut: island.core.SearchShortcut = island.core.SearchShortcut.OptionSpace
+    pub search_max: u64 = 6
+    pub search_icons: bool = true
+    pub search_subtitles: bool = true
     /// Whether the island shows the timer tab.
     pub timer: bool = true
     /// The timer's three presets, in minutes.
@@ -91,6 +112,15 @@ priv struct SettingsFile {
     animation: str = "standard"
     closed_art: bool = true
     closed_equalizer: bool = true
+    search: bool = true
+    search_apps_on: bool = true
+    search_files_on: bool = true
+    search_web_on: bool = true
+    search_engine: str = "google"
+    search_shortcut: str = "option-space"
+    search_max: u64 = 6
+    search_icons: bool = true
+    search_subtitles: bool = true
     timer: bool = true
     presets: Vec<u64> = [1, 5, 25]
     open_when_done: bool = true
@@ -135,6 +165,18 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         .Snappy => "snappy"
         .Bouncy => "bouncy"
     }
+    let search_engine: str = match s.search_engine {
+        .Google => "google"
+        .DuckDuckGo => "duckduckgo"
+        .Brave => "brave"
+        .Perplexity => "perplexity"
+    }
+    let search_shortcut: str = match s.search_shortcut {
+        .Off => "off"
+        .OptionSpace => "option-space"
+        .ControlSpace => "control-space"
+        .ShiftCommandK => "shift-cmd-k"
+    }
     std.json.encode(SettingsFile {
         shape: shape.clone()
         hover: hover.clone()
@@ -154,6 +196,15 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         animation: animation.clone()
         closed_art: s.closed_art
         closed_equalizer: s.closed_equalizer
+        search: s.search
+        search_apps_on: s.search_apps_on
+        search_files_on: s.search_files_on
+        search_web_on: s.search_web_on
+        search_engine: search_engine.clone()
+        search_shortcut: search_shortcut.clone()
+        search_max: std.num.clamp(s.search_max, island.core.SEARCH_MAX_MIN, island.core.SEARCH_MAX_LIMIT)
+        search_icons: s.search_icons
+        search_subtitles: s.search_subtitles
         timer: s.timer
         presets: [s.presets[0], s.presets[1], s.presets[2]]
         open_when_done: s.open_when_done
@@ -222,6 +273,31 @@ pub fn decode_settings(text: str) -> island.core.Settings {
         }
         closed_art: file.closed_art
         closed_equalizer: file.closed_equalizer
+        search: file.search
+        search_apps_on: file.search_apps_on
+        search_files_on: file.search_files_on
+        search_web_on: file.search_web_on
+        search_engine: if file.search_engine == "duckduckgo" {
+            .DuckDuckGo
+        } else if file.search_engine == "brave" {
+            .Brave
+        } else if file.search_engine == "perplexity" {
+            .Perplexity
+        } else {
+            .Google
+        }
+        search_shortcut: if file.search_shortcut == "off" {
+            .Off
+        } else if file.search_shortcut == "control-space" {
+            .ControlSpace
+        } else if file.search_shortcut == "shift-cmd-k" {
+            .ShiftCommandK
+        } else {
+            .OptionSpace
+        }
+        search_max: std.num.clamp(file.search_max, island.core.SEARCH_MAX_MIN, island.core.SEARCH_MAX_LIMIT)
+        search_icons: file.search_icons
+        search_subtitles: file.search_subtitles
         timer: file.timer
         presets: island.core.presets_from(file.presets)
         open_when_done: file.open_when_done

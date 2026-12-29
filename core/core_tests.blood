@@ -439,3 +439,37 @@ test "tinted backgrounds stay dark enough for grey text on the brightest colours
         assert (c.r.to_u64() * 299 + c.g.to_u64() * 587 + c.b.to_u64() * 114) / 1000 <= island.core.BACKGROUND_MAX_LUMA
     }
 }
+
+test "fuzzy search ranks apps above files and includes web search" {
+    let apps = ["/Applications/Safari.app", "/Applications/Zen.app", "/System/Applications/Notes.app"]
+    let files = ["/Users/me/Documents/zen-notes.txt"]
+    let hits = rank_results("zen", apps, files, 6)
+    assert hits.len() == 3
+    assert hits[0].kind == .App && hits[0].title == "Zen"
+    assert hits[1].kind == .File && hits[1].title == "zen-notes.txt"
+    assert hits[2].kind == .Web && hits[2].target == "https://www.google.com/search?q=zen"
+}
+
+test "search detects urls and encodes web queries" {
+    assert looks_like_url("github.com")
+    assert looks_like_url("https://blood-lang.org")
+    assert !looks_like_url("hello world")
+    assert direct_url("github.com") == "https://github.com"
+    assert web_search_url("blood lang & ui") == "https://www.google.com/search?q=blood+lang+%26+ui"
+    let empty: [str] = []
+    let hits = rank_results("github.com", empty, empty, 6)
+    assert hits.len() == 2
+    assert hits[0].target == "https://github.com"
+    assert hits[1].target == "https://www.google.com/search?q=github.com"
+}
+
+test "search returns nothing for blank input" {
+    let apps = ["/Applications/Safari.app"]
+    let files: [str] = []
+    assert rank_results("   ", apps, files, 6).is_empty()
+}
+
+test "native parser decodes search hotkey and menu item" {
+    assert parse_native(std.bytes.of_str("hotkey\0search").view_of()) == .Some(.HotkeySearch)
+    assert parse_native(std.bytes.of_str("menu\0search").view_of()) == .Some(.Menu(.Search))
+}
