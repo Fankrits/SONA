@@ -1,0 +1,606 @@
+/// Agent Client Protocol (ACP) JSON-RPC 2.0 codec, parser, permission policy, stderr redactor,
+/// and conversation history persistence.
+///
+/// Protocol schema follows agentclientprotocol/agent-client-protocol (Apache-2.0).
+/// Permission policy and stderr redaction adapted from pingdotgg/t3code (MIT).
+namespace island.core
+
+pub const HISTORY_MAX_CONVERSATIONS: u64 = 20
+pub const HISTORY_MAX_MESSAGES: u64 = 40
+pub const STDERR_MAX_CHARS: u64 = 4096
+
+@derive(Copy, Eq, Show)
+pub enum ChatRole { User, Assistant, Tool, Thought }
+
+@derive(Eq, Show)
+pub struct ChatMessage {
+    pub role: island.core.ChatRole
+    pub text: str
+    pub meta: str = ""
+    pub id: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Conversation {
+    pub id: str = ""
+    pub title: str = ""
+    pub session_id: str = ""
+    pub messages: Vec<island.core.ChatMessage> = []
+}
+
+@derive(Eq, Show)
+pub struct PermissionOpt {
+    pub option_id: str
+    pub name: str
+    pub kind: str
+}
+
+@derive(Eq, Show)
+pub struct AcpModel {
+    pub id: str
+    pub name: str
+}
+
+@derive(Eq, Show)
+pub enum AcpEvent {
+    Initialized { protocol: u64, can_load_session: bool, agent_name: str }
+    SessionReady { session_id: str, models: Vec<island.core.AcpModel>, current_model: str }
+    MessageChunk { message_id: str, text: str }
+    ThoughtChunk { text: str }
+    ToolUpdated { id: str, title: str, kind: str, status: str }
+    SessionTitle { title: str }
+    TurnDone { stop_reason: str }
+    PermissionAsked { request_id: str, title: str, kind: str, options: Vec<island.core.PermissionOpt> }
+    AuthRequired { url: str, message: str }
+    RpcError { message: str }
+}
+
+// ---------------------------------------------------------------------------
+// JSON-RPC 2.0 request / reply encoders
+// ---------------------------------------------------------------------------
+
+/// Encodes an ACP `initialize` request terminated with `\n`.
+pub fn acp_initialize_line(id: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(256)
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_u64(id)
+    out.push_str(",\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{\"fs\":{\"readTextFile\":false,\"writeTextFile\":false},\"terminal\":false},\"clientInfo\":{\"name\":\"blood-island\",\"version\":\"0.1.0\"}}}\n")
+    out.into_str_lossy()
+}
+
+/// Encodes an ACP `session/new` request terminated with `\n`.
+pub fn acp_new_session_line(id: u64, cwd: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(128 + cwd.len())
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_u64(id)
+    out.push_str(",\"method\":\"session/new\",\"params\":{\"cwd\":")
+    std.json.push_str(mut out, cwd)
+    out.push_str(",\"mcpServers\":[]}}\n")
+    out.into_str_lossy()
+}
+
+/// Encodes an ACP `session/prompt` request terminated with `\n`.
+pub fn acp_prompt_line(id: u64, session_id: str, text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(160 + session_id.len() + text.len())
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_u64(id)
+    out.push_str(",\"method\":\"session/prompt\",\"params\":{\"sessionId\":")
+    std.json.push_str(mut out, session_id)
+    out.push_str(",\"prompt\":[{\"type\":\"text\",\"text\":")
+    std.json.push_str(mut out, text)
+    out.push_str("}]}}\n")
+    out.into_str_lossy()
+}
+
+/// Encodes an ACP `session/set_model` request terminated with `\n`.
+pub fn acp_set_model_line(id: u64, session_id: str, model_id: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(128 + session_id.len() + model_id.len())
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_u64(id)
+    out.push_str(",\"method\":\"session/set_model\",\"params\":{\"sessionId\":")
+    std.json.push_str(mut out, session_id)
+    out.push_str(",\"modelId\":")
+    std.json.push_str(mut out, model_id)
+    out.push_str("}}\n")
+    out.into_str_lossy()
+}
+
+/// Encodes an ACP `session/cancel` notification (no `id`) terminated with `\n`.
+pub fn acp_cancel_line(session_id: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(96 + session_id.len())
+    out.push_str("{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":")
+    std.json.push_str(mut out, session_id)
+    out.push_str("}}\n")
+    out.into_str_lossy()
+}
+
+/// Encodes an ACP `session/request_permission` JSON-RPC response terminated with `\n`.
+/// When `option_id` is empty, the outcome is `cancelled`; otherwise `selected`.
+pub fn acp_permission_reply_line(request_id_json: str, option_id: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(128 + request_id_json.len() + option_id.len())
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_str(request_id_json)
+    if option_id.is_empty() {
+        out.push_str(",\"result\":{\"outcome\":{\"outcome\":\"cancelled\"}}}\n")
+    } else {
+        out.push_str(",\"result\":{\"outcome\":{\"outcome\":\"selected\",\"optionId\":")
+        std.json.push_str(mut out, option_id)
+        out.push_str("}}}\n")
+    }
+    out.into_str_lossy()
+}
+
+// ---------------------------------------------------------------------------
+// JSON-RPC 2.0 line parser
+// ---------------------------------------------------------------------------
+
+priv fn is_url_stop(b: u8) -> bool {
+    b <= 32 || b == 34 || b == 39 || b == 60 || b == 62 || b == 41 || b == 93 || b == 125
+}
+
+priv fn extract_auth_event(line: str) -> Option<island.core.AcpEvent> {
+    let has_marker = line.contains("ANTIGRAVITY_AUTH_URL:")
+    let has_google = line.contains("https://accounts.google.com")
+    if !has_marker && !has_google { return .None }
+    let url = ""
+    let at: u64 = line.find("https://") catch {
+        std.NotFound {} => {
+            if has_marker {
+                let m = line.find("ANTIGRAVITY_AUTH_URL:") catch { std.NotFound {} => return .None }
+                let after = line[m + 21..line.len()].trim()
+                if !after.is_empty() {
+                    return .Some(.AuthRequired { url: after.clone(), message: line.clone() })
+                }
+            }
+            return .None
+        }
+    }
+    let bytes = std.bytes.of_str(line)
+    let end = at
+    while end < bytes.len() && !island.core.is_url_stop(bytes[end]) {
+        end += 1
+    }
+    if end > at {
+        url = line[at..end].clone()
+    }
+    .Some(.AuthRequired { url, message: line.clone() })
+}
+
+priv fn raw_bytes_to_str(raw: [u8]) -> str {
+    let b = std.bytes.Bytes.with_capacity(raw.len())
+    b.push_bytes(raw)
+    b.into_str_lossy()
+}
+
+priv fn parse_session_update(params: std.json.Cursor) -> Option<island.core.AcpEvent> {
+    let .Some(update) = (try params.opt_field("update")).ok() ?? .None else { return .None }
+    let kind = (try update.str_or("sessionUpdate", "")).ok() ?? ""
+    if kind == "agent_message_chunk" {
+        let message_id = (try update.str_or("messageId", "")).ok() ?? ""
+        let text = ""
+        let opt_c = (try update.opt_field("content")).ok() ?? .None
+        match opt_c {
+            .Some(content) => {
+                text = (try content.str_or("text", "")).ok() ?? ""
+            }
+            .None => ()
+        }
+        return .Some(.MessageChunk { message_id, text })
+    }
+    if kind == "agent_thought_chunk" {
+        let text = ""
+        let opt_c = (try update.opt_field("content")).ok() ?? .None
+        match opt_c {
+            .Some(content) => {
+                text = (try content.str_or("text", "")).ok() ?? ""
+            }
+            .None => ()
+        }
+        return .Some(.ThoughtChunk { text })
+    }
+    if kind == "tool_call" || kind == "tool_call_update" {
+        let id = (try update.str_or("toolCallId", "")).ok() ?? ""
+        let title = (try update.str_or("title", "")).ok() ?? ""
+        let tool_kind = (try update.str_or("kind", "")).ok() ?? ""
+        let status = (try update.str_or("status", "")).ok() ?? ""
+        return .Some(.ToolUpdated { id, title, kind: tool_kind, status })
+    }
+    if kind == "session_info_update" {
+        let title = (try update.str_or("title", "")).ok() ?? ""
+        if title.is_empty() { return .None }
+        return .Some(.SessionTitle { title })
+    }
+    .None
+}
+
+priv fn parse_permission_request(root: std.json.Cursor, params: std.json.Cursor) -> Option<island.core.AcpEvent> {
+    let request_id = ""
+    let opt_id = (try root.opt_field("id")).ok() ?? .None
+    match opt_id {
+        .Some(id_cur) => {
+            let raw = (try id_cur.raw()).ok() ?? []
+            request_id = island.core.raw_bytes_to_str(raw)
+        }
+        .None => ()
+    }
+    let title = ""
+    let kind = ""
+    let opt_tc = (try params.opt_field("toolCall")).ok() ?? .None
+    match opt_tc {
+        .Some(tc) => {
+            title = (try tc.str_or("title", "")).ok() ?? ""
+            kind = (try tc.str_or("kind", "")).ok() ?? ""
+        }
+        .None => ()
+    }
+    let options: Vec<island.core.PermissionOpt> = []
+    let opt_arr = (try params.opt_field("options")).ok() ?? .None
+    match opt_arr {
+        .Some(arr) => {
+            let cur = arr
+            while true {
+                let .Some(item) = (try cur.next_elem()).ok() ?? .None else { break }
+                let option_id = (try item.str_or("optionId", "")).ok() ?? ""
+                let name = (try item.str_or("name", "")).ok() ?? ""
+                let okind = (try item.str_or("kind", "")).ok() ?? ""
+                if !option_id.is_empty() {
+                    options.push(island.core.PermissionOpt { option_id, name, kind: okind })
+                }
+            }
+        }
+        .None => ()
+    }
+    .Some(.PermissionAsked { request_id, title, kind, options })
+}
+
+/// Parses one line of ACP stdout (or stderr/auth output) into an `AcpEvent`.
+/// Blank lines, unknown notifications, and non-JSON noise return `.None`, except auth URL lines.
+pub fn parse_acp_line(line: str, init_id: u64, session_id: u64, prompt_id: u64) -> Option<island.core.AcpEvent> {
+    let trimmed = line.trim()
+    if trimmed.is_empty() { return .None }
+    if !trimmed.starts_with("{") {
+        return island.core.extract_auth_event(trimmed)
+    }
+    let root = std.json.Cursor.new(std.bytes.of_str(trimmed))
+    let .Ok(kind) = try root.kind() else {
+        return island.core.extract_auth_event(trimmed)
+    }
+    if !(kind is .Object) {
+        return island.core.extract_auth_event(trimmed)
+    }
+
+    // Check for JSON-RPC error object first.
+    let opt_err = (try root.opt_field("error")).ok() ?? .None
+    match opt_err {
+        .Some(err_cur) => {
+            let msg = (try err_cur.str_or("message", "ACP error")).ok() ?? "ACP error"
+            return .Some(.RpcError { message: msg })
+        }
+        .None => ()
+    }
+
+    // Notifications and agent-to-client requests carry `method`.
+    let method = (try root.str_or("method", "")).ok() ?? ""
+    if !method.is_empty() {
+        let .Some(params) = (try root.opt_field("params")).ok() ?? .None else { return .None }
+        if method == "session/update" {
+            return island.core.parse_session_update(params)
+        }
+        if method == "session/request_permission" {
+            return island.core.parse_permission_request(root, params)
+        }
+        return .None
+    }
+
+    // Otherwise check responses matching our tracked request IDs.
+    let .Some(id) = (try root.opt_u64("id")).ok() ?? .None else { return .None }
+    let .Some(result) = (try root.opt_field("result")).ok() ?? .None else { return .None }
+    if id == init_id {
+        let protocol = (try result.u64_or("protocolVersion", 1)).ok() ?? 1
+        let can_load_session = false
+        let opt_caps = (try result.opt_field("agentCapabilities")).ok() ?? .None
+        match opt_caps {
+            .Some(caps) => {
+                can_load_session = (try caps.bool_or("loadSession", false)).ok() ?? false
+            }
+            .None => ()
+        }
+        let agent_name = ""
+        let opt_info = (try result.opt_field("agentInfo")).ok() ?? .None
+        match opt_info {
+            .Some(info) => {
+                agent_name = (try info.str_or("name", "")).ok() ?? ""
+            }
+            .None => ()
+        }
+        return .Some(.Initialized { protocol, can_load_session, agent_name })
+    }
+    if id == session_id {
+        let sid = (try result.str_or("sessionId", "")).ok() ?? ""
+        if sid.is_empty() { return .None }
+        let models: Vec<island.core.AcpModel> = []
+        let current_model = ""
+        let opt_models = (try result.opt_field("models")).ok() ?? .None
+        match opt_models {
+            .Some(mobj) => {
+                current_model = (try mobj.str_or("currentModelId", "")).ok() ?? ""
+                let opt_avail = (try mobj.opt_field("availableModels")).ok() ?? .None
+                match opt_avail {
+                    .Some(arr) => {
+                        let cur = arr
+                        while true {
+                            let .Some(item) = (try cur.next_elem()).ok() ?? .None else { break }
+                            let mid = (try item.str_or("modelId", "")).ok() ?? ""
+                            let mname = (try item.str_or("name", mid)).ok() ?? mid
+                            if !mid.is_empty() {
+                                models.push(island.core.AcpModel { id: mid, name: mname })
+                            }
+                        }
+                    }
+                    .None => ()
+                }
+            }
+            .None => ()
+        }
+        return .Some(.SessionReady { session_id: sid, models, current_model })
+    }
+    if id == prompt_id {
+        let stop_reason = (try result.str_or("stopReason", "end_turn")).ok() ?? "end_turn"
+        return .Some(.TurnDone { stop_reason })
+    }
+    .None
+}
+
+// ---------------------------------------------------------------------------
+// Permission policy helper
+// ---------------------------------------------------------------------------
+
+/// Selects the best matching ACP permission option ID for `allow` (`true` = allow, `false` = reject).
+/// Returns `""` when no matching option is available so the caller sends a `cancelled` outcome.
+pub fn pick_permission_option(options: [island.core.PermissionOpt], allow: bool) -> str {
+    let preferred = if allow { "allow_once" } else { "reject_once" }
+    let fallback = if allow { "allow_always" } else { "reject_always" }
+    for i in 0..options.len() {
+        if options[i].kind == preferred && !options[i].option_id.is_empty() {
+            return options[i].option_id.clone()
+        }
+    }
+    for i in 0..options.len() {
+        if options[i].kind == fallback && !options[i].option_id.is_empty() {
+            return options[i].option_id.clone()
+        }
+    }
+    ""
+}
+
+// ---------------------------------------------------------------------------
+// Stderr redactor
+// ---------------------------------------------------------------------------
+
+priv fn is_token_byte(b: u8) -> bool {
+    (b >= 65 && b <= 90)
+        || (b >= 97 && b <= 122)
+        || (b >= 48 && b <= 57)
+        || b == 45 || b == 95 || b == 46 || b == 43 || b == 47 || b == 61
+}
+
+priv fn match_at_bytes(bytes: [u8], at: u64, needle: [u8]) -> bool {
+    if at + needle.len() > bytes.len() { return false }
+    for i in 0..needle.len() {
+        if bytes[at + i] != needle[i] { return false }
+    }
+    true
+}
+
+priv fn is_token_boundary_before(bytes: [u8], at: u64) -> bool {
+    if at == 0 { return true }
+    let prev = bytes[at - 1]
+    !((prev >= 65 && prev <= 90) || (prev >= 97 && prev <= 122) || (prev >= 48 && prev <= 57) || prev == 95)
+}
+
+priv fn redact_tokens(input: str) -> str {
+    let bytes = std.bytes.of_str(input)
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
+    let p_bearer = std.bytes.of_str("Bearer ")
+    let p_sk = std.bytes.of_str("sk-")
+    let p_ghp = std.bytes.of_str("ghp_")
+    let p_xox = std.bytes.of_str("xox")
+    let i: u64 = 0
+    while i < bytes.len() {
+        if island.core.match_at_bytes(bytes, i, p_bearer) {
+            out.push_bytes(p_bearer)
+            let j = i + p_bearer.len()
+            while j < bytes.len() && island.core.is_token_byte(bytes[j]) {
+                j += 1
+            }
+            if j > i + p_bearer.len() {
+                out.push_str("[REDACTED]")
+                i = j
+            } else {
+                i += p_bearer.len()
+            }
+            continue
+        }
+        if island.core.is_token_boundary_before(bytes, i) {
+            if island.core.match_at_bytes(bytes, i, p_sk) {
+                let j = i + p_sk.len()
+                while j < bytes.len() && island.core.is_token_byte(bytes[j]) { j += 1 }
+                if j > i + p_sk.len() {
+                    out.push_str("[REDACTED]")
+                    i = j
+                    continue
+                }
+            }
+            if island.core.match_at_bytes(bytes, i, p_ghp) {
+                let j = i + p_ghp.len()
+                while j < bytes.len() && island.core.is_token_byte(bytes[j]) { j += 1 }
+                if j > i + p_ghp.len() {
+                    out.push_str("[REDACTED]")
+                    i = j
+                    continue
+                }
+            }
+            if island.core.match_at_bytes(bytes, i, p_xox) {
+                let j = i + p_xox.len()
+                while j < bytes.len() && island.core.is_token_byte(bytes[j]) { j += 1 }
+                if j > i + p_xox.len() {
+                    out.push_str("[REDACTED]")
+                    i = j
+                    continue
+                }
+            }
+        }
+        out.push_byte(bytes[i])
+        i += 1
+    }
+    out.into_str_lossy()
+}
+
+priv fn replace_all_str(text: str, needle: str, replacement: str) -> str {
+    if needle.is_empty() || !text.contains(needle) { return text.clone() }
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let rest = text
+    while true {
+        let at = rest.find(needle) catch {
+            std.NotFound {} => {
+                out.push_str(rest)
+                break
+            }
+        }
+        out.push_str(rest[0..at])
+        out.push_str(replacement)
+        rest = rest[at + needle.len()..rest.len()]
+    }
+    out.into_str_lossy()
+}
+
+/// Strips NUL bytes, replaces `home` with `~`, redacts common secret tokens, and keeps at most
+/// the trailing 4096 characters.
+pub fn sanitize_acp_stderr(text: str, home: str) -> str {
+    let raw = std.bytes.of_str(text)
+    let stripped = std.bytes.Bytes.with_capacity(raw.len())
+    for i in 0..raw.len() {
+        if raw[i] != 0 { stripped.push_byte(raw[i]) }
+    }
+    let cleaned = stripped.into_str_lossy()
+    let with_tilde = island.core.replace_all_str(cleaned, home, "~")
+    let redacted = island.core.redact_tokens(with_tilde)
+    if redacted.len() <= STDERR_MAX_CHARS { return redacted }
+    let start = redacted.len() - STDERR_MAX_CHARS
+    let bytes = std.bytes.of_str(redacted)
+    // Advance to a valid UTF-8 leading byte boundary if we landed on a continuation byte.
+    while start < bytes.len() && (bytes[start] & 0xc0) == 0x80 {
+        start += 1
+    }
+    redacted[start..redacted.len()].clone()
+}
+
+// ---------------------------------------------------------------------------
+// History JSON codec
+// ---------------------------------------------------------------------------
+
+@derive(std.Json)
+priv struct ChatMessageFile {
+    role: str = "user"
+    text: str = ""
+    meta: str = ""
+    id: str = ""
+}
+
+@derive(std.Json)
+priv struct ConversationFile {
+    id: str = ""
+    title: str = ""
+    session_id: str = ""
+    messages: Vec<island.core.ChatMessageFile> = []
+}
+
+@derive(std.Json)
+priv struct HistoryFile {
+    conversations: Vec<island.core.ConversationFile> = []
+}
+
+priv fn role_to_str(role: island.core.ChatRole) -> str {
+    match role {
+        .User => "user"
+        .Assistant => "assistant"
+        .Tool => "tool"
+        .Thought => "thought"
+    }
+}
+
+priv fn role_from_str(s: str) -> island.core.ChatRole {
+    if s == "assistant" {
+        .Assistant
+    } else if s == "tool" {
+        .Tool
+    } else if s == "thought" {
+        .Thought
+    } else {
+        .User
+    }
+}
+
+/// Encodes up to 20 conversations (at most 40 messages per conversation) as JSON.
+pub fn encode_history(items: [island.core.Conversation]) -> str {
+    let convs: Vec<island.core.ConversationFile> = []
+    let conv_count = std.num.min(items.len(), HISTORY_MAX_CONVERSATIONS)
+    for i in 0..conv_count {
+        let c = items[i].clone()
+        let msgs: Vec<island.core.ChatMessageFile> = []
+        let msg_start = if c.messages.len() > HISTORY_MAX_MESSAGES {
+            c.messages.len() - HISTORY_MAX_MESSAGES
+        } else {
+            0
+        }
+        for j in msg_start..c.messages.len() {
+            let m = c.messages[j].clone()
+            msgs.push(island.core.ChatMessageFile {
+                role: island.core.role_to_str(m.role)
+                text: m.text
+                meta: m.meta
+                id: m.id
+            })
+        }
+        convs.push(island.core.ConversationFile {
+            id: c.id
+            title: c.title
+            session_id: c.session_id
+            messages: msgs
+        })
+    }
+    std.json.encode(island.core.HistoryFile { conversations: convs })
+}
+
+/// Decodes conversation history JSON, capping at 20 conversations and 40 messages each.
+/// Returns `[]` when the input is invalid JSON.
+pub fn decode_history(text: str) -> Vec<island.core.Conversation> {
+    let .Some(file) = (try std.json.decode<island.core.HistoryFile>(text)).ok() else { return [] }
+    let out: Vec<island.core.Conversation> = []
+    let conv_count = std.num.min(file.conversations.len(), HISTORY_MAX_CONVERSATIONS)
+    for i in 0..conv_count {
+        let c = file.conversations[i].clone()
+        let msgs: Vec<island.core.ChatMessage> = []
+        let msg_start = if c.messages.len() > HISTORY_MAX_MESSAGES {
+            c.messages.len() - HISTORY_MAX_MESSAGES
+        } else {
+            0
+        }
+        for j in msg_start..c.messages.len() {
+            let m = c.messages[j].clone()
+            msgs.push(island.core.ChatMessage {
+                role: island.core.role_from_str(m.role)
+                text: m.text
+                meta: m.meta
+                id: m.id
+            })
+        }
+        out.push(island.core.Conversation {
+            id: c.id
+            title: c.title
+            session_id: c.session_id
+            messages: msgs
+        })
+    }
+    out
+}

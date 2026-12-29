@@ -1,0 +1,238 @@
+namespace island.core
+
+test "acp_initialize_line encodes valid JSON-RPC request with trailing newline" {
+    let line = acp_initialize_line(1)
+    assert line.ends_with("\n")
+    let cur = std.json.Cursor.new(std.bytes.of_str(line.trim()))
+    assert (try cur.str_or("jsonrpc", "")).ok() == .Some("2.0")
+    assert (try cur.opt_u64("id")).ok() == .Some(.Some(1))
+    assert (try cur.str_or("method", "")).ok() == .Some("initialize")
+    let .Some(params) = (try cur.opt_field("params")).ok() ?? .None else { assert false; return }
+    assert (try params.u64_or("protocolVersion", 0)).ok() == .Some(1)
+    let .Some(caps) = (try params.opt_field("clientCapabilities")).ok() ?? .None else { assert false; return }
+    assert (try caps.bool_or("terminal", true)).ok() == .Some(false)
+    let .Some(fs) = (try caps.opt_field("fs")).ok() ?? .None else { assert false; return }
+    assert (try fs.bool_or("readTextFile", true)).ok() == .Some(false)
+    assert (try fs.bool_or("writeTextFile", true)).ok() == .Some(false)
+    let .Some(info) = (try params.opt_field("clientInfo")).ok() ?? .None else { assert false; return }
+    assert (try info.str_or("name", "")).ok() == .Some("blood-island")
+    assert (try info.str_or("version", "")).ok() == .Some("0.1.0")
+}
+
+test "acp_new_session_line escapes cwd properly" {
+    let cwd = "/tmp/my \"proj\"\\dir"
+    let line = acp_new_session_line(2, cwd)
+    assert line.ends_with("\n")
+    let cur = std.json.Cursor.new(std.bytes.of_str(line.trim()))
+    assert (try cur.opt_u64("id")).ok() == .Some(.Some(2))
+    assert (try cur.str_or("method", "")).ok() == .Some("session/new")
+    let .Some(params) = (try cur.opt_field("params")).ok() ?? .None else { assert false; return }
+    assert (try params.str_or("cwd", "")).ok() == .Some(cwd)
+}
+
+test "acp_prompt_line escapes sessionId and prompt text" {
+    let prompt = "line1\n\"quoted\"\\end"
+    let line = acp_prompt_line(3, "sess-1", prompt)
+    assert line.ends_with("\n")
+    let cur = std.json.Cursor.new(std.bytes.of_str(line.trim()))
+    assert (try cur.opt_u64("id")).ok() == .Some(.Some(3))
+    assert (try cur.str_or("method", "")).ok() == .Some("session/prompt")
+    let .Some(params) = (try cur.opt_field("params")).ok() ?? .None else { assert false; return }
+    assert (try params.str_or("sessionId", "")).ok() == .Some("sess-1")
+    let .Some(arr) = (try params.opt_field("prompt")).ok() ?? .None else { assert false; return }
+    let first = (try arr.index(0)).ok()
+    let .Some(p0) = first else { assert false; return }
+    assert (try p0.str_or("type", "")).ok() == .Some("text")
+    assert (try p0.str_or("text", "")).ok() == .Some(prompt)
+}
+
+test "acp_cancel_line is a notification without id" {
+    let line = acp_cancel_line("sess-9")
+    assert line.ends_with("\n")
+    let cur = std.json.Cursor.new(std.bytes.of_str(line.trim()))
+    assert ((try cur.opt_field("id")).ok() ?? .None) is .None
+    assert (try cur.str_or("method", "")).ok() == .Some("session/cancel")
+    let .Some(params) = (try cur.opt_field("params")).ok() ?? .None else { assert false; return }
+    assert (try params.str_or("sessionId", "")).ok() == .Some("sess-9")
+}
+
+test "acp_permission_reply_line handles selected and cancelled outcomes" {
+    let selected = acp_permission_reply_line("42", "allow-once-id")
+    assert selected.ends_with("\n")
+    let cur1 = std.json.Cursor.new(std.bytes.of_str(selected.trim()))
+    assert (try cur1.opt_u64("id")).ok() == .Some(.Some(42))
+    let .Some(res1) = (try cur1.opt_field("result")).ok() ?? .None else { assert false; return }
+    let .Some(out1) = (try res1.opt_field("outcome")).ok() ?? .None else { assert false; return }
+    assert (try out1.str_or("outcome", "")).ok() == .Some("selected")
+    assert (try out1.str_or("optionId", "")).ok() == .Some("allow-once-id")
+
+    let cancelled = acp_permission_reply_line("\"req-7\"", "")
+    assert cancelled.ends_with("\n")
+    let cur2 = std.json.Cursor.new(std.bytes.of_str(cancelled.trim()))
+    assert (try cur2.str_or("id", "")).ok() == .Some("req-7")
+    let .Some(res2) = (try cur2.opt_field("result")).ok() ?? .None else { assert false; return }
+    let .Some(out2) = (try res2.opt_field("outcome")).ok() ?? .None else { assert false; return }
+    assert (try out2.str_or("outcome", "")).ok() == .Some("cancelled")
+}
+
+test "parse_acp_line ignores blank lines and non-JSON noise" {
+    assert parse_acp_line("", 1, 2, 3) is .None
+    assert parse_acp_line("   \t  \n", 1, 2, 3) is .None
+    assert parse_acp_line("starting agent server...", 1, 2, 3) is .None
+    assert parse_acp_line("[1, 2, 3]", 1, 2, 3) is .None
+    assert parse_acp_line("{broken json", 1, 2, 3) is .None
+}
+
+test "parse_acp_line detects auth URLs in non-JSON lines" {
+    let g = parse_acp_line("Open https://accounts.google.com/o/oauth2/auth?client=abc to sign in", 1, 2, 3)
+    assert g == .Some(.AuthRequired {
+        url: "https://accounts.google.com/o/oauth2/auth?client=abc"
+        message: "Open https://accounts.google.com/o/oauth2/auth?client=abc to sign in"
+    })
+
+    let a = parse_acp_line("ANTIGRAVITY_AUTH_URL: https://example.com/auth?t=1", 1, 2, 3)
+    assert a == .Some(.AuthRequired {
+        url: "https://example.com/auth?t=1"
+        message: "ANTIGRAVITY_AUTH_URL: https://example.com/auth?t=1"
+    })
+}
+
+test "parse_acp_line parses initialize, session/new, prompt responses and rpc errors" {
+    let init_json = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true},\"agentInfo\":{\"name\":\"opencode\"}}}"
+    assert parse_acp_line(init_json, 1, 2, 3) == .Some(.Initialized {
+        protocol: 1
+        can_load_session: true
+        agent_name: "opencode"
+    })
+
+    let sess_json = "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s-123\"}}"
+    assert parse_acp_line(sess_json, 1, 2, 3) == .Some(.SessionReady { session_id: "s-123", models: [], current_model: "" })
+
+    let done_json = "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}"
+    assert parse_acp_line(done_json, 1, 2, 3) == .Some(.TurnDone { stop_reason: "end_turn" })
+
+    let err_json = "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32600,\"message\":\"bad request\"}}"
+    assert parse_acp_line(err_json, 1, 2, 3) == .Some(.RpcError { message: "bad request" })
+
+    let other_id = "{\"jsonrpc\":\"2.0\",\"id\":99,\"result\":{\"ok\":true}}"
+    assert parse_acp_line(other_id, 1, 2, 3) is .None
+}
+
+test "parse_acp_line parses session/update variants and ignores unknown ones" {
+    let msg = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"messageId\":\"m1\",\"content\":{\"type\":\"text\",\"text\":\"Hello\"}}}}"
+    assert parse_acp_line(msg, 1, 2, 3) == .Some(.MessageChunk { message_id: "m1", text: "Hello" })
+
+    let thought = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Thinking...\"}}}}"
+    assert parse_acp_line(thought, 1, 2, 3) == .Some(.ThoughtChunk { text: "Thinking..." })
+
+    let tool = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t1\",\"title\":\"Read file\",\"kind\":\"read\",\"status\":\"in_progress\"}}}"
+    assert parse_acp_line(tool, 1, 2, 3) == .Some(.ToolUpdated { id: "t1", title: "Read file", kind: "read", status: "in_progress" })
+
+    let tool_upd = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"t1\",\"title\":\"Read file\",\"kind\":\"read\",\"status\":\"completed\"}}}"
+    assert parse_acp_line(tool_upd, 1, 2, 3) == .Some(.ToolUpdated { id: "t1", title: "Read file", kind: "read", status: "completed" })
+
+    let info = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"session_info_update\",\"title\":\"Fix bug\"}}}"
+    assert parse_acp_line(info, 1, 2, 3) == .Some(.SessionTitle { title: "Fix bug" })
+
+    let unknown = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"future_event_xyz\",\"data\":123}}}"
+    assert parse_acp_line(unknown, 1, 2, 3) is .None
+}
+
+test "parse_acp_line parses session/request_permission preserving numeric and string IDs" {
+    let req_num = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"session/request_permission\",\"params\":{\"toolCall\":{\"title\":\"Run rm\",\"kind\":\"execute\"},\"options\":[{\"optionId\":\"opt-a\",\"name\":\"Allow once\",\"kind\":\"allow_once\"},{\"optionId\":\"opt-r\",\"name\":\"Reject\",\"kind\":\"reject_once\"}]}}"
+    assert parse_acp_line(req_num, 1, 2, 3) == .Some(.PermissionAsked {
+        request_id: "7"
+        title: "Run rm"
+        kind: "execute"
+        options: [
+            PermissionOpt { option_id: "opt-a", name: "Allow once", kind: "allow_once" },
+            PermissionOpt { option_id: "opt-r", name: "Reject", kind: "reject_once" },
+        ]
+    })
+
+    let req_str = "{\"jsonrpc\":\"2.0\",\"id\":\"perm-1\",\"method\":\"session/request_permission\",\"params\":{\"toolCall\":{\"title\":\"Write\",\"kind\":\"edit\"},\"options\":[]}}"
+    assert parse_acp_line(req_str, 1, 2, 3) == .Some(.PermissionAsked {
+        request_id: "\"perm-1\""
+        title: "Write"
+        kind: "edit"
+        options: []
+    })
+}
+
+test "pick_permission_option prefers once over always and falls back to cancel" {
+    let both: Vec<PermissionOpt> = [
+        PermissionOpt { option_id: "aa", name: "Always", kind: "allow_always" },
+        PermissionOpt { option_id: "ao", name: "Once", kind: "allow_once" },
+        PermissionOpt { option_id: "ra", name: "Never", kind: "reject_always" },
+        PermissionOpt { option_id: "ro", name: "No", kind: "reject_once" },
+    ]
+    assert pick_permission_option(both, true) == "ao"
+    assert pick_permission_option(both, false) == "ro"
+
+    let only_always: Vec<PermissionOpt> = [
+        PermissionOpt { option_id: "aa", name: "Always", kind: "allow_always" },
+        PermissionOpt { option_id: "ra", name: "Never", kind: "reject_always" },
+    ]
+    assert pick_permission_option(only_always, true) == "aa"
+    assert pick_permission_option(only_always, false) == "ra"
+
+    let empty: Vec<PermissionOpt> = []
+    assert pick_permission_option(empty, true) == ""
+    assert pick_permission_option(empty, false) == ""
+}
+
+test "sanitize_acp_stderr strips NULs, replaces home, redacts secrets, and truncates tail" {
+    let raw = "err in /Users/alice/app\0 auth=Bearer secret123 key=sk-abc123DEF gh=ghp_999zzz slack=xoxb-111-222"
+    let clean = sanitize_acp_stderr(raw, "/Users/alice")
+    assert !clean.contains("/Users/alice")
+    assert clean.contains("~/app")
+    assert !clean.contains("secret123")
+    assert clean.contains("Bearer [REDACTED]")
+    assert !clean.contains("sk-abc123DEF")
+    assert !clean.contains("ghp_999zzz")
+    assert !clean.contains("xoxb-111-222")
+    assert !clean.contains("\0")
+
+    // Tail truncation to 4096 chars.
+    let long = ""
+    for _ in 0..500u64 {
+        long.push("0123456789")
+    }
+    long.push("END_MARKER")
+    let trunc = sanitize_acp_stderr(long, "")
+    assert trunc.len() == 4096
+    assert trunc.ends_with("END_MARKER")
+}
+
+test "history encode/decode round-trips and enforces caps" {
+    let sample: Vec<Conversation> = [
+        Conversation {
+            id: "c1"
+            title: "First chat"
+            session_id: "s1"
+            messages: [
+                ChatMessage { role: .User, text: "hi" },
+                ChatMessage { role: .Assistant, text: "hello", meta: "m1" },
+                ChatMessage { role: .Tool, text: "read file", meta: "completed" },
+            ]
+        },
+    ]
+    let json = encode_history(sample)
+    assert decode_history(json) == sample
+    assert decode_history("not json") == []
+
+    // Cap at 20 conversations and 40 messages per conversation.
+    let many: Vec<Conversation> = []
+    for i in 0..25u64 {
+        let msgs: Vec<ChatMessage> = []
+        for j in 0..50u64 {
+            msgs.push(ChatMessage { role: .User, text: "msg-${j}" })
+        }
+        many.push(Conversation { id: "c-${i}", title: "T-${i}", session_id: "s-${i}", messages: msgs })
+    }
+    let decoded = decode_history(encode_history(many))
+    assert decoded.len() == 20
+    assert decoded[0].messages.len() == 40
+    assert decoded[0].messages[0].text == "msg-10"
+    assert decoded[0].messages[39].text == "msg-49"
+}

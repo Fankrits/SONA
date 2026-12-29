@@ -4,7 +4,7 @@ namespace island.core
 
 /// The entries of the menu bar item's menu.
 @derive(Copy, Eq, Show)
-pub enum MenuItem { Search, Shelf, AddFiles, AirdropFiles, ClearShelf, Settings, Updates, About, Quit }
+pub enum MenuItem { Agent, SendToAgent, Search, Shelf, AddFiles, AirdropFiles, ClearShelf, Settings, Updates, About, Quit }
 
 @derive(Eq, Show)
 pub enum NativeEvent {
@@ -24,6 +24,10 @@ pub enum NativeEvent {
     Thumbnail(str)
     /// The global search shortcut (Option+Space) was pressed.
     HotkeySearch
+    /// The global toggle-agent shortcut was pressed.
+    HotkeyAgent
+    /// The global send-to-agent shortcut was pressed.
+    HotkeySendToAgent
 }
 
 /// One event, or `.None` for anything that does not follow the protocol.
@@ -69,6 +73,12 @@ pub fn parse_native(bytes: [u8]) -> Option<island.core.NativeEvent> {
     if kind == "hotkey" && second == "search" {
         return .Some(.HotkeySearch)
     }
+    if kind == "hotkey" && second == "agent" {
+        return .Some(.HotkeyAgent)
+    }
+    if kind == "hotkey" && second == "send-agent" {
+        return .Some(.HotkeySendToAgent)
+    }
     .None
 }
 
@@ -81,7 +91,11 @@ priv fn rest_of(parts: [str], from: u64) -> Vec<str> {
 }
 
 priv fn menu_item(word: str) -> Option<island.core.MenuItem> {
-    if word == "search" {
+    if word == "agent" {
+        .Some(.Agent)
+    } else if word == "send-agent" {
+        .Some(.SendToAgent)
+    } else if word == "search" {
         .Some(.Search)
     } else if word == "shelf" {
         .Some(.Shelf)

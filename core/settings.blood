@@ -37,6 +37,26 @@ pub enum SearchEngine { Google, DuckDuckGo, Brave, Perplexity }
 @derive(Copy, Eq, Show)
 pub enum SearchShortcut { Off, OptionSpace, ControlSpace, ShiftCommandK }
 
+/// Supported ACP-compatible AI agent presets.
+@derive(Copy, Eq, Show)
+pub enum AgentPreset { OpenCode, Gemini, Antigravity, Claude, Codex, Goose, Cursor, Custom }
+
+/// Global hotkey that toggles the Agent chat tab open/closed (macOS).
+@derive(Copy, Eq, Show)
+pub enum AgentShortcut { Off, OptionJ, ControlJ, ShiftCommandJ }
+
+/// Global hotkey that sends clipboard/selection to the Agent tab (macOS).
+@derive(Copy, Eq, Show)
+pub enum AgentSendShortcut { Off, OptionShiftJ, ControlShiftJ, ShiftCommandL }
+
+/// What the global "Send to Agent" shortcut sends.
+@derive(Copy, Eq, Show)
+pub enum AgentSendSource { ClipboardSend, ClipboardDraft, SelectionSend }
+
+/// How `session/request_permission` requests from the agent are handled.
+@derive(Copy, Eq, Show)
+pub enum AgentApproval { Ask, AutoDeny, AutoAllow }
+
 pub const SEARCH_MAX_MIN: u64 = 3
 pub const SEARCH_MAX_LIMIT: u64 = 8
 
@@ -72,6 +92,21 @@ pub struct Settings {
     pub search_max: u64 = 6
     pub search_icons: bool = true
     pub search_subtitles: bool = true
+    /// Whether the island shows the Agent chat tab.
+    pub agent: bool = true
+    pub agent_in_search: bool = true
+    pub agent_preset: island.core.AgentPreset = island.core.AgentPreset.OpenCode
+    pub agent_model: str = ""
+    pub agent_command: str = ""
+    pub agent_args: str = ""
+    pub agent_cwd: str = ""
+    pub agent_shortcut: island.core.AgentShortcut = island.core.AgentShortcut.OptionJ
+    pub agent_send_shortcut: island.core.AgentSendShortcut = island.core.AgentSendShortcut.OptionShiftJ
+    pub agent_send_source: island.core.AgentSendSource = island.core.AgentSendSource.ClipboardSend
+    pub agent_approval: island.core.AgentApproval = island.core.AgentApproval.Ask
+    pub agent_show_thoughts: bool = true
+    pub agent_show_tools: bool = true
+    pub agent_keep_history: bool = true
     /// Whether the island shows the timer tab.
     pub timer: bool = true
     /// The timer's three presets, in minutes.
@@ -121,6 +156,20 @@ priv struct SettingsFile {
     search_max: u64 = 6
     search_icons: bool = true
     search_subtitles: bool = true
+    agent: bool = true
+    agent_in_search: bool = true
+    agent_preset: str = "opencode"
+    agent_model: str = ""
+    agent_command: str = ""
+    agent_args: str = ""
+    agent_cwd: str = ""
+    agent_shortcut: str = "option-j"
+    agent_send_shortcut: str = "option-shift-j"
+    agent_send_source: str = "clipboard-send"
+    agent_approval: str = "ask"
+    agent_show_thoughts: bool = true
+    agent_show_tools: bool = true
+    agent_keep_history: bool = true
     timer: bool = true
     presets: Vec<u64> = [1, 5, 25]
     open_when_done: bool = true
@@ -177,6 +226,38 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         .ControlSpace => "control-space"
         .ShiftCommandK => "shift-cmd-k"
     }
+    let agent_preset: str = match s.agent_preset {
+        .OpenCode => "opencode"
+        .Gemini => "gemini"
+        .Antigravity => "antigravity"
+        .Claude => "claude"
+        .Codex => "codex"
+        .Goose => "goose"
+        .Cursor => "cursor"
+        .Custom => "custom"
+    }
+    let agent_shortcut: str = match s.agent_shortcut {
+        .Off => "off"
+        .OptionJ => "option-j"
+        .ControlJ => "control-j"
+        .ShiftCommandJ => "shift-cmd-j"
+    }
+    let agent_send_shortcut: str = match s.agent_send_shortcut {
+        .Off => "off"
+        .OptionShiftJ => "option-shift-j"
+        .ControlShiftJ => "control-shift-j"
+        .ShiftCommandL => "shift-cmd-l"
+    }
+    let agent_send_source: str = match s.agent_send_source {
+        .ClipboardSend => "clipboard-send"
+        .ClipboardDraft => "clipboard-draft"
+        .SelectionSend => "selection-send"
+    }
+    let agent_approval: str = match s.agent_approval {
+        .Ask => "ask"
+        .AutoDeny => "auto-deny"
+        .AutoAllow => "auto-allow"
+    }
     std.json.encode(SettingsFile {
         shape: shape.clone()
         hover: hover.clone()
@@ -205,6 +286,20 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         search_max: std.num.clamp(s.search_max, island.core.SEARCH_MAX_MIN, island.core.SEARCH_MAX_LIMIT)
         search_icons: s.search_icons
         search_subtitles: s.search_subtitles
+        agent: s.agent
+        agent_in_search: s.agent_in_search
+        agent_preset: agent_preset.clone()
+        agent_model: s.agent_model.clone()
+        agent_command: s.agent_command.clone()
+        agent_args: s.agent_args.clone()
+        agent_cwd: s.agent_cwd.clone()
+        agent_shortcut: agent_shortcut.clone()
+        agent_send_shortcut: agent_send_shortcut.clone()
+        agent_send_source: agent_send_source.clone()
+        agent_approval: agent_approval.clone()
+        agent_show_thoughts: s.agent_show_thoughts
+        agent_show_tools: s.agent_show_tools
+        agent_keep_history: s.agent_keep_history
         timer: s.timer
         presets: [s.presets[0], s.presets[1], s.presets[2]]
         open_when_done: s.open_when_done
@@ -298,6 +393,64 @@ pub fn decode_settings(text: str) -> island.core.Settings {
         search_max: std.num.clamp(file.search_max, island.core.SEARCH_MAX_MIN, island.core.SEARCH_MAX_LIMIT)
         search_icons: file.search_icons
         search_subtitles: file.search_subtitles
+        agent: file.agent
+        agent_in_search: file.agent_in_search
+        agent_preset: if file.agent_preset == "gemini" {
+            .Gemini
+        } else if file.agent_preset == "antigravity" {
+            .Antigravity
+        } else if file.agent_preset == "claude" {
+            .Claude
+        } else if file.agent_preset == "codex" {
+            .Codex
+        } else if file.agent_preset == "goose" {
+            .Goose
+        } else if file.agent_preset == "cursor" {
+            .Cursor
+        } else if file.agent_preset == "custom" {
+            .Custom
+        } else {
+            .OpenCode
+        }
+        agent_model: file.agent_model.clone()
+        agent_command: file.agent_command.clone()
+        agent_args: file.agent_args.clone()
+        agent_cwd: file.agent_cwd.clone()
+        agent_shortcut: if file.agent_shortcut == "off" {
+            .Off
+        } else if file.agent_shortcut == "control-j" {
+            .ControlJ
+        } else if file.agent_shortcut == "shift-cmd-j" {
+            .ShiftCommandJ
+        } else {
+            .OptionJ
+        }
+        agent_send_shortcut: if file.agent_send_shortcut == "off" {
+            .Off
+        } else if file.agent_send_shortcut == "control-shift-j" {
+            .ControlShiftJ
+        } else if file.agent_send_shortcut == "shift-cmd-l" {
+            .ShiftCommandL
+        } else {
+            .OptionShiftJ
+        }
+        agent_send_source: if file.agent_send_source == "clipboard-draft" {
+            .ClipboardDraft
+        } else if file.agent_send_source == "selection-send" {
+            .SelectionSend
+        } else {
+            .ClipboardSend
+        }
+        agent_approval: if file.agent_approval == "auto-deny" {
+            .AutoDeny
+        } else if file.agent_approval == "auto-allow" {
+            .AutoAllow
+        } else {
+            .Ask
+        }
+        agent_show_thoughts: file.agent_show_thoughts
+        agent_show_tools: file.agent_show_tools
+        agent_keep_history: file.agent_keep_history
         timer: file.timer
         presets: island.core.presets_from(file.presets)
         open_when_done: file.open_when_done
