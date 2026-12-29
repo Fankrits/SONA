@@ -16,6 +16,8 @@ pub struct Assets {
     pub cover_title: str
     pub accent: island.core.Rgb
     pub scale: f32
+    /// Thumbnails of the files on the shelf, by path.
+    pub thumbs: Map<str, ui.ImageId>
     /// The app's own icon, for the About page.
     pub app_icon: ui.ImageId
 }
@@ -29,6 +31,7 @@ pub fn Assets.new() -> island.Assets {
         cover_title: ""
         accent: island.core.DEFAULT_ACCENT
         scale: 1.0
+        thumbs: Map.new()
         app_icon: ui.ImageId.none()
     }
 }
@@ -36,6 +39,11 @@ pub fn Assets.new() -> island.Assets {
 /// The image for `icon`, or none before the first window is open.
 pub fn Assets.icon(a: island.Assets, icon: island.Icon) -> ui.ImageId {
     a.icons.lookup(icon) ?? ui.ImageId.none()
+}
+
+/// The thumbnail of the shelf file at `path`, or none until it is loaded.
+pub fn Assets.thumb(a: island.Assets, path: str) -> ui.ImageId {
+    a.thumbs.lookup(path.clone()) ?? ui.ImageId.none()
 }
 
 /// Rasterizes and uploads every icon for a display with `scale` pixels per point.

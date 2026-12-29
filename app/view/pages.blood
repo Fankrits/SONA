@@ -152,6 +152,39 @@ priv fn preset(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg
     }
 }
 
+priv fn shelf_page(s: island.State, mut v: ui.View<island.Msg>) {
+    title(mut v, "File Shelf")
+    group(mut v, "what") { mut v =>
+        option(mut v, "on", "Keep files on the island", s.settings.shelf, .Shelf)
+        option(mut v, "keep", "Keep them after a restart", s.settings.keep_shelf, .KeepShelf)
+        option(mut v, "remove", "Take a file off after dragging it out", s.settings.remove_dragged, .RemoveDragged)
+    }
+    group(mut v, "files") { mut v =>
+        let count = s.shelf.files.len()
+        let words: str = if count == 1 { "1 file on the shelf" } else { "${count} files on the shelf" }
+        line(mut v, "count", words) { mut v =>
+            button(mut v, "add", "Add files…", .Secondary, .Pick(.Shelf))
+            button(mut v, "clear", "Clear", .Secondary, .ShelfClear)
+        }
+    }
+    note(mut v, "hint", "Drag files onto the island to keep them there, and drag them out again.")
+    note(mut v, "links", "The shelf points at your files where they are; it does not copy them.")
+}
+
+priv fn airdrop_page(s: island.State, mut v: ui.View<island.Msg>) {
+    title(mut v, "AirDrop")
+    group(mut v, "what") { mut v =>
+        option(mut v, "zone", "Show an AirDrop zone while dragging", s.settings.airdrop, .Airdrop)
+        option(mut v, "keep", "Keep files sent this way on the shelf", s.settings.keep_airdropped, .KeepAirdropped)
+    }
+    group(mut v, "send") { mut v =>
+        line(mut v, "pick", "Send files without dragging") { mut v =>
+            button(mut v, "choose", "Choose files…", .Primary, .Pick(.AirDrop))
+        }
+    }
+    note(mut v, "hint", "Drop files on the AirDrop side of the island to send them to a nearby device.")
+}
+
 priv fn about_page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     v.row("app", ui.Box { h: .Fixed { pt: 72.0 }, gap: 16.0, align: .Center }) { mut v =>
         if !assets.app_icon.is_none() { v.image("icon", ui.Size { w: 72.0, h: 72.0 }, assets.app_icon) }

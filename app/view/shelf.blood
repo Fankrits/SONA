@@ -1,0 +1,100 @@
+/// The file shelf.
+namespace island.view
+
+priv const TILE_W: f32 = 74.0
+priv const TILE_H: f32 = 76.0
+priv const THUMB: f32 = 48.0
+priv const PER_ROW: u64 = 5
+priv const TILE_GAP: f32 = 8.0
+/// A press that moves further than this carries the file off the island; less is a click.
+priv const DRAG_SLOP: f32 = 4.0
+
+priv fn shelf(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    v.col("shelf-tab", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+        if s.shelf.files.is_empty() {
+            empty_shelf(assets, mut v)
+        } else {
+            files(s, assets, mut v)
+            shelf_actions(s, assets, mut v)
+        }
+    }
+}
+
+/// The tiles, five to a row, scrolling when there are more.
+priv fn files(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let count = s.shelf.files.len()
+    v.scroll("files", ui.Box { h: .Fill, gap: TILE_GAP }) { mut v =>
+        for r in 0..(count + PER_ROW - 1) / PER_ROW {
+            v.row_ix(r, ui.Box { h: .Fixed { pt: TILE_H }, gap: TILE_GAP }) { mut v =>
+                for i in r * PER_ROW..std.num.min((r + 1) * PER_ROW, count) { tile(s, assets, mut v, i) }
+            }
+        }
+    }
+}
+
+priv fn tile(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, i: u64) {
+    let path = s.shelf.files[i].clone()
+    let name = island.core.file_name(path)
+    v.col_ix(i, ui.Box { w: .Fixed { pt: TILE_W }, h: .Fixed { pt: TILE_H } }) { mut v =>
+        v.stack("tile", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let look = v.style(ui.Style { radius: 10.0, hover_bg: .Some(island.gray(island.HOVER)) })
+            v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .Center, style: look }) { mut v =>
+                thumbnail(assets, mut v, path)
+                let small = type_style(mut v, 11.0, ui.FACE_REGULAR, island.SECONDARY)
+                v.text("name", island.core.ellipsize(name, 12), small)
+            }
+            v.on_drag { ev: ui.DragEvent => island.view.tile_drag(ev, i) }
+            // A pointer click never reaches this, as dragging suppresses it; the keyboard does.
+            v.on_click(.ShelfOpen(i))
+            v.describe_click_label("Open ${name}")
+            v.row("corner", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start }) { mut v =>
+                let look = island.view.Button { side: 18.0, glyph: 9.0, fill: island.SELECTED }
+                icon_button(mut v, assets, "remove", "Remove ${name}", .Close, look, .ShelfRemove(i))
+            }
+        }
+    }
+}
+
+priv fn tile_drag(ev: ui.DragEvent, i: u64) -> Option<island.Msg> {
+    let moved = std.f32.abs(ev.dx) > DRAG_SLOP || std.f32.abs(ev.dy) > DRAG_SLOP
+    match ev.kind {
+        .Move if moved => .Some(.ShelfDrag(i))
+        .End if !moved => .Some(.ShelfOpen(i))
+        _ => .None
+    }
+}
+
+priv fn thumbnail(assets: island.Assets, mut v: ui.View<island.Msg>, path: str) {
+    let image = assets.thumb(path)
+    if image.is_none() {
+        let size = ui.Box { w: .Fixed { pt: THUMB }, h: .Fixed { pt: THUMB }, align: .Center, justify: .Center }
+        v.col("blank", size) { mut v => glyph(mut v, assets, "file", .File, 30.0, island.ICON_DIM) }
+    } else {
+        v.image("thumb", ui.Size { w: THUMB, h: THUMB }, image)
+    }
+}
+
+priv fn shelf_actions(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let count = s.shelf.files.len()
+    v.row("actions", ui.Box { h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }) { mut v =>
+        let words: str = if count == 1 { "1 file" } else { "${count} files" }
+        let small = type_style(mut v, 12.0, ui.FACE_REGULAR, island.SECONDARY)
+        v.text("count", words, small)
+        v.space()
+        chip(mut v, assets, "add", "Add", .Some(.Plus), island.HOVER, .Pick(.Shelf))
+        if s.zones().airdrop {
+            chip(mut v, assets, "airdrop", "AirDrop", .Some(.Broadcast), island.HOVER, .ShelfAirdrop)
+        }
+        chip(mut v, assets, "clear", "Clear", .Some(.Trash), island.HOVER, .ShelfClear)
+    }
+}
+
+priv fn empty_shelf(assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let frame = v.style(ui.Style { radius: 14.0, border_w: 1.0, border: .Some(island.gray(island.BORDER)) })
+    v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, justify: .Center, style: frame }) { mut v =>
+        glyph(mut v, assets, "tray", .Tray, 26.0, island.ICON_DIM)
+        let words = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.SECONDARY)
+        v.text("hint", "Drag files here", words)
+        chip(mut v, assets, "add", "Add files…", .None, island.HOVER, .Pick(.Shelf))
+    }
+}

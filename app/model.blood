@@ -2,11 +2,11 @@
 namespace island
 
 @derive(Copy, Eq, Show)
-pub enum Tab { Music, Timer, Settings }
+pub enum Tab { Music, Shelf, Timer, Settings }
 
 /// The pages of the settings window, in sidebar order.
 @derive(Copy, Eq, Show)
-pub enum Page { General, Island, Media, Timer, About }
+pub enum Page { General, Island, Media, Timer, Shelf, Airdrop, About }
 
 /// An on or off switch, as a message names it.
 @derive(Copy, Eq, Show)
@@ -16,6 +16,11 @@ pub enum Flag {
     CoverAccent
     OpenWhenDone
     TimerSound
+    Shelf
+    KeepShelf
+    RemoveDragged
+    Airdrop
+    KeepAirdropped
     MenuBar
     DockIcon
     /// Kept by the system, not in the settings file.
@@ -61,14 +66,26 @@ pub enum Msg {
     ShowSettings(island.Page)
     CloseSettings
     ResetSettings
+    ShelfOpen(u64)
+    ShelfRemove(u64)
+    /// A tile is being dragged off the shelf.
+    ShelfDrag(u64)
+    ShelfClear
+    ShelfAirdrop
+    /// Choose files in a panel, for the shelf or to send.
+    Pick(island.core.DropZone)
     CheckUpdates
     Open(island.Link)
     Quit
 }
 
 /// Work only the system can do, queued by `update` for the event loop.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum Action {
+    Airdrop(Vec<str>)
+    OpenFile(str)
+    DragOut(str)
+    Pick(island.core.DropZone)
     Chime
     SetLogin(bool)
     CheckUpdates
@@ -99,10 +116,13 @@ pub struct State {
     pub outbox: Option<island.core.MediaCommand> = .None
     /// The shelf, AirDrop, the menu bar item and updates exist: on macOS.
     pub mac: bool = false
+    pub shelf: island.core.Shelf = island.core.Shelf {}
     /// The pointer is on the island.
     pub hovering: bool = false
     /// When a hover still waiting out its delay opens the island.
     pub opens_ns: Option<u64> = .None
+    /// The shelf file being dragged somewhere else.
+    pub dragging_out: Option<str> = .None
     pub settings_open: bool = false
     pub page: island.Page = island.Page.General
     /// The settings window should come to the front.
@@ -119,9 +139,20 @@ pub fn State.notch(s: island.State) -> island.core.Cutout {
     cutout
 }
 
+/// Which drop zones a drag over the island can use.
+pub fn State.zones(s: island.State) -> island.core.Zones {
+    island.core.Zones { shelf: s.mac && s.settings.shelf, airdrop: s.mac && s.settings.airdrop }
+}
+
 /// The tab to show: the chosen one, unless its feature has been switched off.
 pub fn State.shown_tab(s: island.State) -> island.Tab {
-    if s.tab == .Music && !s.settings.music { .Timer } else { s.tab }
+    let music = s.settings.music
+    let shelf = s.zones().shelf
+    match s.tab {
+        .Music if !music => if shelf { .Shelf } else { .Timer }
+        .Shelf if !shelf => if music { .Music } else { .Timer }
+        other => other
+    }
 }
 
 /// How long the closing spring takes, after which the window can shrink again.
@@ -176,6 +207,21 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .ShowSettings(page) => island.show_settings(mut s, page)
         .CloseSettings => s.settings_open = false
         .ResetSettings => s.settings = island.core.Settings {}
+        .ShelfOpen(i) => {
+            if s.shelf.file(i) is .Some(path) { s.actions.push(.OpenFile(path)) }
+        }
+        .ShelfRemove(i) => s.shelf.remove(i)
+        .ShelfDrag(i) => {
+            if s.dragging_out is .None && s.shelf.file(i) is .Some(path) {
+                s.dragging_out = .Some(path.clone())
+                s.actions.push(.DragOut(path))
+            }
+        }
+        .ShelfClear => s.shelf.clear()
+        .ShelfAirdrop => {
+            if !s.shelf.files.is_empty() { s.actions.push(.Airdrop(s.shelf.files.clone())) }
+        }
+        .Pick(zone) => s.actions.push(.Pick(zone))
         .CheckUpdates => s.actions.push(.CheckUpdates)
         .Open(link) => s.actions.push(.OpenLink(link))
         .Quit => {}
@@ -217,7 +263,8 @@ fn show_settings(mut s: island.State, page: island.Page) {
 priv fn hover(mut s: island.State, inside: bool) {
     s.hovering = inside
     if !inside {
-        island.close_island(mut s)
+        // A drag out keeps the island open until it ends.
+        if s.dragging_out is .None { island.close_island(mut s) }
     } else if !s.presence.open && s.opens_ns is .None {
         let delay = island.core.hover_delay_ns(s.settings.hover)
         if delay == 0 { island.open_island(mut s) } else { s.opens_ns = .Some(s.now.mono_ns + delay) }
@@ -231,6 +278,11 @@ priv fn toggle(mut s: island.State, flag: island.Flag) {
         .CoverAccent => s.settings.cover_accent = !s.settings.cover_accent
         .OpenWhenDone => s.settings.open_when_done = !s.settings.open_when_done
         .TimerSound => s.settings.timer_sound = !s.settings.timer_sound
+        .Shelf => s.settings.shelf = !s.settings.shelf
+        .KeepShelf => s.settings.keep_shelf = !s.settings.keep_shelf
+        .RemoveDragged => s.settings.remove_dragged = !s.settings.remove_dragged
+        .Airdrop => s.settings.airdrop = !s.settings.airdrop
+        .KeepAirdropped => s.settings.keep_airdropped = !s.settings.keep_airdropped
         .MenuBar => s.settings.menu_bar = !s.settings.menu_bar
         .DockIcon => s.settings.dock_icon = !s.settings.dock_icon
         .LoginItem => s.actions.push(.SetLogin(s.login is .Off))

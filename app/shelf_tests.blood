@@ -1,0 +1,49 @@
+namespace island
+
+priv fn mac_state(tab: island.Tab) -> island.State {
+    island.State { mac: true, presence: island.core.Presence { open: true }, tab }
+}
+
+priv fn with_files(mut s: island.State) {
+    s.shelf.add(["/tmp/a.txt", "/tmp/b.png"])
+}
+
+test "a disabled feature's tab gives way to another" {
+    let s = State { mac: true, tab: .Music }
+    s.settings.music = false
+    assert s.shown_tab() == .Shelf
+    s.settings.shelf = false
+    assert s.shown_tab() == .Timer
+}
+
+test "clicking a shelf tile opens the file and its cross removes it" {
+    let s = mac_state(.Shelf)
+    with_files(mut s)
+    let tile = in_content("shelf-tab").child("files").index(0).index(0).child("tile")
+    tap(mut s, tile.child("corner").child("remove"))
+    assert s.shelf.files.len() == 1 && s.actions.is_empty()
+    tap(mut s, tile.child("body"))
+    assert s.actions.len() == 1 && s.actions[0] == .OpenFile("/tmp/b.png")
+}
+
+test "moving a pressed tile starts a drag out, a still release opens it" {
+    let s = mac_state(.Shelf)
+    with_files(mut s)
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(256, OPEN_W, OPEN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let body = in_content("shelf-tab").child("files").index(0).index(1).child("tile").child("body")
+    let .Some(r) = w.rect_of(body) else {
+        assert false
+        return
+    }
+    let x = r.x + r.w / 2.0
+    let y = r.y + r.h / 2.0
+    feed(mut w, mut s, assets, .Down { x, y })
+    feed(mut w, mut s, assets, .Up { x, y })
+    assert s.actions.len() == 1 && s.actions[0] == .OpenFile("/tmp/b.png")
+    feed(mut w, mut s, assets, .Down { x, y })
+    feed(mut w, mut s, assets, .Move { x: x + 20.0, y })
+    assert s.actions.len() == 2 && s.actions[1] == .DragOut("/tmp/b.png")
+}
