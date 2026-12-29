@@ -22,8 +22,8 @@ pub const CLOSED_PILL: island.core.Silhouette = island.core.Silhouette { w: 200.
 pub const OPEN_PILL: island.core.Silhouette = island.core.Silhouette { w: 440.0, h: 188.0, top: 30.0, bottom: 30.0 }
 /// Open height when the search tab is active.
 pub const SEARCH_H: f32 = 368.0
-/// Open dimensions when the agent chat tab is active.
-pub const AGENT_W: f32 = 500.0
+/// Open dimensions when the agent chat tab is active (matches open island width).
+pub const AGENT_W: f32 = 440.0
 pub const AGENT_H: f32 = 440.0
 
 /// The camera notch at the top of a display, or all zero where there is none.

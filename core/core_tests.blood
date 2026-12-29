@@ -331,7 +331,7 @@ test "look resolves accent and background modes" {
     let black = Rgb { r: 0, g: 0, b: 0 }
     let pal = Palette { primary: Rgb { r: 200, g: 50, b: 50 }, secondary: Rgb { r: 50, g: 100, b: 200 } }
     let def = look(Settings {}, .None)
-    assert def.accent == Rgb { r: 235, g: 235, b: 235 } && def.top == black && def.bottom == black
+    assert def.accent == Rgb { r: 235, g: 235, b: 235 } && def.top == black && def.bottom.r == def.bottom.g && def.bottom.g == def.bottom.b && def.bottom.r > 0 && def.bottom.r.to_u64() <= BACKGROUND_MAX_LUMA
     let from_cover = look(Settings { cover_accent: true, background: .Black }, .Some(pal))
     assert from_cover.accent == pal.primary && from_cover.top == black && from_cover.bottom == black
     let custom = Settings { cover_accent: false, accent_hue: 120, accent_strength: 100, background: .Tinted, tint: 30 }

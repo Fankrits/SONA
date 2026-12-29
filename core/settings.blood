@@ -72,7 +72,7 @@ pub struct Settings {
     pub cover_accent: bool = true
     pub accent_hue: u64 = 210
     pub accent_strength: u64 = 0
-    pub background: island.core.Background = island.core.Background.Black
+    pub background: island.core.Background = island.core.Background.Fade
     pub tint: u64 = 30
     pub accent_controls: bool = true
     pub outline: bool = false
@@ -137,7 +137,7 @@ priv struct SettingsFile {
     cover_accent: bool = true
     accent_hue: u64 = 210
     accent_strength: u64 = 0
-    background: str = "black"
+    background: str = "fade"
     tint: u64 = 30
     accent_controls: bool = true
     outline: bool = false
@@ -330,12 +330,12 @@ pub fn decode_settings(text: str) -> island.core.Settings {
         cover_accent: file.cover_accent
         accent_hue: std.num.min(file.accent_hue, island.core.HUE_MAX)
         accent_strength: std.num.min(file.accent_strength, island.core.STRENGTH_MAX)
-        background: if file.background == "tinted" {
-            .Tinted
-        } else if file.background == "fade" {
-            .Fade
-        } else {
+        background: if file.background == "black" {
             .Black
+        } else if file.background == "tinted" {
+            .Tinted
+        } else {
+            .Fade
         }
         tint: std.num.clamp(file.tint, island.core.TINT_MIN, island.core.TINT_MAX)
         accent_controls: file.accent_controls

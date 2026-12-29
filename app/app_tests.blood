@@ -476,9 +476,9 @@ test "body applies gradient only when open, matches ears to top, outlines and re
     }
     assets.palette = .Some(pal)
 
-    // Defaults: no gradient, shadow present, no notch border.
+    // Defaults: Fade background (black top -> tinted bottom gradient), shadow present, no notch border.
     let fb_def = capture_frame(open_state(.Music), island.Assets.new(), OPEN_W, OPEN_H)
-    assert has_gradient_quad(fb_def) is .None
+    assert has_gradient_quad(fb_def) is .Some(_)
     assert has_shadow_quad(fb_def)
     assert has_border_quad(fb_def, 440.0, 188.0) is .None
 

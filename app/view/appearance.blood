@@ -108,30 +108,32 @@ priv fn colour_group(s: island.State, mut v: ui.View<island.Msg>) {
                 .SetAccentSource(i == 0)
             }
         }
-        line(mut v, "presets", "Presets") { mut v =>
-            v.row("swatches", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                swatch(s, mut v, "white", "White", 0, 0)
-                swatch(s, mut v, "red", "Red", 0, 85)
-                swatch(s, mut v, "orange", "Orange", 28, 85)
-                swatch(s, mut v, "yellow", "Yellow", 50, 85)
-                swatch(s, mut v, "green", "Green", 130, 80)
-                swatch(s, mut v, "teal", "Teal", 175, 80)
-                swatch(s, mut v, "blue", "Blue", 215, 85)
-                swatch(s, mut v, "purple", "Purple", 275, 80)
+        if !s.settings.cover_accent {
+            line(mut v, "presets", "Presets") { mut v =>
+                v.row("swatches", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    swatch(s, mut v, "white", "White", 0, 0)
+                    swatch(s, mut v, "red", "Red", 0, 85)
+                    swatch(s, mut v, "orange", "Orange", 28, 85)
+                    swatch(s, mut v, "yellow", "Yellow", 50, 85)
+                    swatch(s, mut v, "green", "Green", 130, 80)
+                    swatch(s, mut v, "teal", "Teal", 175, 80)
+                    swatch(s, mut v, "blue", "Blue", 215, 85)
+                    swatch(s, mut v, "purple", "Purple", 275, 80)
+                }
             }
-        }
-        let hue = s.settings.accent_hue
-        let strength = s.settings.accent_strength
-        let hue_spec = ui.kit.SliderSpec { min: 0.0, max: island.core.HUE_MAX.to_f32(), step: 1.0, width: SLIDER_W }
-        let strength_spec = ui.kit.SliderSpec { min: 0.0, max: island.core.STRENGTH_MAX.to_f32(), step: 1.0, width: SLIDER_W }
-        v.row("hue", ui.Box { pad: ui.Insets.xy(16.0, 4.0) }) { mut v =>
-            ui.kit.slider(mut v, "slider", "Hue", hue.to_f32(), hue_spec, .Dark) { value =>
-                .SetAccent(clamp_u64(value, 0, island.core.HUE_MAX), strength)
+            let hue = s.settings.accent_hue
+            let strength = s.settings.accent_strength
+            let hue_spec = ui.kit.SliderSpec { min: 0.0, max: island.core.HUE_MAX.to_f32(), step: 1.0, width: SLIDER_W }
+            let strength_spec = ui.kit.SliderSpec { min: 0.0, max: island.core.STRENGTH_MAX.to_f32(), step: 1.0, width: SLIDER_W }
+            line(mut v, "hue", "Hue") { mut v =>
+                ui.kit.slider(mut v, "slider", "Hue", hue.to_f32(), hue_spec, .Dark) { value =>
+                    .SetAccent(clamp_u64(value, 0, island.core.HUE_MAX), strength)
+                }
             }
-        }
-        v.row("strength", ui.Box { pad: ui.Insets.xy(16.0, 4.0) }) { mut v =>
-            ui.kit.slider(mut v, "slider", "Strength", strength.to_f32(), strength_spec, .Dark) { value =>
-                .SetAccent(hue, clamp_u64(value, 0, island.core.STRENGTH_MAX))
+            line(mut v, "strength", "Strength") { mut v =>
+                ui.kit.slider(mut v, "slider", "Strength", strength.to_f32(), strength_spec, .Dark) { value =>
+                    .SetAccent(hue, clamp_u64(value, 0, island.core.STRENGTH_MAX))
+                }
             }
         }
     }
