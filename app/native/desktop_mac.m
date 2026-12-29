@@ -2,6 +2,7 @@
 // thumbnails, login items and updates. desktop.blood declares the calls and core/native.blood
 // reads the events. Everything runs on the main thread, where Blood's event loop runs.
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #import <ImageIO/ImageIO.h>
 #import <QuickLookThumbnailing/QuickLookThumbnailing.h>
 #import <ServiceManagement/ServiceManagement.h>
@@ -42,6 +43,52 @@ static void push_paths(NSString *kind, NSString *second, NSArray<NSURL *> *urls)
     push(fields);
 }
 
+static OSStatus search_hotkey_pressed(EventHandlerCallRef next, EventRef event, void *user) {
+    (void)next;
+    (void)event;
+    (void)user;
+    push(@[ @"hotkey", @"search" ]);
+    return noErr;
+}
+
+static EventHotKeyRef search_hot_key;
+static uint32_t current_hotkey = 1;
+
+static void register_search_hotkey(uint32_t kind) {
+    static BOOL installed;
+    if (!installed) {
+        EventTypeSpec spec = { kEventClassKeyboard, kEventHotKeyPressed };
+        InstallApplicationEventHandler(&search_hotkey_pressed, 1, &spec, NULL, NULL);
+        installed = YES;
+    }
+    if (search_hot_key) {
+        UnregisterEventHotKey(search_hot_key);
+        search_hot_key = NULL;
+    }
+    current_hotkey = kind;
+    UInt32 key_code = 0;
+    UInt32 mods = 0;
+    if (kind == 1) {
+        key_code = kVK_Space;
+        mods = optionKey;
+    } else if (kind == 2) {
+        key_code = kVK_Space;
+        mods = controlKey;
+    } else if (kind == 3) {
+        key_code = kVK_ANSI_K;
+        mods = cmdKey | shiftKey;
+    } else {
+        return;
+    }
+    EventHotKeyID key_id = { 'BISR', 1 };
+    RegisterEventHotKey(key_code, mods, key_id, GetApplicationEventTarget(), 0, &search_hot_key);
+}
+
+void blood_island_set_search_hotkey(uint32_t kind) {
+    if (kind == current_hotkey) return;
+    register_search_hotkey(kind);
+}
+
 int32_t blood_island_start(const uint8_t *drops, uint64_t len) {
     if (events) return wake[0];
     drops_dir = text_of(drops, len);
@@ -55,6 +102,7 @@ int32_t blood_island_start(const uint8_t *drops, uint64_t len) {
         press = event;
         return event;
     }];
+    register_search_hotkey(current_hotkey);
     return wake[0];
 }
 
@@ -243,6 +291,40 @@ void blood_island_accept_drops(uint32_t on) {
     }
 }
 
+static BOOL search_key_on;
+
+static BOOL island_can_become_key(id self, SEL _cmd) {
+    (void)self;
+    (void)_cmd;
+    return search_key_on;
+}
+
+void blood_island_set_key_window(uint32_t on) {
+    BOOL want = on != 0;
+    if (want == search_key_on) return;
+    search_key_on = want;
+    static char patched;
+    for (NSWindow *window in NSApp.windows) {
+        if (![window isKindOfClass:[NSPanel class]] || window.level != NSStatusWindowLevel) continue;
+        if (!objc_getAssociatedObject(window, &patched)) {
+            Class cls = [window class];
+            Method m = class_getInstanceMethod(cls, @selector(canBecomeKeyWindow));
+            if (m) {
+                method_setImplementation(m, (IMP)island_can_become_key);
+            } else {
+                class_addMethod(cls, @selector(canBecomeKeyWindow), (IMP)island_can_become_key, "B@:");
+            }
+            objc_setAssociatedObject(window, &patched, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (want) {
+            [NSApp activateIgnoringOtherApps:YES];
+            [window makeKeyAndOrderFront:nil];
+        } else if (window.isKeyWindow) {
+            [window resignKeyWindow];
+        }
+    }
+}
+
 // ---- The menu bar item ----
 
 @interface BloodIslandMenu : NSObject
@@ -282,6 +364,8 @@ void blood_island_menu(uint32_t flags) {
     }
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Blood Island"];
     menu.autoenablesItems = NO;
+    add_item(menu, @"Search", @"search", @" ", YES);
+    menu.itemArray.lastObject.keyEquivalentModifierMask = NSEventModifierFlagOption;
     if (flags & 2) {
         add_item(menu, @"Show File Shelf", @"shelf", @"", YES);
         add_item(menu, @"Add Files…", @"add", @"", YES);
@@ -346,7 +430,9 @@ void blood_island_open(const uint8_t *target, uint64_t len) {
         return;
     }
     if (!text.length) return;
-    NSURL *url = [text hasPrefix:@"https://"] ? [NSURL URLWithString:text] : [NSURL fileURLWithPath:text];
+    NSURL *url = ([text hasPrefix:@"https://"] || [text hasPrefix:@"http://"])
+        ? [NSURL URLWithString:text]
+        : [NSURL fileURLWithPath:text];
     if (url) [NSWorkspace.sharedWorkspace openURL:url];
 }
 

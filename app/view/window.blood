@@ -17,6 +17,7 @@ pub fn settings_window(s: island.State, assets: island.Assets, mut v: ui.View<is
                 .Appearance => appearance_page(s, assets, mut v)
                 .Media => media_page(s, mut v)
                 .Timer => timer_page(s, assets, mut v)
+                .Search => search_page(s, assets, mut v)
                 .Shelf => shelf_page(s, mut v)
                 .Airdrop => airdrop_page(s, mut v)
                 .About => about_page(s, assets, mut v)
@@ -38,6 +39,7 @@ priv fn sidebar(s: island.State, assets: island.Assets, mut v: ui.View<island.Ms
         nav(s, assets, mut v, "appearance", "Appearance", .Palette, .Appearance)
         nav(s, assets, mut v, "media", "Media", .Music, .Media)
         nav(s, assets, mut v, "timer", "Timer", .Timer, .Timer)
+        nav(s, assets, mut v, "search", "Search", .Search, .Search)
         if s.mac {
             nav(s, assets, mut v, "shelf", "File Shelf", .Tray, .Shelf)
             nav(s, assets, mut v, "airdrop", "AirDrop", .Broadcast, .Airdrop)

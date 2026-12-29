@@ -34,8 +34,8 @@ priv fn line(mut v: ui.View<island.Msg>, key: str, label: str, control: |mut ui.
     }
 }
 
-priv fn button(mut v: ui.View<island.Msg>, key: str, label: str, kind: ui.kit.ButtonKind, msg: island.Msg) {
-    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm }, .Dark, msg)
+priv fn button(mut v: ui.View<island.Msg>, key: str, label: str, kind: ui.kit.ButtonKind, move msg: island.Msg) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm }, .Dark, move msg)
 }
 
 priv fn general_page(s: island.State, mut v: ui.View<island.Msg>) {
@@ -142,6 +142,76 @@ priv fn media_page(s: island.State, mut v: ui.View<island.Msg>) {
         option(mut v, "closed-equalizer", "Show equalizer when closed", s.settings.closed_equalizer, .ClosedEqualizer)
         option(mut v, "equalizer", "Animate the equalizer", s.settings.equalizer, .Equalizer)
     }
+}
+
+priv fn search_page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    title(mut v, "Search")
+    group(mut v, "what") { mut v =>
+        option(mut v, "on", "Show search on the island", s.settings.search, .Search)
+        if s.mac {
+            line(mut v, "shortcut", "Global shortcut") { mut v =>
+                let choice: u64 = match s.settings.search_shortcut {
+                    .Off => 0
+                    .OptionSpace => 1
+                    .ControlSpace => 2
+                    .ShiftCommandK => 3
+                }
+                ui.kit.segments(mut v, "pick", ["Off", "⌥Space", "⌃Space", "⇧⌘K"], choice, 280.0, .Dark) { i =>
+                    if i == 3 {
+                        .SetSearchShortcut(.ShiftCommandK)
+                    } else if i == 2 {
+                        .SetSearchShortcut(.ControlSpace)
+                    } else if i == 1 {
+                        .SetSearchShortcut(.OptionSpace)
+                    } else {
+                        .SetSearchShortcut(.Off)
+                    }
+                }
+            }
+        }
+    }
+    group(mut v, "sources") { mut v =>
+        option(mut v, "apps", "Search applications", s.settings.search_apps_on, .SearchApps)
+        option(mut v, "files", "Search files on this device", s.settings.search_files_on, .SearchFiles)
+        option(mut v, "web", "Search the web and open URLs", s.settings.search_web_on, .SearchWeb)
+    }
+    if s.settings.search_web_on {
+        group(mut v, "web") { mut v =>
+            line(mut v, "engine", "Web search engine") { mut v =>
+                let choice: u64 = match s.settings.search_engine {
+                    .Google => 0
+                    .DuckDuckGo => 1
+                    .Brave => 2
+                    .Perplexity => 3
+                }
+                ui.kit.segments(mut v, "pick", ["Google", "DDG", "Brave", "Perplexity"], choice, 290.0, .Dark) { i =>
+                    if i == 3 {
+                        .SetSearchEngine(.Perplexity)
+                    } else if i == 2 {
+                        .SetSearchEngine(.Brave)
+                    } else if i == 1 {
+                        .SetSearchEngine(.DuckDuckGo)
+                    } else {
+                        .SetSearchEngine(.Google)
+                    }
+                }
+            }
+        }
+    }
+    group(mut v, "display") { mut v =>
+        line(mut v, "max", "Maximum results") { mut v =>
+            let step = island.view.Button { side: 24.0, glyph: 12.0, fill: island.SELECTED }
+            icon_button(mut v, assets, "less", "Fewer results", .Minus, step, .StepSearchMax(false))
+            v.col("value", ui.Box { w: .Fixed { pt: 48.0 }, align: .Center }) { mut v =>
+                let words = type_style(mut v, 13.0, ui.FACE_TABULAR_MONO, island.BRIGHT)
+                v.text("count", "${s.settings.search_max}", words)
+            }
+            icon_button(mut v, assets, "more", "More results", .Plus, step, .StepSearchMax(true))
+        }
+        option(mut v, "icons", "Show app and file icons", s.settings.search_icons, .SearchIcons)
+        option(mut v, "subtitles", "Show file paths and engine names", s.settings.search_subtitles, .SearchSubtitles)
+    }
+    note(mut v, "keys", "Use Up and Down to pick a result, Enter to open it, and Escape to clear or close.")
 }
 
 priv fn timer_page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {

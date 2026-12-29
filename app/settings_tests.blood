@@ -189,3 +189,20 @@ test "the system's numbers for the login item and the updater" {
     assert login_item(1) == .On && login_item(2) == .NeedsApproval
     assert updates_of(-1) == .Unavailable && updates_of(0) == .Manual && updates_of(1) == .Automatic
 }
+
+test "the search page toggles sources, engine, shortcut, max results and display options" {
+    let s = window_state(.Search)
+    choose_in_window(mut s, in_page("what").child("shortcut").child("pick").child("items").child("⌃Space"))
+    assert s.settings.search_shortcut == .ControlSpace
+    choose_in_window(mut s, in_page("sources").child("files").child("action"))
+    assert !s.settings.search_files_on
+    choose_in_window(mut s, in_page("web").child("engine").child("pick").child("items").child("DDG"))
+    assert s.settings.search_engine == .DuckDuckGo
+    choose_in_window(mut s, in_page("display").child("max").child("more"))
+    assert s.settings.search_max == 7
+    choose_in_window(mut s, in_page("display").child("icons").child("action"))
+    choose_in_window(mut s, in_page("display").child("subtitles").child("action"))
+    assert !s.settings.search_icons && !s.settings.search_subtitles
+    choose_in_window(mut s, in_page("sources").child("web").child("action"))
+    assert !s.settings.search_web_on
+}

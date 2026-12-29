@@ -38,7 +38,13 @@ priv fn screen_of(d: ui.DisplayMetrics) -> island.core.Screen {
 
 /// An overlay window: no frame, above menu bars and other windows, never taking focus.
 priv fn window_spec(s: island.State, screen: Option<island.core.Screen>) -> ui.app.WindowSpec {
-    let size = island.core.extent_with(s.settings.shape, s.notch(), s.settings.corners, s.presence.needs_room(s.now.mono_ns))
+    let size = island.core.extent_for(
+        s.settings.shape,
+        s.notch(),
+        s.settings.corners,
+        s.presence.needs_room(s.now.mono_ns),
+        s.search_room(),
+    )
     let origin: Option<ui.app.Point> = match screen {
         .Some(sc) => {
             let p = island.core.window_origin(s.settings.shape, sc, size)
@@ -156,8 +162,8 @@ priv fn sync_media(mut state: island.State, mut bridge: island.media.Bridge, mut
     if bridge.poll() is .Some(track) { island.report(mut state, track, std.perf.now_ns()) }
 }
 
-priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
-    needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, island.Pin, island.Desktop } {
+priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch, path: Option<str>) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, island.Pin, island.Desktop } {
     let runner = ui.app.Runner.open<island.Win, island.Msg>()
     defer runner.close()
     let settings = match path {
@@ -166,7 +172,7 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
     }
     let saved = settings
     let mac = std.os.target() is .MacOs
-    let state = island.State { now: island.read_now(), settings, mac }
+    let state = island.State { now: island.read_now(), settings, mac, search_apps: island.scan_apps() }
     let kept: Vec<str> = []
     let drops: str = ""
     if path is .Some(p) {
@@ -203,6 +209,8 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
             sh.every("tick", std.time.millis(TICK_MS), .Tick)
             // Shrink the window as soon as the closing morph has landed.
             if s.now.mono_ns < s.presence.settles_ns { sh.at("settle", s.presence.settles_ns, .Tick) }
+            if s.now.mono_ns < s.search_settles_ns { sh.at("search-settle", s.search_settles_ns, .Tick) }
+            if s.focus_search && s.is_searching() { sh.at("focus-search", s.now.mono_ns, .Tick) }
             if s.opens_ns is .Some(at) { sh.at("open", at, .Tick) }
             if s.media.playback == .Playing && s.settings.music && s.settings.equalizer {
                 sh.every("equalizer", std.time.millis(FRAME_MS), .Frame)
@@ -215,9 +223,13 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
                 .Settings => island.view.settings_window(s, panel, mut v)
             }
         },
-        { mut s, move msg, mut _cmds =>
+        { mut s, move msg, mut cmds =>
             if msg is .Quit { quit = true }
             island.update(mut s, msg, island.read_now())
+            if s.focus_search && s.is_searching() {
+                s.focus_search = false
+                cmds.focus(island.search_input_id())
+            }
         },
     ) {
         // Changes made here, outside `update`, need the windows drawn again.
@@ -227,6 +239,26 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
         if island.perform(mut state, path) { quit = true }
         if login != state.login || updates != state.updates { redraw = true }
         island.sync_media(mut state, mut bridge, mut told)
+        let query = state.search_field.value.trim().clone()
+        if state.settings.search_files_on {
+            if query != state.search_last_query {
+                state.search_last_query = query.clone()
+                state.search_files = []
+                file_search.start(query)
+                state.refresh_search()
+                redraw = true
+            }
+            if file_search.poll() is .Some(paths) {
+                state.search_files = paths
+                state.refresh_search()
+                redraw = true
+            }
+        } else if !state.search_last_query.is_empty() {
+            state.search_last_query = ""
+            state.search_files = []
+            file_search.start("")
+            state.refresh_search()
+        }
         if state.presence.open && !was_open {
             let count = state.shelf.files.len()
             island.drop_missing(mut state.shelf)
@@ -253,10 +285,20 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
             for thumb_path in std.mem.take(mut stale_thumbs) {
                 if assets.drop_thumb(mut w, thumb_path) { redraw = true }
             }
-            if assets.show_thumbs(mut w, state.shelf.files) { redraw = true }
+            let thumb_targets: Vec<str> = state.shelf.files.clone()
+            if state.settings.search_icons {
+                for i in 0..state.search_results.len() {
+                    if !(state.search_results[i].kind == .Web) {
+                        thumb_targets.push(state.search_results[i].target.clone())
+                    }
+                }
+            }
+            if assets.show_thumbs(mut w, thumb_targets) { redraw = true }
             // The window exists by now, so it can be given file drops.
             let zones = state.zones()
             island.Desktop.accept_drops(if zones.shelf || zones.airdrop { 1 } else { 0 })
+            island.Desktop.set_key_window(if state.is_searching() { 1 } else { 0 })
+            island.Desktop.set_search_hotkey(if state.settings.search { island.search_hotkey_code(state.settings.search_shortcut) } else { 0 })
             if state.mac && state.settings.dock_icon != dock {
                 dock = state.settings.dock_icon
                 let _ = w.set_dock_icon_visible(dock)
@@ -319,7 +361,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
     } {
         let path = island.settings_path()
         let bridge = island.media.Bridge.start()?
-        let code = island.run(mut bridge, path)
+        let file_search = island.FileSearch.new()
+        let code = island.run(mut bridge, mut file_search, path)
+        file_search.stop()
         bridge.stop()
         code
     }

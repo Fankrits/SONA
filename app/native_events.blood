@@ -46,6 +46,17 @@ pub fn on_native(mut s: island.State, event: island.core.NativeEvent, now: islan
         .Picked(zone, paths) => island.take_files(mut s, zone, paths)
         .Menu(item) => island.choose(mut s, item)
         .Thumbnail(_) => {}
+        .HotkeySearch => {
+            if !s.settings.search { return }
+            if s.is_searching() {
+                island.close_island(mut s)
+            } else {
+                s.tab = .Search
+                s.focus_search = true
+                s.refresh_search()
+                island.open_island(mut s)
+            }
+        }
     }
 }
 
@@ -66,6 +77,14 @@ priv fn take_files(mut s: island.State, zone: island.core.DropZone, paths: Vec<s
 
 priv fn choose(mut s: island.State, item: island.core.MenuItem) {
     match item {
+        .Search => {
+            if s.settings.search {
+                s.tab = .Search
+                s.focus_search = true
+                s.refresh_search()
+                island.open_island(mut s)
+            }
+        }
         .Shelf => {
             s.tab = .Shelf
             island.open_island(mut s)

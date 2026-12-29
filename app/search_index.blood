@@ -1,0 +1,110 @@
+/// Discovers installed apps and runs non-blocking file searches via Spotlight (macOS) or find.
+namespace island
+
+priv const APP_SCAN_SCRIPT: str = r#"
+for d in /Applications /System/Applications /System/Applications/Utilities "$HOME/Applications"; do
+    [ -d "$d" ] || continue
+    for p in "$d"/*.app; do
+        [ -d "$p" ] && printf '%s\n' "$p"
+    done
+done
+exit 0
+"#
+
+priv const FILE_SEARCH_SCRIPT: str = r#"
+q=$1
+[ -n "$q" ] || exit 0
+if command -v mdfind >/dev/null 2>&1; then
+    mdfind -name "$q" 2>/dev/null | head -n 16
+else
+    find "$HOME" -maxdepth 4 -iname "*$q*" 2>/dev/null | head -n 16
+fi
+"#
+
+/// Lists installed application bundles on this device (`.app` paths on macOS).
+pub fn scan_apps() -> Vec<str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return [] }
+    let cmd = std.sys.command("bash")
+    cmd.args = ["-c", APP_SCAN_SCRIPT.clone()]
+    let .Some(output) = (try std.sys.Process.run(cmd)).ok() else { return [] }
+    let out: Vec<str> = []
+    for line in output.stdout.split("\n") {
+        let p = line.trim()
+        if !p.is_empty() { out.push(p.clone()) }
+    }
+    out
+}
+
+/// Owns at most one in-flight background file search so typing never blocks the UI thread.
+pub linear struct FileSearch {
+    active: Option<std.sys.IoChild>
+    buffer: std.bytes.Bytes
+    pub query: str
+}
+
+pub fn FileSearch.new() -> island.FileSearch {
+    island.FileSearch {
+        active: .None
+        buffer: std.bytes.Bytes.new()
+        query: ""
+    }
+}
+
+/// Starts a fresh background file search for `query`, aborting any previous search.
+pub fn FileSearch.start(mut fs: island.FileSearch, query: str) needs { std.sys.Process } {
+    let q = query.trim().clone()
+    fs.query = q.clone()
+    fs.buffer.clear()
+    let prev = std.mem.replace(mut fs.active, .None)
+    match move prev {
+        .Some(old) => old.abort()
+        .None => {}
+    }
+    if q.len() < 2 { return }
+    let cmd = std.sys.command("bash")
+    cmd.args = ["-c", FILE_SEARCH_SCRIPT.clone(), "_", q]
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let spawned = try std.sys.spawn_io(cmd, options)
+    match move spawned {
+        .Ok(child) => {
+            let old = std.mem.replace(mut fs.active, .Some(move child))
+            match move old {
+                .Some(c) => c.abort()
+                .None => {}
+            }
+        }
+        .Err(_) => {}
+    }
+}
+
+/// Reads any newly arrived file paths without blocking. Returns `.Some(paths)` when new lines arrived.
+pub fn FileSearch.poll(mut fs: island.FileSearch) -> Option<Vec<str>> needs { std.sys.Process } {
+    let taken = std.mem.replace(mut fs.active, .None)
+    match move taken {
+        .None => .None
+        .Some(child) => {
+            let n = child.read_stdout_within(mut fs.buffer, 0) ?? 0
+            let prev = std.mem.replace(mut fs.active, .Some(move child))
+            match move prev {
+                .Some(c) => c.abort()
+                .None => {}
+            }
+            if n == 0 { return .None }
+            let paths: Vec<str> = []
+            for line in std.text.from_utf8_lossy(fs.buffer.view_of()).split("\n") {
+                let p = line.trim()
+                if !p.is_empty() && !p.ends_with(".app") { paths.push(p.clone()) }
+            }
+            .Some(paths)
+        }
+    }
+}
+
+pub fn FileSearch.stop(move fs: island.FileSearch) needs { std.sys.Process } {
+    let island.FileSearch { active, .. } = move fs
+    match move active {
+        .Some(child) => child.abort()
+        .None => {}
+    }
+}

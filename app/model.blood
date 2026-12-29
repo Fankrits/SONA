@@ -2,11 +2,11 @@
 namespace island
 
 @derive(Copy, Eq, Show)
-pub enum Tab { Music, Shelf, Timer }
+pub enum Tab { Music, Shelf, Timer, Search }
 
 /// The pages of the settings window, in sidebar order.
 @derive(Copy, Eq, Show)
-pub enum Page { General, Island, Appearance, Media, Timer, Shelf, Airdrop, About }
+pub enum Page { General, Island, Appearance, Media, Timer, Search, Shelf, Airdrop, About }
 
 /// An on or off switch, as a message names it.
 @derive(Copy, Eq, Show)
@@ -20,6 +20,12 @@ pub enum Flag {
     ClosedArt
     ClosedEqualizer
     Timer
+    Search
+    SearchApps
+    SearchFiles
+    SearchWeb
+    SearchIcons
+    SearchSubtitles
     OpenWhenDone
     TimerSound
     Shelf
@@ -46,7 +52,6 @@ pub enum LoginItem { Unavailable, Off, On, NeedsApproval }
 @derive(Copy, Eq, Show)
 pub enum Updates { Unavailable, Manual, Automatic }
 
-@derive(Copy, Eq, Show)
 pub enum Msg {
     Tick
     /// Another animation frame for the equalizer.
@@ -72,6 +77,9 @@ pub enum Msg {
     SetCorners(island.core.Corners)
     SetCoverShape(island.core.CoverShape)
     SetAnimation(island.core.Animation)
+    SetSearchEngine(island.core.SearchEngine)
+    SetSearchShortcut(island.core.SearchShortcut)
+    StepSearchMax(bool)
     ResetAppearance
     /// Steps the timer preset in this slot up or down.
     StepPreset(u64, bool)
@@ -92,6 +100,11 @@ pub enum Msg {
     Open(island.Link)
     /// The system side has events waiting.
     Native
+    SearchEdit { change: ui.FieldChange }
+    SearchClear
+    SearchMove(i32)
+    SearchSubmit
+    SearchOpen(u64)
     Quit
 }
 
@@ -149,7 +162,65 @@ pub struct State {
     pub focus_settings: bool = false
     pub login: island.LoginItem = island.LoginItem.Unavailable
     pub updates: island.Updates = island.Updates.Unavailable
+    /// Installed app paths discovered on the device.
+    pub search_apps: Vec<str> = []
+    /// File paths returned by the latest background file search.
+    pub search_files: Vec<str> = []
+    pub search_field: ui.TextField = ui.TextField {}
+    pub search_results: Vec<island.core.SearchResult> = []
+    pub search_selected: u64 = 0
+    /// Time until which the window stays tall while the search panel collapses.
+    pub search_settles_ns: u64 = 0
+    /// True when the search input should receive keyboard focus right away.
+    pub focus_search: bool = false
+    /// Last query sent to the background file search.
+    pub search_last_query: str = ""
     pub actions: Vec<island.Action> = []
+}
+
+/// The UI id of the search input field for programmatic focus.
+pub fn search_input_id() -> ui.Id {
+    ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("search-tab").child("bar").child("input-wrap").child("query")
+}
+
+/// True while the search tab is the active tab in the expanded island.
+pub fn State.is_searching(s: island.State) -> bool {
+    s.presence.open && s.shown_tab() == .Some(.Search) && s.drag is .None
+}
+
+/// True while the window needs extra vertical room for the search panel or its closing spring.
+pub fn State.search_room(s: island.State) -> bool {
+    s.is_searching() || s.now.mono_ns < s.search_settles_ns
+}
+
+/// Recomputes `search_results` from the current query, apps, and files.
+pub fn State.refresh_search(mut s: island.State) {
+    let q = s.search_field.value.clone()
+    let apps: [str] = if s.settings.search_apps_on { s.search_apps } else { [] }
+    let files: [str] = if s.settings.search_files_on { s.search_files } else { [] }
+    s.search_results = island.core.rank_results_with(
+        q,
+        apps,
+        files,
+        std.num.clamp(s.settings.search_max, island.core.SEARCH_MAX_MIN, island.core.SEARCH_MAX_LIMIT),
+        s.settings.search_web_on,
+        s.settings.search_engine,
+    )
+    if s.search_results.is_empty() {
+        s.search_selected = 0
+    } else if s.search_selected >= s.search_results.len() {
+        s.search_selected = s.search_results.len() - 1
+    }
+}
+
+/// Numeric code passed to `Desktop.set_search_hotkey`.
+pub fn search_hotkey_code(shortcut: island.core.SearchShortcut) -> u32 {
+    match shortcut {
+        .Off => 0
+        .OptionSpace => 1
+        .ControlSpace => 2
+        .ShiftCommandK => 3
+    }
 }
 
 /// The camera notch, with wings widened only for a countdown.
@@ -201,16 +272,20 @@ pub fn State.shown_tab(s: island.State) -> Option<island.Tab> {
     let music = s.settings.music
     let shelf = s.zones().shelf
     let timer = s.settings.timer
+    let search = s.settings.search
     match s.tab {
         .Music if music => .Some(.Music)
         .Shelf if shelf => .Some(.Shelf)
         .Timer if timer => .Some(.Timer)
+        .Search if search => .Some(.Search)
         _ => if music {
             .Some(.Music)
         } else if shelf {
             .Some(.Shelf)
         } else if timer {
             .Some(.Timer)
+        } else if search {
+            .Some(.Search)
         } else {
             .None
         }
@@ -257,7 +332,17 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         }
         .Frame => {}
         .Hover(inside) => island.hover(mut s, inside)
-        .Select(tab) => s.tab = tab
+        .Select(tab) => {
+            let was_search = s.tab == .Search
+            s.tab = tab
+            if was_search && tab != .Search {
+                s.search_settles_ns = now.mono_ns + island.close_ns(island.motion_token(s.settings.animation))
+            }
+            if tab == .Search {
+                s.focus_search = true
+                s.refresh_search()
+            }
+        }
         .StartTimer(seconds) => s.timer.start(seconds, now.mono_ns)
         .ToggleTimer => s.timer.toggle(now.mono_ns)
         .ResetTimer => s.timer.reset()
@@ -286,6 +371,20 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .SetCorners(corners) => s.settings.corners = corners
         .SetCoverShape(shape) => s.settings.cover_shape = shape
         .SetAnimation(anim) => s.settings.animation = anim
+        .SetSearchEngine(engine) => {
+            s.settings.search_engine = engine
+            s.refresh_search()
+        }
+        .SetSearchShortcut(shortcut) => s.settings.search_shortcut = shortcut
+        .StepSearchMax(up) => {
+            let cur = s.settings.search_max
+            s.settings.search_max = if up {
+                std.num.min(cur + 1, island.core.SEARCH_MAX_LIMIT)
+            } else {
+                if cur <= island.core.SEARCH_MAX_MIN { island.core.SEARCH_MAX_MIN } else { cur - 1 }
+            }
+            s.refresh_search()
+        }
         .ResetAppearance => island.reset_appearance(mut s)
         .StepPreset(slot, up) => {
             if slot < 3 { s.settings.presets[slot] = island.core.step_preset(s.settings.presets[slot], up) }
@@ -313,8 +412,51 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .Open(link) => s.actions.push(.OpenLink(link))
         // The event loop reads the events; on_native applies them.
         .Native => {}
+        .SearchEdit { change } => {
+            let _ = s.search_field.apply_change(change)
+            s.search_selected = 0
+            s.refresh_search()
+        }
+        .SearchClear => {
+            s.search_field.set("")
+            s.search_files = []
+            s.search_results = []
+            s.search_selected = 0
+            s.search_last_query = ""
+        }
+        .SearchMove(delta) => {
+            let count = s.search_results.len()
+            if count > 0 {
+                if delta > 0 {
+                    s.search_selected = (s.search_selected + 1) % count
+                } else {
+                    s.search_selected = if s.search_selected == 0 { count - 1 } else { s.search_selected - 1 }
+                }
+            }
+        }
+        .SearchSubmit => {
+            if s.search_selected < s.search_results.len() {
+                island.launch_search_result(mut s, s.search_selected)
+            }
+        }
+        .SearchOpen(index) => {
+            if index < s.search_results.len() {
+                island.launch_search_result(mut s, index)
+            }
+        }
         .Quit => {}
     }
+}
+
+priv fn launch_search_result(mut s: island.State, index: u64) {
+    let target = s.search_results[index].target.clone()
+    s.actions.push(.OpenFile(target))
+    s.search_field.set("")
+    s.search_files = []
+    s.search_results = []
+    s.search_selected = 0
+    s.search_last_query = ""
+    island.close_island(mut s)
 }
 
 /// Takes in a helper report that arrived at `now_ns`.
@@ -339,6 +481,9 @@ fn open_island(mut s: island.State) {
 
 fn close_island(mut s: island.State) {
     s.opens_ns = .None
+    if s.tab == .Search {
+        s.search_settles_ns = s.now.mono_ns + island.close_ns(island.motion_token(s.settings.animation))
+    }
     s.presence.set(false, s.now.mono_ns, island.close_ns(island.motion_token(s.settings.animation)))
 }
 
@@ -386,6 +531,22 @@ priv fn toggle(mut s: island.State, flag: island.Flag) {
         .ClosedArt => s.settings.closed_art = !s.settings.closed_art
         .ClosedEqualizer => s.settings.closed_equalizer = !s.settings.closed_equalizer
         .Timer => s.settings.timer = !s.settings.timer
+        .Search => s.settings.search = !s.settings.search
+        .SearchApps => {
+            s.settings.search_apps_on = !s.settings.search_apps_on
+            s.refresh_search()
+        }
+        .SearchFiles => {
+            s.settings.search_files_on = !s.settings.search_files_on
+            if !s.settings.search_files_on { s.search_files = [] }
+            s.refresh_search()
+        }
+        .SearchWeb => {
+            s.settings.search_web_on = !s.settings.search_web_on
+            s.refresh_search()
+        }
+        .SearchIcons => s.settings.search_icons = !s.settings.search_icons
+        .SearchSubtitles => s.settings.search_subtitles = !s.settings.search_subtitles
         .OpenWhenDone => s.settings.open_when_done = !s.settings.open_when_done
         .TimerSound => s.settings.timer_sound = !s.settings.timer_sound
         .Shelf => s.settings.shelf = !s.settings.shelf

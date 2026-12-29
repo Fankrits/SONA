@@ -58,23 +58,23 @@ priv fn pressable_tinted(tint: Option<island.core.Rgb>, fill: u8, pad: ui.Insets
 }
 
 /// A round button showing only an icon; `label` names it for screen readers.
-priv fn icon_button(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, label: str, icon: island.Icon, look: island.view.Button, msg: island.Msg) {
+priv fn icon_button(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, label: str, icon: island.Icon, look: island.view.Button, move msg: island.Msg) {
     let style = v.style(pressable_tinted(look.tint, look.fill, ui.Insets.zero()))
     let size = ui.Box { w: .Fixed { pt: look.side }, h: .Fixed { pt: look.side }, align: .Center, justify: .Center, style }
     v.col(key, size) { mut v => glyph(mut v, assets, "glyph", icon, look.glyph, look.ink) }
-    v.on_click(msg)
+    v.on_click(move msg)
     v.describe_click_label(label)
 }
 
 /// A capsule button with words, and an icon before them when one is given.
-priv fn chip(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, label: str, icon: Option<island.Icon>, fill: u8, msg: island.Msg) {
+priv fn chip(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, label: str, icon: Option<island.Icon>, fill: u8, move msg: island.Msg) {
     let style = v.style(pressable(fill, ui.Insets.xy(16.0, 6.0)))
     v.row(key, ui.Box { w: .Hug, gap: 6.0, align: .Center, style }) { mut v =>
         if icon is .Some(which) { glyph(mut v, assets, "glyph", which, 13.0, 1.0) }
         let words = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.BRIGHT)
         v.text("label", label, words)
     }
-    v.on_click(msg)
+    v.on_click(move msg)
     v.describe_click_label(label)
 }
 
