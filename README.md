@@ -17,13 +17,20 @@ notes say how to install each and what the system asks at first start.
 - Point at it to open, move away to close, with a spring animation between the two
 - **Music:** cover art, title, artist, previous, play/pause, next, and a seek bar you can click or drag.
   While closed it shows the cover and an equalizer that moves while something plays
-- **Timer:** 1, 5 and 25 minute presets, pause and reset. The island opens by itself when it ends
-- **Settings:** the shape, and **Quit**. The island never takes keyboard focus, so there is no key to close it
+- **File shelf** (macOS): drag files onto the island to park them, and drag them out into any app.
+  Click one to open it; add files with a panel too
+- **AirDrop** (macOS): drop files on the island's AirDrop side, or choose them, and pick a nearby device
+- **Timer:** three presets you can change, pause and reset. The island opens by itself when it ends
+- **Settings window:** a page each for general, island, media (which player to follow), timer, file
+  shelf, AirDrop and about. On macOS a menu bar item opens it, and the app can start at login
+- **Updates** (macOS): the About page checks for new versions and installs them, with
+  [Sparkle](https://sparkle-project.org)
 - Clicks next to the closed island go to the windows underneath
 
 ## Platforms
 
-Desktop only.
+Desktop only. The file shelf, AirDrop, the menu bar item, launch at login and updating inside the
+app are macOS only; the other systems have everything else.
 
 | System | Music source | Tried |
 |---|---|---|
@@ -78,6 +85,10 @@ bash packaging/macos/build-adapter.sh dist/adapter
 BLOOD_ISLAND_CONTENTS="$PWD/dist/adapter" blood run island.main
 ```
 
+A run from source has no login item and no updater: those need the app bundle.
+`bash packaging/macos/selftest.sh` checks the macOS file drag and drop code without showing a window,
+and `bash packaging/ci/helpers-test.sh` the media helpers.
+
 Linux also needs Clang 18 or later (the UI is C23), a Vulkan driver, `wgpu-native` v29 in
 `/usr/local`, and the development packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and
 Fontconfig. [`packaging/linux/install-deps.sh`](packaging/linux/install-deps.sh) installs them on
@@ -93,14 +104,21 @@ Set up once:
 2. On GitHub, create a fine-grained token for this repository only, with **Contents: Read and write**.
 3. In CircleCI, under **Organization Settings** > **Contexts**, create the context
    `blood-island-release` and add the variable `GH_TOKEN` holding that token.
+4. Make the key that signs updates, once, on a Mac of yours. `bash packaging/macos/build-sparkle.sh dist/sparkle`,
+   then `dist/sparkle/bin/generate_keys` keeps the private key in your Keychain and prints the public
+   one: put that in `SUPublicEDKey` in [`packaging/macos/Info.plist`](packaging/macos/Info.plist).
+5. Create a second context, `blood-island-sparkle`, with the variable `SPARKLE_ED_PRIVATE_KEY`
+   holding the private key: `dist/sparkle/bin/generate_keys -x key.txt` writes it to a file.
+   Paste it, then delete the file. Keep the key: without it installed apps refuse new versions.
 
 Then, for each release:
 
-1. Set `version` in `app/package.blood`.
+1. Set `version` in `app/package.blood` and `VERSION` in `app/version.blood` to the same.
 2. Push a tag to match, for example `git tag v0.2.0 && git push origin v0.2.0`.
 
 The pipeline builds on Ubuntu 22.04, macOS 15 and Windows Server 2025, installs and starts every
-package, and publishes them as a pre-release. Other pushes run nothing. To build and test without
+package, and publishes them as a pre-release. It signs the macOS update feed and puts it on the
+release named `updates`, which installed apps read. Other pushes run nothing. To build and test without
 publishing, trigger a pipeline by hand with the parameter `package` set to `true`. macOS minutes
 cost the most credits.
 
@@ -110,8 +128,13 @@ cost the most credits.
 |---|---|---|---|
 | Settings | `~/.config/blood-island/settings.json` | `%APPDATA%\blood-island\settings.json` | `~/Library/Application Support/blood-island/settings.json` |
 | Cover cache | `~/.cache/blood-island/` | `%LOCALAPPDATA%\blood-island\` | `~/Library/Caches/blood-island/` |
+| File shelf | | | `shelf.json` beside the settings |
+| Promised files (from Photos, Mail) | | | `drops/` beside the settings |
 
-The settings file holds `{"shape":"notch"}` or `{"shape":"pill"}`. If it is missing or unreadable you get Notch.
+The settings file is JSON; anything missing or unreadable gets its default. The shelf file only lists
+paths, so removing a file from the shelf never touches the file itself. The `drops/` folder holds
+copies only of files that did not exist before they were dropped, and is emptied of those no longer
+on the shelf when the app starts.
 
 ## Layout
 
@@ -119,10 +142,12 @@ The settings file holds `{"shape":"notch"}` or `{"shape":"pill"}`. If it is miss
 workspace.blood        members and pinned compiler version
 core/                  pure logic, no UI or OS access
   timer.blood          countdown state machine
+  shelf.blood          the file shelf and its drop zones
+  native.blood         events from the macOS side
   format.blood         timer and track text
   layout.blood         shapes, sizes, morph and window placement
   visual.blood         equalizer levels, cover cropping, accent colour
-  media.blood          track data and the helper line protocol
+  media.blood          track data, media source and the helper line protocol
   settings.blood       settings and their JSON
 media/                 now-playing helpers
   bridge.blood         starts the helper, reads reports, sends commands
@@ -133,14 +158,20 @@ app/                   the desktop program
   res/                 Windows icon
   main.blood           window, clocks, event loop
   model.blood          state, messages, update
+  native_events.blood  applies what the macOS side reports
   pin.blood            keeps the window centred on macOS
-  native/              the C and Objective-C behind it
-  store.blood          where the settings file lives
-  assets.blood         icon and cover textures
+  desktop.blood        drag and drop, AirDrop, menu bar, login item, updates
+  version.blood        the version the About page shows
+  native/              the C and Objective-C behind them
+  store.blood          the settings, shelf and drops files
+  assets.blood         icon, cover and thumbnail textures
   icons.blood          icon outlines
   theme.blood          colours and sizes
   view/                drawing
     island.blood       the shape, the morph and hover
+    window.blood       the settings window and its sidebar
+    pages.blood        its pages
+    shelf.blood        the file shelf and the drop zones
     collapsed.blood    the closed island
     header.blood       tabs
     music.blood        \
@@ -150,9 +181,9 @@ app/                   the desktop program
 packaging/             release packages
   icon/                app icon (SVG, and a PNG for macOS)
   linux/               build dependencies, .deb/.rpm/Arch/AppImage, smoke test
-  macos/               Info.plist, media adapter, .dmg, smoke test
+  macos/               Info.plist, media adapter, Sparkle, .dmg, update feed, tests
   windows/             toolchain setup, build, installer, portable zip, smoke test
-  ci/                  toolchain download, version, licence notices, publishing
+  ci/                  toolchain download, version, licence notices, publishing, helper test
 .circleci/config.yml   the release pipeline
 tools/gen_icons.py     writes app/icons.blood from the Phosphor SVGs
 tools/render_icon.py   writes the app icon files from packaging/icon
@@ -163,6 +194,7 @@ Third-party licences are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Not built yet
 
-- Battery status, a volume slider and accent or behaviour settings
+- Battery status, a volume slider and an accent colour of your choice
+- The file shelf and AirDrop on Linux and Windows
 - Clipboard history
 - Notifications and calendar, which need separate work on each system
