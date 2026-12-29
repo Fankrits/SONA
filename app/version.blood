@@ -1,0 +1,5 @@
+/// The release version, for the About page. packaging/ci/version.sh checks that it matches the
+/// version in app/package.blood.
+namespace island
+
+pub const VERSION: str = "0.1.0"

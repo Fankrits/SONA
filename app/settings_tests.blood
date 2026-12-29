@@ -1,0 +1,96 @@
+namespace island
+
+/// The settings window's size, which is what a scene lays its views out in.
+const WINDOW_W: f32 = 720.0
+const WINDOW_H: f32 = 520.0
+
+/// The id of `key` inside the settings window's page.
+priv fn in_page(key: str) -> ui.Id { ui.key("window").child("content").child(key) }
+
+/// Lays the settings window out once, then activates the control at `id`.
+priv fn choose_in_window(mut s: island.State, id: ui.Id) {
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, WINDOW_W, WINDOW_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.settings_window(s, assets, mut v) })
+    assert !(w.rect_of(id) is .None)
+    w.input_with(mut s, .Activate { id }, { s, mut v => island.view.settings_window(s, assets, mut v) }) { mut s, move msg, move cmds =>
+        island.update(mut s, msg, island.Now {})
+        move cmds
+    }
+}
+
+priv fn window_state(page: island.Page) -> island.State {
+    island.State { mac: true, settings_open: true, page, login: .Off, updates: .Manual }
+}
+
+test "the sidebar changes pages" {
+    let s = window_state(.General)
+    choose_in_window(mut s, ui.key("window").child("sidebar").child("media"))
+    assert s.page == .Media && s.settings_open && s.focus_settings
+}
+
+test "the media page chooses the player and what to show" {
+    let s = window_state(.Media)
+    choose_in_window(mut s, in_page("what").child("source").child("pick").child("items").child("Spotify"))
+    assert s.settings.source == .Spotify
+    choose_in_window(mut s, in_page("what").child("music").child("action"))
+    assert !s.settings.music
+    choose_in_window(mut s, in_page("look").child("equalizer").child("action"))
+    assert !s.settings.equalizer
+}
+
+test "the island page changes shape and hover delay" {
+    let s = window_state(.Island)
+    choose_in_window(mut s, in_page("look").child("shape").child("pick").child("items").child("Pill"))
+    assert s.settings.shape == .Pill
+    choose_in_window(mut s, in_page("look").child("hover").child("pick").child("items").child("Long"))
+    assert s.settings.hover == .Long
+}
+
+test "the timer page steps presets" {
+    let s = window_state(.Timer)
+    choose_in_window(mut s, in_page("presets").child("first").child("more"))
+    assert s.settings.presets == [2, 5, 25]
+    choose_in_window(mut s, in_page("presets").child("third").child("less"))
+    assert s.settings.presets == [2, 5, 20]
+    choose_in_window(mut s, in_page("done").child("sound").child("action"))
+    assert s.settings.timer_sound
+}
+
+test "the general page asks the system to open at login and resets settings" {
+    let s = window_state(.General)
+    choose_in_window(mut s, in_page("startup").child("login").child("action"))
+    assert s.actions[0] == .SetLogin(true)
+    s.settings.shape = .Pill
+    choose_in_window(mut s, in_page("data").child("reset").child("reset"))
+    assert s.settings == island.core.Settings {}
+}
+
+test "the about page checks for updates, or points to the releases" {
+    let s = window_state(.About)
+    choose_in_window(mut s, in_page("updates").child("check").child("now"))
+    choose_in_window(mut s, in_page("updates").child("auto").child("action"))
+    assert s.actions[0] == .CheckUpdates && s.actions[1] == .SetAutoUpdates(true)
+    s.updates = .Unavailable
+    choose_in_window(mut s, in_page("updates").child("none").child("releases"))
+    assert s.actions[2] == .OpenLink(.Releases)
+}
+
+test "off macOS the settings window leaves out what only macOS has" {
+    let s = window_state(.General)
+    s.mac = false
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, WINDOW_W, WINDOW_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.settings_window(s, assets, mut v) })
+    let sidebar = ui.key("window").child("sidebar")
+    assert w.rect_of(sidebar.child("shelf")) is .None && w.rect_of(sidebar.child("airdrop")) is .None
+    assert w.rect_of(in_page("startup")) is .None && !(w.rect_of(in_page("data")) is .None)
+}
+
+test "the island's settings tab opens the settings window" {
+    let s = open_state(.Settings)
+    tap(mut s, in_content("settings-tab").child("quit-row").child("all"))
+    assert s.settings_open && s.page == .General
+}

@@ -10,10 +10,11 @@ priv fn settings(s: island.State, assets: island.Assets, mut v: ui.View<island.M
             v.space()
             shape_picker(assets, mut v, s.settings.shape)
         }
-        v.row("quit-row", ui.Box { h: .Fixed { pt: 30.0 }, align: .Center }) { mut v =>
+        v.row("quit-row", ui.Box { h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center }) { mut v =>
             let label = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.SECONDARY)
             v.text("quit-label", "Blood Island", label)
             v.space()
+            chip(mut v, assets, "all", "All settings…", .Some(.Window), island.HOVER, .ShowSettings(.General))
             chip(mut v, assets, "quit", "Quit", .Some(.Power), island.HOVER, .Quit)
         }
     }

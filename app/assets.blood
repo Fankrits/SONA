@@ -16,6 +16,8 @@ pub struct Assets {
     pub cover_title: str
     pub accent: island.core.Rgb
     pub scale: f32
+    /// The app's own icon, for the About page.
+    pub app_icon: ui.ImageId
 }
 
 pub fn Assets.new() -> island.Assets {
@@ -27,6 +29,7 @@ pub fn Assets.new() -> island.Assets {
         cover_title: ""
         accent: island.core.DEFAULT_ACCENT
         scale: 1.0
+        app_icon: ui.ImageId.none()
     }
 }
 

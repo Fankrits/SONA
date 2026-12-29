@@ -4,6 +4,37 @@ namespace island
 @derive(Copy, Eq, Show)
 pub enum Tab { Music, Timer, Settings }
 
+/// The pages of the settings window, in sidebar order.
+@derive(Copy, Eq, Show)
+pub enum Page { General, Island, Media, Timer, About }
+
+/// An on or off switch, as a message names it.
+@derive(Copy, Eq, Show)
+pub enum Flag {
+    Music
+    Equalizer
+    CoverAccent
+    OpenWhenDone
+    TimerSound
+    MenuBar
+    DockIcon
+    /// Kept by the system, not in the settings file.
+    LoginItem
+    /// Kept by the updater, not in the settings file.
+    AutoUpdates
+}
+
+@derive(Copy, Eq, Show)
+pub enum Link { Website, Releases, SettingsFolder, LoginItems }
+
+/// Whether the app opens at login, as the system reports it.
+@derive(Copy, Eq, Show)
+pub enum LoginItem { Unavailable, Off, On, NeedsApproval }
+
+/// Whether an updater is there, and whether it checks on its own.
+@derive(Copy, Eq, Show)
+pub enum Updates { Unavailable, Manual, Automatic }
+
 @derive(Copy, Eq, Show)
 pub enum Msg {
     Tick
@@ -21,6 +52,17 @@ pub enum Msg {
     Seek(u64)
     ScrubCancel
     SetShape(island.core.Shape)
+    SetHover(island.core.HoverDelay)
+    SetSource(island.core.MediaSource)
+    /// Steps the timer preset in this slot up or down.
+    StepPreset(u64, bool)
+    Toggle(island.Flag)
+    /// Opens the settings window on a page, or brings it forward.
+    ShowSettings(island.Page)
+    CloseSettings
+    ResetSettings
+    CheckUpdates
+    Open(island.Link)
     Quit
 }
 
@@ -28,6 +70,10 @@ pub enum Msg {
 @derive(Copy, Eq, Show)
 pub enum Action {
     Chime
+    SetLogin(bool)
+    CheckUpdates
+    SetAutoUpdates(bool)
+    OpenLink(island.Link)
 }
 
 /// The reading `update` needs from the machine's clock.
@@ -57,6 +103,12 @@ pub struct State {
     pub hovering: bool = false
     /// When a hover still waiting out its delay opens the island.
     pub opens_ns: Option<u64> = .None
+    pub settings_open: bool = false
+    pub page: island.Page = island.Page.General
+    /// The settings window should come to the front.
+    pub focus_settings: bool = false
+    pub login: island.LoginItem = island.LoginItem.Unavailable
+    pub updates: island.Updates = island.Updates.Unavailable
     pub actions: Vec<island.Action> = []
 }
 
@@ -115,6 +167,17 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         }
         .ScrubCancel => s.scrubbing = false
         .SetShape(shape) => s.settings.shape = shape
+        .SetHover(delay) => s.settings.hover = delay
+        .SetSource(source) => s.settings.source = source
+        .StepPreset(slot, up) => {
+            if slot < 3 { s.settings.presets[slot] = island.core.step_preset(s.settings.presets[slot], up) }
+        }
+        .Toggle(flag) => island.toggle(mut s, flag)
+        .ShowSettings(page) => island.show_settings(mut s, page)
+        .CloseSettings => s.settings_open = false
+        .ResetSettings => s.settings = island.core.Settings {}
+        .CheckUpdates => s.actions.push(.CheckUpdates)
+        .Open(link) => s.actions.push(.OpenLink(link))
         .Quit => {}
     }
 }
@@ -144,6 +207,12 @@ fn close_island(mut s: island.State) {
     s.presence.set(false, s.now.mono_ns, island.close_ns())
 }
 
+fn show_settings(mut s: island.State, page: island.Page) {
+    s.page = page
+    s.settings_open = true
+    s.focus_settings = true
+}
+
 /// The pointer moved onto the island or off it.
 priv fn hover(mut s: island.State, inside: bool) {
     s.hovering = inside
@@ -152,5 +221,19 @@ priv fn hover(mut s: island.State, inside: bool) {
     } else if !s.presence.open && s.opens_ns is .None {
         let delay = island.core.hover_delay_ns(s.settings.hover)
         if delay == 0 { island.open_island(mut s) } else { s.opens_ns = .Some(s.now.mono_ns + delay) }
+    }
+}
+
+priv fn toggle(mut s: island.State, flag: island.Flag) {
+    match flag {
+        .Music => s.settings.music = !s.settings.music
+        .Equalizer => s.settings.equalizer = !s.settings.equalizer
+        .CoverAccent => s.settings.cover_accent = !s.settings.cover_accent
+        .OpenWhenDone => s.settings.open_when_done = !s.settings.open_when_done
+        .TimerSound => s.settings.timer_sound = !s.settings.timer_sound
+        .MenuBar => s.settings.menu_bar = !s.settings.menu_bar
+        .DockIcon => s.settings.dock_icon = !s.settings.dock_icon
+        .LoginItem => s.actions.push(.SetLogin(s.login is .Off))
+        .AutoUpdates => s.actions.push(.SetAutoUpdates(!(s.updates is .Automatic)))
     }
 }

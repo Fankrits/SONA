@@ -22,6 +22,15 @@ ICONS = [  # (Blood variant, weight, file stem)
     ("Power", "bold", "power-bold"),
     ("Bell", "fill", "bell-ringing-fill"),
     ("Note", "fill", "music-note-fill"),
+    ("Tray", "fill", "tray-fill"),
+    ("Broadcast", "fill", "broadcast-fill"),
+    ("Close", "bold", "x-bold"),
+    ("Plus", "bold", "plus-bold"),
+    ("Minus", "bold", "minus-bold"),
+    ("Trash", "fill", "trash-fill"),
+    ("File", "fill", "file-fill"),
+    ("Info", "fill", "info-fill"),
+    ("Window", "fill", "app-window-fill"),
 ]
 
 paths = []

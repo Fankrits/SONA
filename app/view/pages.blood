@@ -1,0 +1,185 @@
+/// The pages of the settings window.
+namespace island.view
+
+priv const LINE_H: f32 = 42.0
+
+priv fn title(mut v: ui.View<island.Msg>, words: str) {
+    let big = type_style(mut v, 20.0, ui.FACE_SEMIBOLD, island.BRIGHT)
+    v.text("title", words, big)
+}
+
+priv fn note(mut v: ui.View<island.Msg>, key: str, words: str) {
+    let small = type_style(mut v, 11.5, ui.FACE_REGULAR, island.SECONDARY)
+    v.text(key, words, small)
+}
+
+/// A rounded group of rows.
+priv fn group(mut v: ui.View<island.Msg>, key: str, body: |mut ui.View<island.Msg>| -> ()) {
+    ui.kit.card(mut v, key, 4.0, 0.0, 10.0, .Dark) { mut v => body(mut v) }
+}
+
+/// A switch and its label; the whole row is the button.
+priv fn option(mut v: ui.View<island.Msg>, key: str, label: str, on: bool, flag: island.Flag) {
+    ui.kit.switch(mut v, key, label, on, .Toggle(flag), .Dark)
+}
+
+/// A label with a control at the other end of the row.
+priv fn line(mut v: ui.View<island.Msg>, key: str, label: str, control: |mut ui.View<island.Msg>| -> ()) {
+    let pad = ui.Insets { left: 16.0, top: 0.0, right: 12.0, bottom: 0.0 }
+    v.row(key, ui.Box { h: .Fixed { pt: LINE_H }, gap: 8.0, align: .Center, pad }) { mut v =>
+        let words = type_style(mut v, 13.0, ui.FACE_REGULAR, island.BRIGHT)
+        v.text("label", label, words)
+        v.space()
+        control(mut v)
+    }
+}
+
+priv fn button(mut v: ui.View<island.Msg>, key: str, label: str, kind: ui.kit.ButtonKind, msg: island.Msg) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm }, .Dark, msg)
+}
+
+priv fn general_page(s: island.State, mut v: ui.View<island.Msg>) {
+    title(mut v, "General")
+    if s.mac {
+        group(mut v, "startup") { mut v =>
+            if s.login is .Unavailable {
+                line(mut v, "login", "Launch at login") { mut v => note(mut v, "why", "In the installed app only") }
+            } else {
+                let on = !(s.login is .Off)
+                option(mut v, "login", "Launch at login", on, .LoginItem)
+            }
+            if s.login is .NeedsApproval {
+                line(mut v, "approve", "Waiting for your approval") { mut v =>
+                    button(mut v, "open", "Open Login Items", .Secondary, .Open(.LoginItems))
+                }
+            }
+        }
+        group(mut v, "where") { mut v =>
+            option(mut v, "menubar", "Show in menu bar", s.settings.menu_bar, .MenuBar)
+            option(mut v, "dock", "Show in Dock", s.settings.dock_icon, .DockIcon)
+        }
+    }
+    group(mut v, "data") { mut v =>
+        if s.mac {
+            line(mut v, "folder", "Settings and shelf files") { mut v =>
+                button(mut v, "show", "Show in Finder", .Secondary, .Open(.SettingsFolder))
+            }
+        }
+        line(mut v, "reset", "Restore every setting to its default") { mut v =>
+            button(mut v, "reset", "Reset", .Danger, .ResetSettings)
+        }
+        line(mut v, "quit", "Quit Blood Island") { mut v => button(mut v, "quit", "Quit", .Secondary, .Quit) }
+    }
+}
+
+priv fn island_page(s: island.State, mut v: ui.View<island.Msg>) {
+    title(mut v, "Island")
+    group(mut v, "look") { mut v =>
+        line(mut v, "shape", "Shape") { mut v =>
+            let choice: u64 = if s.settings.shape == .Pill { 1 } else { 0 }
+            ui.kit.segments(mut v, "pick", ["Notch", "Pill"], choice, 160.0, .Dark) { i =>
+                if i == 1 { .SetShape(.Pill) } else { .SetShape(.Notch) }
+            }
+        }
+        line(mut v, "hover", "Open on hover") { mut v =>
+            let choice: u64 = match s.settings.hover {
+                .Instant => 0
+                .Short => 1
+                .Long => 2
+            }
+            ui.kit.segments(mut v, "pick", ["Instantly", "Short", "Long"], choice, 220.0, .Dark) { i =>
+                if i == 2 { .SetHover(.Long) } else if i == 1 { .SetHover(.Short) } else { .SetHover(.Instant) }
+            }
+        }
+    }
+}
+
+priv fn media_page(s: island.State, mut v: ui.View<island.Msg>) {
+    title(mut v, "Media")
+    group(mut v, "what") { mut v =>
+        option(mut v, "music", "Show what is playing", s.settings.music, .Music)
+        line(mut v, "source", "Media source") { mut v =>
+            let source = s.settings.source
+            // Linux has no Apple Music.
+            if std.os.target() is .Linux {
+                let choice: u64 = if source == .Spotify { 1 } else { 0 }
+                ui.kit.segments(mut v, "pick", ["Automatic", "Spotify"], choice, 200.0, .Dark) { i =>
+                    if i == 1 { .SetSource(.Spotify) } else { .SetSource(.Automatic) }
+                }
+            } else {
+                let choice: u64 = match source {
+                    .Automatic => 0
+                    .AppleMusic => 1
+                    .Spotify => 2
+                }
+                ui.kit.segments(mut v, "pick", ["Automatic", "Apple Music", "Spotify"], choice, 280.0, .Dark) { i =>
+                    if i == 2 { .SetSource(.Spotify) } else if i == 1 { .SetSource(.AppleMusic) } else { .SetSource(.Automatic) }
+                }
+            }
+        }
+    }
+    note(mut v, "source-note", "Automatic follows whatever is playing, browsers included.")
+    if s.mac { note(mut v, "permission-note", "Picking one app asks macOS once for permission to control it.") }
+    group(mut v, "look") { mut v =>
+        option(mut v, "equalizer", "Animate the equalizer", s.settings.equalizer, .Equalizer)
+        option(mut v, "accent", "Tint with the cover's colour", s.settings.cover_accent, .CoverAccent)
+    }
+}
+
+priv fn timer_page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    title(mut v, "Timer")
+    group(mut v, "presets") { mut v =>
+        preset(s, assets, mut v, "first", "First preset", 0)
+        preset(s, assets, mut v, "second", "Second preset", 1)
+        preset(s, assets, mut v, "third", "Third preset", 2)
+    }
+    group(mut v, "done") { mut v =>
+        option(mut v, "open", "Open the island when a timer ends", s.settings.open_when_done, .OpenWhenDone)
+        if s.mac { option(mut v, "sound", "Play a sound when a timer ends", s.settings.timer_sound, .TimerSound) }
+    }
+}
+
+priv fn preset(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, key: str, label: str, slot: u64) {
+    let minutes = s.settings.presets[slot]
+    line(mut v, key, label) { mut v =>
+        let step = island.view.Button { side: 24.0, glyph: 12.0, fill: island.SELECTED }
+        icon_button(mut v, assets, "less", "Shorter", .Minus, step, .StepPreset(slot, false))
+        v.col("value", ui.Box { w: .Fixed { pt: 64.0 }, align: .Center }) { mut v =>
+            let words = type_style(mut v, 13.0, ui.FACE_TABULAR_MONO, island.BRIGHT)
+            v.text("minutes", "${minutes} min", words)
+        }
+        icon_button(mut v, assets, "more", "Longer", .Plus, step, .StepPreset(slot, true))
+    }
+}
+
+priv fn about_page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    v.row("app", ui.Box { h: .Fixed { pt: 72.0 }, gap: 16.0, align: .Center }) { mut v =>
+        if !assets.app_icon.is_none() { v.image("icon", ui.Size { w: 72.0, h: 72.0 }, assets.app_icon) }
+        v.col("words", ui.Box { gap: 4.0 }) { mut v =>
+            let big = type_style(mut v, 22.0, ui.FACE_SEMIBOLD, island.BRIGHT)
+            v.text("name", "Blood Island", big)
+            note(mut v, "version", "Version ${island.VERSION}")
+            note(mut v, "what", "A notch and pill island for the desktop, written in Blood.")
+        }
+    }
+    group(mut v, "updates") { mut v =>
+        if s.updates is .Unavailable {
+            let words: str = if s.mac { "Updates come with the installed app" } else { "Download new versions" }
+            line(mut v, "none", words) { mut v =>
+                button(mut v, "releases", "Releases page", .Secondary, .Open(.Releases))
+            }
+        } else {
+            line(mut v, "check", "Software update") { mut v =>
+                button(mut v, "now", "Check for Updates…", .Primary, .CheckUpdates)
+            }
+            option(mut v, "auto", "Check for updates automatically", s.updates is .Automatic, .AutoUpdates)
+        }
+    }
+    group(mut v, "links") { mut v =>
+        line(mut v, "web", "Source code and issues") { mut v =>
+            button(mut v, "open", "Website", .Secondary, .Open(.Website))
+        }
+    }
+    note(mut v, "credits", "Built with Blood and Blood UI. Icons from Phosphor (MIT).")
+    if s.mac { note(mut v, "adapter", "Media controls by mediaremote-adapter (BSD), updates by Sparkle (MIT).") }
+}

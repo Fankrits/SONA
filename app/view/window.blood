@@ -1,0 +1,57 @@
+/// The settings window: a sidebar of pages beside the chosen one. On macOS the sidebar lies on
+/// the system's sidebar material, under the window's close, minimize and zoom buttons.
+namespace island.view
+
+pub const SIDEBAR_W: f32 = 200.0
+/// Room above the content for the window buttons of the unified titlebar.
+priv const TITLEBAR_H: f32 = 52.0
+
+pub fn settings_window(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    v.row("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        sidebar(s, assets, mut v)
+        let pad = ui.Insets { left: 24.0, top: top_of(s), right: 24.0, bottom: 20.0 }
+        v.scroll("content", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad }) { mut v =>
+            match s.page {
+                .General => general_page(s, mut v)
+                .Island => island_page(s, mut v)
+                .Media => media_page(s, mut v)
+                .Timer => timer_page(s, assets, mut v)
+                .About => about_page(s, assets, mut v)
+            }
+        }
+    }
+}
+
+/// Only macOS draws the window buttons over the content.
+priv fn top_of(s: island.State) -> f32 { if s.mac { TITLEBAR_H } else { 20.0 } }
+
+priv fn sidebar(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    // Left clear on macOS so the material shows through; painted elsewhere.
+    let paint = v.style(ui.Style { bg: if s.mac { .None } else { .Some(island.gray(island.TILE)) } })
+    let pad = ui.Insets { left: 10.0, top: top_of(s), right: 10.0, bottom: 10.0 }
+    v.col("sidebar", ui.Box { w: .Fixed { pt: SIDEBAR_W }, h: .Fill, gap: 2.0, pad, style: paint }) { mut v =>
+        nav(s, assets, mut v, "general", "General", .Gear, .General)
+        nav(s, assets, mut v, "island", "Island", .Window, .Island)
+        nav(s, assets, mut v, "media", "Media", .Music, .Media)
+        nav(s, assets, mut v, "timer", "Timer", .Timer, .Timer)
+        nav(s, assets, mut v, "about", "About", .Info, .About)
+    }
+}
+
+priv fn nav(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, key: str, label: str, icon: island.Icon, page: island.Page) {
+    let chosen = s.page == page
+    let style = v.style(ui.Style {
+        bg: if chosen { .Some(island.gray(island.SELECTED)) } else { .None }
+        hover_bg: .Some(island.gray(island.HOVER))
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 0.0)
+    })
+    v.row(key, ui.Box { h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center, style }) { mut v =>
+        glyph(mut v, assets, "icon", icon, 15.0, if chosen { 1.0 } else { island.ICON_DIM })
+        let shade = if chosen { island.BRIGHT } else { island.SECONDARY }
+        let words = type_style(mut v, 13.0, ui.FACE_MEDIUM, shade)
+        v.text("label", label, words)
+    }
+    v.on_click(.ShowSettings(page))
+    v.describe_click_label(label)
+}

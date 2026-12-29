@@ -4,6 +4,10 @@ namespace island
 priv const TICK_MS: i64 = 200
 priv const FRAME_MS: i64 = 33
 
+/// The app's two windows.
+@derive(Copy, Eq, Show)
+pub enum Win { Island, Settings }
+
 priv fn read_now() -> island.Now {
     island.Now { mono_ns: std.perf.now_ns() }
 }
@@ -41,6 +45,19 @@ priv fn window_spec(s: island.State, screen: Option<island.core.Screen>) -> ui.a
     }
 }
 
+priv fn settings_spec(s: island.State) -> ui.app.WindowSpec {
+    // The sidebar runs under the window buttons, on macOS only.
+    let toolbar: ui.app.Toolbar = if s.mac { .Unified { sidebar_w: island.view.SIDEBAR_W } } else { .None }
+    ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.app.Size { w: 720.0, h: 520.0 }
+            min: .Some(ui.app.Size { w: 640.0, h: 460.0 })
+            toolbar
+            close: .Ask
+        }
+    }
+}
+
 /// Exchanges data with the media helper between two turns of the event loop.
 priv fn sync_media(mut state: island.State, mut bridge: island.media.Bridge) {
     if state.outbox is .Some(command) {
@@ -52,35 +69,52 @@ priv fn sync_media(mut state: island.State, mut bridge: island.media.Bridge) {
 
 priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
     needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, island.Pin } {
-    let runner = ui.app.Runner.open<ui.app.Main, island.Msg>()
+    let runner = ui.app.Runner.open<island.Win, island.Msg>()
     defer runner.close()
     let settings = match path {
         .Some(p) => island.load_settings(p)
         .None => island.core.Settings {}
     }
     let saved = settings
-    let state = island.State { now: island.read_now(), settings }
+    let mac = std.os.target() is .MacOs
+    let state = island.State { now: island.read_now(), settings, mac }
     let assets = island.Assets.new()
+    // The settings window's own images: an image belongs to the window it was uploaded to.
+    let panel = island.Assets.new()
     let screen: Option<island.core.Screen> = .None
+    // Blood UI starts with a Dock icon.
+    let dock = true
     let quit = false
 
     while !quit && runner.next(
         mut state,
         { s, mut sh =>
-            sh.window_with(ui.app.MAIN, "Blood Island", island.window_spec(s, screen))
+            sh.window_with(island.Win.Island, "Blood Island", island.window_spec(s, screen))
+            sh.on_close(.Quit)
+            if s.settings_open {
+                sh.window_with(island.Win.Settings, "Blood Island Settings", island.settings_spec(s))
+                sh.on_close(.CloseSettings)
+            }
             sh.every("tick", std.time.millis(TICK_MS), .Tick)
             // Shrink the window as soon as the closing morph has landed.
             if s.now.mono_ns < s.presence.settles_ns { sh.at("settle", s.presence.settles_ns, .Tick) }
             if s.media.playback == .Playing { sh.every("equalizer", std.time.millis(FRAME_MS), .Frame) }
         },
-        { _id, s, mut v => island.view.draw(s, assets, mut v) },
+        { id, s, mut v =>
+            match id {
+                .Island => island.view.draw(s, assets, mut v)
+                .Settings => island.view.settings_window(s, panel, mut v)
+            }
+        },
         { mut s, move msg, mut _cmds =>
             if msg is .Quit { quit = true }
             island.update(mut s, msg, island.read_now())
         },
     ) {
         island.sync_media(mut state, mut bridge)
-        let _ = runner.with_window(ui.app.MAIN) { mut w =>
+        // Changes made here, outside `update`, need the windows drawn again.
+        let redraw = false
+        let _ = runner.with_window(island.Win.Island) { mut w =>
             if screen is .None {
                 if ui.Window.window_display(w) is .Some(d) {
                     let found = island.screen_of(d)
@@ -90,8 +124,26 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
                 }
             }
             assets.show_cover(mut w, state.media)
+            if state.settings.dock_icon != dock {
+                dock = state.settings.dock_icon
+                let _ = w.set_dock_icon_visible(dock)
+                // Hiding the Dock icon can push the settings window behind other apps.
+                if state.settings_open { state.focus_settings = true }
+            }
         }
+        let showing = runner.with_window(island.Win.Settings) { mut w =>
+            if panel.icons.len() == 0 {
+                panel.load_icons(mut w, assets.scale)
+                redraw = true
+            }
+            if state.focus_settings {
+                state.focus_settings = false
+                let _ = w.set_visible(true)
+            }
+        }
+        if !showing { panel = island.Assets.new() }
         if screen is .Some(sc) { island.Pin.pin_top(island.core.top_inset(state.settings.shape, sc)) }
+        if redraw { runner.invalidate_all() }
         if state.settings != saved {
             saved = state.settings
             if path is .Some(p) {
