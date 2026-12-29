@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Puts the built macOS program into "Blood Island.app" on a disk image.
-#   packaging/macos/package.sh BINARY VERSION NOTICES ADAPTER OUTDIR
-# NOTICES is the directory packaging/ci/notices.sh wrote, ADAPTER the one build-adapter.sh wrote.
+#   packaging/macos/package.sh BINARY VERSION NOTICES ADAPTER SPARKLE OUTDIR
+# NOTICES is the directory packaging/ci/notices.sh wrote, ADAPTER the one build-adapter.sh wrote,
+# SPARKLE the one build-sparkle.sh wrote.
 set -euo pipefail
 umask 022 # installed files must not be group or world writable
 
-usage="usage: package.sh BINARY VERSION NOTICES ADAPTER OUTDIR"
+usage="usage: package.sh BINARY VERSION NOTICES ADAPTER SPARKLE OUTDIR"
 binary=${1:?$usage}
 version=${2:?$usage}
 notices=$(cd "${3:?$usage}" && pwd)
 adapter=$(cd "${4:?$usage}" && pwd)
-out=$(mkdir -p "${5:?$usage}" && cd "$5" && pwd)
+sparkle=$(cd "${5:?$usage}" && pwd)
+out=$(mkdir -p "${6:?$usage}" && cd "$6" && pwd)
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
@@ -31,6 +33,12 @@ install -m 644 "$notices"/* "$app/Contents/Resources/"
 install -m 644 "$adapter/Resources/mediaremote-adapter.pl" "$app/Contents/Resources/"
 mkdir "$app/Contents/Frameworks"
 cp -R "$adapter/Frameworks/MediaRemoteAdapter.framework" "$app/Contents/Frameworks/"
+# ditto keeps the framework's links, so the signatures inside it stay good.
+ditto "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
+install -m 644 "$sparkle/LICENSE" "$app/Contents/Resources/SPARKLE-LICENSE.txt"
+if [ -z "$(plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist")" ]; then
+    echo "warning: SUPublicEDKey is empty in Info.plist, so this build cannot update itself" >&2
+fi
 
 iconset=$work/AppIcon.iconset
 mkdir "$iconset"
@@ -45,7 +53,7 @@ iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$iconset"
 # launch needs "Open Anyway" in System Settings (see the README).
 codesign --force --sign - "$app/Contents/Frameworks/MediaRemoteAdapter.framework"
 codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"
 
 ln -s /Applications "$work/image/Applications"
 image=$out/blood-island-$version-macos-arm64.dmg

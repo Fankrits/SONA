@@ -1,7 +1,7 @@
 # Builds the Linux, macOS and Windows packages, and tests each by installing it and starting the
 # app. Pushing a tag v<version> (the version in app/package.blood) publishes them as a GitHub
-# release; a run started by hand with `package` set builds and tests without publishing. Other
-# pushes run nothing. The scripts are in packaging/.
+# release, with the macOS update feed; a run started by hand with `package` set builds and tests
+# without publishing. Other pushes run nothing. The scripts are in packaging/.
 version: 2.1
 
 functions:
@@ -117,7 +117,8 @@ jobs:
             blood build island.main -o dist/bin/blood-island
             bash packaging/ci/notices.sh dist/notices
             bash packaging/macos/build-adapter.sh dist/adapter
-            bash packaging/macos/package.sh dist/bin/blood-island "$version" dist/notices dist/adapter dist/packages
+            bash packaging/macos/build-sparkle.sh dist/sparkle
+            bash packaging/macos/package.sh dist/bin/blood-island "$version" dist/notices dist/adapter dist/sparkle dist/packages
       - run:
           name: Install and run the app
           command: bash packaging/macos/smoke-test.sh dist/packages/*.dmg dist/screenshots
@@ -140,6 +141,22 @@ jobs:
             .\packaging\windows\smoke-test.ps1 -Setup $setup -Shot "$PWD\dist\screenshots\windows.png"
       - store-packages
 
+  appcast:
+    # Holds SPARKLE_ED_PRIVATE_KEY and no token: it only signs the update feed.
+    executor: macos
+    steps:
+      - checkout
+      - attach_workspace:
+          at: dist
+      - run:
+          name: Write the signed update feed
+          command: |
+            bash packaging/macos/build-sparkle.sh dist/sparkle
+            bash packaging/macos/appcast.sh dist/packages dist/sparkle dist/appcast
+      - persist_to_workspace:
+          root: dist
+          paths: [appcast]
+
   publish:
     executor: small
     steps:
@@ -151,7 +168,7 @@ jobs:
             version: 2.108.0
       - run:
           name: Publish the GitHub release
-          command: bash packaging/ci/publish.sh dist/packages
+          command: bash packaging/ci/publish.sh dist/packages dist/appcast
 
 workflows:
   release:
@@ -168,8 +185,12 @@ workflows:
       - windows:
           requires: [version]
           filters: *build
+      - appcast:
+          context: blood-island-sparkle
+          requires: [macos]
+          filters: pipeline.git.tag matches /^v.*/
       - publish:
           # Holds GH_TOKEN, so only this job can write to the repository.
           context: blood-island-release
-          requires: [linux, macos, windows]
+          requires: [linux, macos, windows, appcast]
           filters: pipeline.git.tag matches /^v.*/

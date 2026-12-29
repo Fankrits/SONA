@@ -65,6 +65,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Sparkle 2.11.1
+
+The macOS package contains [Sparkle](https://sparkle-project.org), which checks for, downloads and
+installs updates, under the MIT License and the licences of the code it includes. The package
+carries them as `SPARKLE-LICENSE.txt`.
+
 ## mediaremote-adapter 0.9.1
 
 The macOS package contains [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter),

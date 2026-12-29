@@ -26,5 +26,17 @@
     <!-- Asked once, before the first AppleScript request to the music app. -->
     <key>NSAppleEventsUsageDescription</key>
     <string>Blood Island shows what Music or Spotify is playing and controls it.</string>
+    <!-- Asked when the shelf reads a file kept there, for example after a restart. -->
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Blood Island shows and sends the files you put on its shelf.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Blood Island shows and sends the files you put on its shelf.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Blood Island shows and sends the files you put on its shelf.</string>
+    <!-- Updates, by Sparkle: the feed, and the public half of the key that signs them. -->
+    <key>SUFeedURL</key>
+    <string>https://github.com/Fankrits/blood-island/releases/download/updates/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string></string>
 </dict>
 </plist>

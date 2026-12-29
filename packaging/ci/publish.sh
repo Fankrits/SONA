@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Publishes the packages in DIR as the GitHub release of the tag being built, with checksums and
-# the release notes. Needs gh, and GH_TOKEN with write access to the repository's contents.
-#   packaging/ci/publish.sh DIR
+# the release notes, then the update feed from FEED, if it is there. Needs gh, and GH_TOKEN with
+# write access to the repository's contents.
+#   packaging/ci/publish.sh DIR [FEED]
 set -euo pipefail
 
-dir=${1:?usage: publish.sh DIR}
+dir=${1:?usage: publish.sh DIR [FEED]}
+feed=${2:-}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 tag=${CIRCLE_TAG:?publish.sh only runs on a tag build}
 : "${GH_TOKEN:?add GH_TOKEN to the CircleCI context blood-island-release}"
@@ -22,4 +24,12 @@ if gh release view "$tag" >/dev/null 2>&1; then
 else
     gh release create "$tag" "$dir"/* --title "Blood Island $version" --notes-file "$notes" \
         --prerelease --verify-tag
+fi
+
+# Installed apps read the feed at one address, so it has a release of its own.
+if [ -n "$feed" ] && [ -f "$feed/appcast.xml" ]; then
+    gh release view updates >/dev/null 2>&1 ||
+        gh release create updates --title "Update feed" \
+            --notes "The feed installed apps read to find updates." --prerelease --latest=false
+    gh release upload updates "$feed/appcast.xml" --clobber
 fi
