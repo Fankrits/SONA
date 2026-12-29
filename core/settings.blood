@@ -7,8 +7,29 @@ pub enum HoverDelay { Instant, Short, Long }
 
 /// The longest a timer preset can be, in minutes.
 pub const PRESET_MAX: u64 = 180
+/// Bounds for the appearance numbers.
+pub const HUE_MAX: u64 = 359
+pub const STRENGTH_MAX: u64 = 100
+pub const TINT_MIN: u64 = 10
+pub const TINT_MAX: u64 = 60
 
+/// How the island's body is filled behind its contents.
 @derive(Copy, Eq, Show)
+pub enum Background { Black, Tinted, Fade }
+
+/// How rounded the island's corners are.
+@derive(Copy, Eq, Show)
+pub enum Corners { Sharp, Regular, Round }
+
+/// How album art is clipped.
+@derive(Copy, Eq, Show)
+pub enum CoverShape { Rounded, Square, Circle }
+
+/// The spring feel used to open and close the island.
+@derive(Copy, Eq, Show)
+pub enum Animation { Standard, Calm, Snappy, Bouncy }
+
+@derive(Eq, Show)
 pub struct Settings {
     pub shape: island.core.Shape = island.core.Shape.Notch
     pub hover: island.core.HoverDelay = island.core.HoverDelay.Instant
@@ -18,6 +39,18 @@ pub struct Settings {
     pub equalizer: bool = true
     /// Tint the seek bar and the equalizer from the cover art.
     pub cover_accent: bool = true
+    pub accent_hue: u64 = 210
+    pub accent_strength: u64 = 0
+    pub background: island.core.Background = island.core.Background.Black
+    pub tint: u64 = 30
+    pub accent_controls: bool = true
+    pub outline: bool = false
+    pub shadow: bool = true
+    pub corners: island.core.Corners = island.core.Corners.Regular
+    pub cover_shape: island.core.CoverShape = island.core.CoverShape.Rounded
+    pub animation: island.core.Animation = island.core.Animation.Standard
+    pub closed_art: bool = true
+    pub closed_equalizer: bool = true
     /// The timer's three presets, in minutes.
     pub presets: [u64; 3] = [1, 5, 25]
     pub open_when_done: bool = true
@@ -44,6 +77,18 @@ priv struct SettingsFile {
     source: str = "auto"
     equalizer: bool = true
     cover_accent: bool = true
+    accent_hue: u64 = 210
+    accent_strength: u64 = 0
+    background: str = "black"
+    tint: u64 = 30
+    accent_controls: bool = true
+    outline: bool = false
+    shadow: bool = true
+    corners: str = "regular"
+    cover_shape: str = "rounded"
+    animation: str = "standard"
+    closed_art: bool = true
+    closed_equalizer: bool = true
     presets: Vec<u64> = [1, 5, 25]
     open_when_done: bool = true
     timer_sound: bool = false
@@ -66,6 +111,27 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         .Short => "short"
         .Long => "long"
     }
+    let background: str = match s.background {
+        .Black => "black"
+        .Tinted => "tinted"
+        .Fade => "fade"
+    }
+    let corners: str = match s.corners {
+        .Sharp => "sharp"
+        .Regular => "regular"
+        .Round => "round"
+    }
+    let cover_shape: str = match s.cover_shape {
+        .Rounded => "rounded"
+        .Square => "square"
+        .Circle => "circle"
+    }
+    let animation: str = match s.animation {
+        .Standard => "standard"
+        .Calm => "calm"
+        .Snappy => "snappy"
+        .Bouncy => "bouncy"
+    }
     std.json.encode(SettingsFile {
         shape: shape.clone()
         hover: hover.clone()
@@ -73,6 +139,18 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         source: island.core.source_word(s.source)
         equalizer: s.equalizer
         cover_accent: s.cover_accent
+        accent_hue: s.accent_hue
+        accent_strength: s.accent_strength
+        background: background.clone()
+        tint: s.tint
+        accent_controls: s.accent_controls
+        outline: s.outline
+        shadow: s.shadow
+        corners: corners.clone()
+        cover_shape: cover_shape.clone()
+        animation: animation.clone()
+        closed_art: s.closed_art
+        closed_equalizer: s.closed_equalizer
         presets: [s.presets[0], s.presets[1], s.presets[2]]
         open_when_done: s.open_when_done
         timer_sound: s.timer_sound
@@ -102,6 +180,44 @@ pub fn decode_settings(text: str) -> island.core.Settings {
         }
         equalizer: file.equalizer
         cover_accent: file.cover_accent
+        accent_hue: std.num.min(file.accent_hue, island.core.HUE_MAX)
+        accent_strength: std.num.min(file.accent_strength, island.core.STRENGTH_MAX)
+        background: if file.background == "tinted" {
+            .Tinted
+        } else if file.background == "fade" {
+            .Fade
+        } else {
+            .Black
+        }
+        tint: std.num.clamp(file.tint, island.core.TINT_MIN, island.core.TINT_MAX)
+        accent_controls: file.accent_controls
+        outline: file.outline
+        shadow: file.shadow
+        corners: if file.corners == "sharp" {
+            .Sharp
+        } else if file.corners == "round" {
+            .Round
+        } else {
+            .Regular
+        }
+        cover_shape: if file.cover_shape == "square" {
+            .Square
+        } else if file.cover_shape == "circle" {
+            .Circle
+        } else {
+            .Rounded
+        }
+        animation: if file.animation == "calm" {
+            .Calm
+        } else if file.animation == "snappy" {
+            .Snappy
+        } else if file.animation == "bouncy" {
+            .Bouncy
+        } else {
+            .Standard
+        }
+        closed_art: file.closed_art
+        closed_equalizer: file.closed_equalizer
         presets: island.core.presets_from(file.presets)
         open_when_done: file.open_when_done
         timer_sound: file.timer_sound

@@ -211,10 +211,99 @@ test "settings files from older versions keep their choices and fill in the rest
 test "every setting survives a round trip" {
     let changed = Settings {
         shape: .Pill, hover: .Long, music: false, source: .Spotify, equalizer: false, cover_accent: false
+        accent_hue: 145, accent_strength: 75, background: .Fade, tint: 45
+        accent_controls: false, outline: true, shadow: false
+        corners: .Round, cover_shape: .Circle, animation: .Bouncy
+        closed_art: false, closed_equalizer: false
         presets: [2, 10, 45], open_when_done: false, timer_sound: true, shelf: false, keep_shelf: false
         remove_dragged: true, airdrop: false, keep_airdropped: true, menu_bar: false, dock_icon: true
     }
     assert decode_settings(encode_settings(changed)) == changed
+}
+
+test "appearance settings clamp numbers and ignore unknown words" {
+    let high = decode_settings("{\"accent_hue\":500,\"accent_strength\":200,\"tint\":99}")
+    assert high.accent_hue == HUE_MAX && high.accent_strength == STRENGTH_MAX && high.tint == TINT_MAX
+    assert decode_settings("{\"tint\":5}").tint == TINT_MIN
+    assert decode_settings("{\"background\":\"neon\",\"corners\":\"oval\",\"cover_shape\":\"hex\",\"animation\":\"wild\"}") == Settings {}
+}
+
+test "hue_color converts HSV at value 235 and gives white at zero strength" {
+    assert hue_color(0, 0) == Rgb { r: 235, g: 235, b: 235 }
+    assert hue_color(210, 0) == Rgb { r: 235, g: 235, b: 235 }
+    assert hue_color(0, 100) == Rgb { r: 235, g: 0, b: 0 }
+    assert hue_color(60, 100) == Rgb { r: 235, g: 235, b: 0 }
+    assert hue_color(120, 100) == Rgb { r: 0, g: 235, b: 0 }
+    assert hue_color(180, 100) == Rgb { r: 0, g: 235, b: 235 }
+    assert hue_color(240, 100) == Rgb { r: 0, g: 0, b: 235 }
+    assert hue_color(300, 100) == Rgb { r: 235, g: 0, b: 235 }
+    assert hue_color(360, 100) == hue_color(0, 100)
+    assert hue_color(210, 100) == Rgb { r: 0, g: 117, b: 235 }
+    assert hue_color(210, 50) == Rgb { r: 118, g: 176, b: 235 }
+}
+
+test "shade scales channels by percent" {
+    assert shade(Rgb { r: 200, g: 100, b: 50 }, 50) == Rgb { r: 100, g: 50, b: 25 }
+    assert shade(Rgb { r: 235, g: 235, b: 235 }, 0) == Rgb { r: 0, g: 0, b: 0 }
+    assert shade(Rgb { r: 200, g: 100, b: 50 }, 100) == Rgb { r: 200, g: 100, b: 50 }
+    assert shade(Rgb { r: 200, g: 100, b: 50 }, 200) == Rgb { r: 255, g: 200, b: 100 }
+}
+
+test "palette samples the whole picture and its row-aligned lower half" {
+    // 4x4: top two rows red, bottom two rows blue.
+    let split: Vec<u8> = []
+    for y in 0..4u64 {
+        for _ in 0..4u64 {
+            split.push(if y < 2 { 180u8 } else { 20u8 })
+            split.push(20u8)
+            split.push(if y < 2 { 20u8 } else { 180u8 })
+            split.push(255u8)
+        }
+    }
+    let p = palette(split.view_of())
+    assert p.primary == accent(split.view_of())
+    assert p.secondary.b == 235 && p.secondary.r < 60 && p.secondary != p.primary
+    // 3x3 odd square: row 0 red, rows 1 and 2 blue.
+    let odd: Vec<u8> = []
+    for y in 0..3u64 {
+        for _ in 0..3u64 {
+            odd.push(if y == 0 { 180u8 } else { 20u8 })
+            odd.push(20u8)
+            odd.push(if y == 0 { 20u8 } else { 180u8 })
+            odd.push(255u8)
+        }
+    }
+    let po = palette(odd.view_of())
+    assert po.secondary.b == 235 && po.secondary.r < 60
+    // Uniform picture dims the secondary to 60%.
+    let solid: Vec<u8> = []
+    for _ in 0..16u64 {
+        solid.push(180u8); solid.push(20u8); solid.push(20u8); solid.push(255u8)
+    }
+    let ps = palette(solid.view_of())
+    assert ps.secondary == shade(ps.primary, 60)
+    // Empty picture falls back to DEFAULT_ACCENT and 60%.
+    let empty = palette([])
+    assert empty.primary == DEFAULT_ACCENT && empty.secondary == shade(DEFAULT_ACCENT, 60)
+}
+
+test "look resolves accent and background modes" {
+    let black = Rgb { r: 0, g: 0, b: 0 }
+    let pal = Palette { primary: Rgb { r: 200, g: 50, b: 50 }, secondary: Rgb { r: 50, g: 100, b: 200 } }
+    let def = look(Settings {}, .None)
+    assert def.accent == Rgb { r: 235, g: 235, b: 235 } && def.top == black && def.bottom == black
+    let from_cover = look(Settings { cover_accent: true, background: .Black }, .Some(pal))
+    assert from_cover.accent == pal.primary && from_cover.top == black && from_cover.bottom == black
+    let custom = Settings { cover_accent: false, accent_hue: 120, accent_strength: 100, background: .Tinted, tint: 30 }
+    let lc = look(custom, .Some(pal))
+    assert lc.accent == Rgb { r: 0, g: 235, b: 0 }
+    assert lc.top == shade(pal.primary, 30) && lc.bottom == shade(pal.secondary, 30)
+    let no_cover_tint = look(custom, .None)
+    assert no_cover_tint.top == shade(lc.accent, 30) && no_cover_tint.bottom == shade(shade(lc.accent, 60), 30)
+    let faded = look(Settings { background: .Fade, tint: 40 }, .Some(pal))
+    assert faded.top == black && faded.bottom == shade(pal.primary, 40)
+    let faded_custom = look(Settings { cover_accent: false, accent_hue: 240, accent_strength: 100, background: .Fade, tint: 50 }, .None)
+    assert faded_custom.top == black && faded_custom.bottom == shade(Rgb { r: 0, g: 0, b: 235 }, 50)
 }
 
 test "presets out of range fall back to the defaults" {

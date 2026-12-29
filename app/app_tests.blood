@@ -57,8 +57,8 @@ test "after leaving, the window stays large until the closing morph has landed" 
     assert s.presence.open && s.presence.needs_room(SEC)
     update(mut s, .Hover(false), Now { mono_ns: 2 * SEC })
     assert !s.presence.open && s.presence.needs_room(2 * SEC)
-    assert !s.presence.needs_room(2 * SEC + close_ns())
-    assert close_ns() > SEC / 10 && close_ns() < SEC
+    assert !s.presence.needs_room(2 * SEC + close_ns(motion_token(s.settings.animation)))
+    assert close_ns(motion_token(s.settings.animation)) > SEC / 10 && close_ns(motion_token(s.settings.animation)) < SEC
 }
 
 test "a report does not move a seek bar that is being dragged" {
@@ -273,4 +273,78 @@ test "the timer tab offers the chosen presets" {
     s.settings.presets = [2, 10, 45]
     tap(mut s, in_content("timer-tab").child("presets").child("third"))
     assert s.timer.remaining_ns(0) == 2700 * SEC
+}
+
+test "appearance messages update, clamp and toggle the expected fields" {
+    let s = State {}
+    update(mut s, .SetAccent(400, 150), Now {})
+    assert !s.settings.cover_accent && s.settings.accent_hue == 359 && s.settings.accent_strength == 100
+    update(mut s, .SetAccentSource(true), Now {})
+    assert s.settings.cover_accent
+    update(mut s, .SetBackground(.Tinted), Now {})
+    update(mut s, .SetTint(5), Now {})
+    assert s.settings.background == .Tinted && s.settings.tint == 10
+    update(mut s, .SetTint(99), Now {})
+    assert s.settings.tint == 60
+    update(mut s, .SetCorners(.Round), Now {})
+    update(mut s, .SetCoverShape(.Circle), Now {})
+    update(mut s, .SetAnimation(.Bouncy), Now {})
+    assert s.settings.corners == .Round && s.settings.cover_shape == .Circle && s.settings.animation == .Bouncy
+    update(mut s, .Toggle(.AccentControls), Now {})
+    update(mut s, .Toggle(.Outline), Now {})
+    update(mut s, .Toggle(.Shadow), Now {})
+    update(mut s, .Toggle(.ClosedArt), Now {})
+    update(mut s, .Toggle(.ClosedEqualizer), Now {})
+    assert !s.settings.accent_controls && s.settings.outline && !s.settings.shadow
+    assert !s.settings.closed_art && !s.settings.closed_equalizer
+}
+
+test "reset appearance restores only appearance fields and equalizer" {
+    let s = State {
+        settings: island.core.Settings {
+            shape: .Pill, hover: .Long, music: false, source: .Spotify
+            equalizer: false, cover_accent: false
+            accent_hue: 120, accent_strength: 80, background: .Fade, tint: 50
+            accent_controls: false, outline: true, shadow: false
+            corners: .Sharp, cover_shape: .Square, animation: .Calm
+            closed_art: false, closed_equalizer: false
+            presets: [2, 10, 45], open_when_done: false, timer_sound: true
+            shelf: false, keep_shelf: false, remove_dragged: true
+            airdrop: false, keep_airdropped: true, menu_bar: false, dock_icon: true
+        }
+    }
+    update(mut s, .ResetAppearance, Now {})
+    let d = island.core.Settings {}
+    assert s.settings.equalizer == d.equalizer && s.settings.cover_accent == d.cover_accent
+    assert s.settings.accent_hue == d.accent_hue && s.settings.accent_strength == d.accent_strength
+    assert s.settings.background == d.background && s.settings.tint == d.tint
+    assert s.settings.accent_controls == d.accent_controls && s.settings.outline == d.outline
+    assert s.settings.shadow == d.shadow && s.settings.corners == d.corners
+    assert s.settings.cover_shape == d.cover_shape && s.settings.animation == d.animation
+    assert s.settings.closed_art == d.closed_art && s.settings.closed_equalizer == d.closed_equalizer
+    // Unrelated settings remain untouched.
+    assert s.settings.shape == .Pill && s.settings.hover == .Long && !s.settings.music
+    assert s.settings.source == .Spotify && s.settings.presets == [2, 10, 45]
+    assert !s.settings.open_when_done && s.settings.timer_sound
+    assert !s.settings.shelf && !s.settings.keep_shelf && s.settings.remove_dragged
+    assert !s.settings.airdrop && s.settings.keep_airdropped && !s.settings.menu_bar && s.settings.dock_icon
+}
+
+test "motion tokens and close_ns follow the chosen animation" {
+    let std_t = motion_token(.Standard)
+    assert std_t.enter.duration == motion.MORPH.enter.duration && std_t.enter.bounce == motion.MORPH.enter.bounce
+    assert std_t.exit.duration == motion.MORPH.exit.duration && std_t.exit.bounce == motion.MORPH.exit.bounce
+    let calm_t = motion_token(.Calm)
+    assert calm_t.enter.duration == motion.SETTLE.enter.duration && calm_t.exit.duration == motion.SETTLE.exit.duration
+    let snappy_t = motion_token(.Snappy)
+    assert snappy_t.enter.duration == motion.SNAP.enter.duration && snappy_t.exit.duration == motion.SNAP.exit.duration
+    let bouncy_t = motion_token(.Bouncy)
+    assert bouncy_t.enter.duration == 0.42 && bouncy_t.enter.bounce == 0.3
+    assert bouncy_t.exit.duration == 0.3 && bouncy_t.exit.bounce == 0.12
+    assert close_ns(bouncy_t) > close_ns(snappy_t)
+    let s = State { settings: island.core.Settings { animation: .Bouncy } }
+    update(mut s, .Hover(true), Now { mono_ns: SEC })
+    update(mut s, .Hover(false), Now { mono_ns: 2 * SEC })
+    assert s.presence.needs_room(2 * SEC + close_ns(snappy_t))
+    assert !s.presence.needs_room(2 * SEC + close_ns(bouncy_t))
 }

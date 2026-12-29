@@ -14,6 +14,11 @@ pub enum Flag {
     Music
     Equalizer
     CoverAccent
+    AccentControls
+    Outline
+    Shadow
+    ClosedArt
+    ClosedEqualizer
     OpenWhenDone
     TimerSound
     Shelf
@@ -59,6 +64,14 @@ pub enum Msg {
     SetShape(island.core.Shape)
     SetHover(island.core.HoverDelay)
     SetSource(island.core.MediaSource)
+    SetAccentSource(bool)
+    SetAccent(u64, u64)
+    SetBackground(island.core.Background)
+    SetTint(u64)
+    SetCorners(island.core.Corners)
+    SetCoverShape(island.core.CoverShape)
+    SetAnimation(island.core.Animation)
+    ResetAppearance
     /// Steps the timer preset in this slot up or down.
     StepPreset(u64, bool)
     Toggle(island.Flag)
@@ -191,9 +204,22 @@ pub fn State.shown_tab(s: island.State) -> island.Tab {
     }
 }
 
+/// The spring token matching the chosen animation feel.
+pub fn motion_token(a: island.core.Animation) -> motion.Token {
+    match a {
+        .Standard => motion.MORPH
+        .Calm => motion.SETTLE
+        .Snappy => motion.SNAP
+        .Bouncy => motion.Token {
+            enter: motion.Spring { duration: 0.42, bounce: 0.3 }
+            exit: motion.Spring { duration: 0.3, bounce: 0.12 }
+        }
+    }
+}
+
 /// How long the closing spring takes, after which the window can shrink again.
-pub fn close_ns() -> u64 {
-    (motion.settling(motion.MORPH.exit, 0.002) * 1000000000.0).to_u64()
+pub fn close_ns(token: motion.Token) -> u64 {
+    (motion.settling(token.exit, 0.002) * 1000000000.0).to_u64()
 }
 
 /// The track position under a seek bar pressed at `ratio` of its width.
@@ -236,6 +262,18 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .SetShape(shape) => s.settings.shape = shape
         .SetHover(delay) => s.settings.hover = delay
         .SetSource(source) => s.settings.source = source
+        .SetAccentSource(album) => s.settings.cover_accent = album
+        .SetAccent(hue, strength) => {
+            s.settings.cover_accent = false
+            s.settings.accent_hue = std.num.min(hue, island.core.HUE_MAX)
+            s.settings.accent_strength = std.num.min(strength, island.core.STRENGTH_MAX)
+        }
+        .SetBackground(bg) => s.settings.background = bg
+        .SetTint(tint) => s.settings.tint = std.num.clamp(tint, island.core.TINT_MIN, island.core.TINT_MAX)
+        .SetCorners(corners) => s.settings.corners = corners
+        .SetCoverShape(shape) => s.settings.cover_shape = shape
+        .SetAnimation(anim) => s.settings.animation = anim
+        .ResetAppearance => island.reset_appearance(mut s)
         .StepPreset(slot, up) => {
             if slot < 3 { s.settings.presets[slot] = island.core.step_preset(s.settings.presets[slot], up) }
         }
@@ -283,12 +321,30 @@ priv fn move_position(mut s: island.State, ms: u64) {
 
 fn open_island(mut s: island.State) {
     s.opens_ns = .None
-    s.presence.set(true, s.now.mono_ns, island.close_ns())
+    s.presence.set(true, s.now.mono_ns, island.close_ns(island.motion_token(s.settings.animation)))
 }
 
 fn close_island(mut s: island.State) {
     s.opens_ns = .None
-    s.presence.set(false, s.now.mono_ns, island.close_ns())
+    s.presence.set(false, s.now.mono_ns, island.close_ns(island.motion_token(s.settings.animation)))
+}
+
+priv fn reset_appearance(mut s: island.State) {
+    let defaults = island.core.Settings {}
+    s.settings.cover_accent = defaults.cover_accent
+    s.settings.equalizer = defaults.equalizer
+    s.settings.accent_hue = defaults.accent_hue
+    s.settings.accent_strength = defaults.accent_strength
+    s.settings.background = defaults.background
+    s.settings.tint = defaults.tint
+    s.settings.accent_controls = defaults.accent_controls
+    s.settings.outline = defaults.outline
+    s.settings.shadow = defaults.shadow
+    s.settings.corners = defaults.corners
+    s.settings.cover_shape = defaults.cover_shape
+    s.settings.animation = defaults.animation
+    s.settings.closed_art = defaults.closed_art
+    s.settings.closed_equalizer = defaults.closed_equalizer
 }
 
 fn show_settings(mut s: island.State, page: island.Page) {
@@ -314,6 +370,11 @@ priv fn toggle(mut s: island.State, flag: island.Flag) {
         .Music => s.settings.music = !s.settings.music
         .Equalizer => s.settings.equalizer = !s.settings.equalizer
         .CoverAccent => s.settings.cover_accent = !s.settings.cover_accent
+        .AccentControls => s.settings.accent_controls = !s.settings.accent_controls
+        .Outline => s.settings.outline = !s.settings.outline
+        .Shadow => s.settings.shadow = !s.settings.shadow
+        .ClosedArt => s.settings.closed_art = !s.settings.closed_art
+        .ClosedEqualizer => s.settings.closed_equalizer = !s.settings.closed_equalizer
         .OpenWhenDone => s.settings.open_when_done = !s.settings.open_when_done
         .TimerSound => s.settings.timer_sound = !s.settings.timer_sound
         .Shelf => s.settings.shelf = !s.settings.shelf

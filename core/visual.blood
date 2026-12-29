@@ -73,3 +73,88 @@ pub fn accent(rgba: [u8]) -> island.core.Rgb {
         b: (b * 235 / high).to_u8()
     }
 }
+
+/// A colour from HSV with value 235. Zero strength gives neutral light grey regardless of hue.
+pub fn hue_color(hue: u64, strength: u64) -> island.core.Rgb {
+    let s = std.num.min(strength, island.core.STRENGTH_MAX)
+    if s == 0 { return island.core.Rgb { r: 235, g: 235, b: 235 } }
+    let h = hue % 360
+    let sector = h / 60
+    let part = h % 60
+    let v: u64 = 235
+    let c = v * s / 100
+    let rise = c * part / 60
+    let fall = c * (60 - part) / 60
+    let low = v - c
+    let (r, g, b) = match sector {
+        0 => (v, low + rise, low)
+        1 => (low + fall, v, low)
+        2 => (low, v, low + rise)
+        3 => (low, low + fall, v)
+        4 => (low + rise, low, v)
+        _ => (v, low, low + fall)
+    }
+    island.core.Rgb { r: r.to_u8(), g: g.to_u8(), b: b.to_u8() }
+}
+
+/// Scales every channel to `percent`% of its brightness, clamped to 255.
+pub fn shade(c: island.core.Rgb, percent: u64) -> island.core.Rgb {
+    island.core.Rgb {
+        r: std.num.min(c.r.to_u64() * percent / 100, 255).to_u8()
+        g: std.num.min(c.g.to_u64() * percent / 100, 255).to_u8()
+        b: std.num.min(c.b.to_u64() * percent / 100, 255).to_u8()
+    }
+}
+
+/// Primary and secondary colours drawn from a cover picture.
+@derive(Copy, Eq, Show)
+pub struct Palette {
+    pub primary: island.core.Rgb
+    pub secondary: island.core.Rgb
+}
+
+/// Primary is the accent of the whole picture; secondary is the accent of its lower half
+/// (row-aligned when square), or primary at 60% brightness when both match.
+pub fn palette(rgba: [u8]) -> island.core.Palette {
+    let primary = island.core.accent(rgba)
+    let pixels = rgba.len() / 4
+    let side = std.u64.isqrt(pixels)
+    let start = if side > 0 && side * side * 4 == rgba.len() {
+        (side / 2) * side * 4
+    } else {
+        (pixels / 2) * 4
+    }
+    let secondary = island.core.accent(rgba[start..rgba.len()])
+    if secondary == primary {
+        island.core.Palette { primary, secondary: island.core.shade(primary, 60) }
+    } else {
+        island.core.Palette { primary, secondary }
+    }
+}
+
+/// The resolved accent and background gradient colours for drawing the island.
+@derive(Copy, Eq, Show)
+pub struct Look {
+    pub accent: island.core.Rgb
+    pub top: island.core.Rgb
+    pub bottom: island.core.Rgb
+}
+
+pub fn look(s: island.core.Settings, cover: Option<island.core.Palette>) -> island.core.Look {
+    let custom = island.core.hue_color(s.accent_hue, s.accent_strength)
+    let accent = match cover {
+        .Some(p) if s.cover_accent => p.primary
+        _ => custom
+    }
+    let (first, second) = match cover {
+        .Some(p) => (p.primary, p.secondary)
+        .None => (accent, island.core.shade(accent, 60))
+    }
+    let black = island.core.Rgb { r: 0, g: 0, b: 0 }
+    let (top, bottom) = match s.background {
+        .Black => (black, black)
+        .Tinted => (island.core.shade(first, s.tint), island.core.shade(second, s.tint))
+        .Fade => (black, island.core.shade(first, s.tint))
+    }
+    island.core.Look { accent, top, bottom }
+}
