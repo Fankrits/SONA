@@ -23,7 +23,9 @@ static NSString *text_of(const uint8_t *bytes, uint64_t len) {
 }
 
 static void push(NSArray<NSString *> *fields) {
-    [events addObject:[[fields componentsJoinedByString:@"\0"] dataUsingEncoding:NSUTF8StringEncoding]];
+    NSData *event = [[fields componentsJoinedByString:@"\0"] dataUsingEncoding:NSUTF8StringEncoding];
+    if (!event) return; // a name that is not valid Unicode
+    [events addObject:event];
     if (wake[1] >= 0) (void)write(wake[1], "", 1);
 }
 
@@ -31,7 +33,9 @@ static void push_paths(NSString *kind, NSString *second, NSArray<NSURL *> *urls)
     NSMutableArray<NSString *> *fields = [NSMutableArray arrayWithObjects:kind, second, nil];
     for (NSURL *url in urls) {
         NSString *path = url.filePathURL.path;
-        if (path && fields.count < 2 + MAX_PATHS) [fields addObject:path];
+        if (fields.count == 2 + MAX_PATHS) break;
+        // NUL separates the fields, so a crafted URL holding one would read as two files.
+        if (path && ![path containsString:@"\0"]) [fields addObject:path];
     }
     push(fields);
 }
@@ -163,7 +167,6 @@ static BOOL prepare_drag(id self, SEL cmd, id<NSDraggingInfo> info) { return YES
 // Photos, Mail and others hand over files that do not exist yet: they are written into a new
 // folder under drops_dir and reported as "promised" once they are there.
 static void receive(NSArray<NSFilePromiseReceiver *> *promises, NSString *dx) {
-    if (!promises.count || !drops_dir.length) return; // nowhere to write them
     NSString *folder = [drops_dir stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     if (![NSFileManager.defaultManager createDirectoryAtPath:folder
                                  withIntermediateDirectories:YES
@@ -180,9 +183,9 @@ static void receive(NSArray<NSFilePromiseReceiver *> *promises, NSString *dx) {
                                             reader:^(NSURL *url, NSError *error) {
             if (first) {
                 first = NO;
-                if (!error) [written addObject:url];
+                if (url && !error) [written addObject:url];
                 dispatch_group_leave(group);
-            } else if (!error) {
+            } else if (url && !error) {
                 push_paths(@"promised", dx, @[ url ]); // a promise of several files
             }
         }];
@@ -205,10 +208,11 @@ static BOOL perform_drag(id self, SEL cmd, id<NSDraggingInfo> info) {
     }
     NSArray<NSFilePromiseReceiver *> *promises =
         [board readObjectsForClasses:@[ NSFilePromiseReceiver.class ] options:nil];
+    if (!promises.count || !drops_dir.length) return NO; // nothing to take, or nowhere to write it
     // The drag is over now; the files are reported once the source has written them.
     push(@[ @"drop", dx ]);
     receive(promises, dx);
-    return promises.count > 0;
+    return YES;
 }
 
 void blood_island_accept_drops(uint32_t on) {
@@ -335,8 +339,11 @@ void blood_island_open(const uint8_t *target, uint64_t len) {
 
 // A picture's own thumbnail, or nil for anything that is not a picture.
 static CGImageRef picture_of(NSString *file) CF_RETURNS_RETAINED {
-    CGImageSourceRef source =
-        CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:file], NULL);
+    NSURL *url = [NSURL fileURLWithPath:file];
+    NSNumber *regular = nil; // reading a pipe or a device would block the app
+    [url getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil];
+    if (!regular.boolValue) return NULL;
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
     if (!source) return NULL;
     CGImageRef image = NULL;
     NSString *type = (__bridge NSString *)CGImageSourceGetType(source);
@@ -373,7 +380,7 @@ uint64_t blood_island_thumbnail(const uint8_t *path, uint64_t len, uint8_t *out,
         CGColorSpaceRelease(space);
         if (context) {
             CGFloat w = CGImageGetWidth(image), h = CGImageGetHeight(image);
-            CGFloat scale = MIN(SIDE / w, SIDE / h);
+            CGFloat scale = MIN(SIDE / MAX(w, 1), SIDE / MAX(h, 1));
             CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
             CGContextDrawImage(context,
                 CGRectMake((SIDE - w * scale) / 2, (SIDE - h * scale) / 2, w * scale, h * scale), image);
