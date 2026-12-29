@@ -65,13 +65,16 @@ priv fn settings_spec(s: island.State) -> ui.app.WindowSpec {
 }
 
 /// Applies everything the system reported since the last turn. True when there was something.
-priv fn take_events(mut state: island.State, mut buffer: Vec<u8>) -> bool needs { island.Desktop } {
+priv fn take_events(mut state: island.State, mut buffer: Vec<u8>, mut stale_thumbs: Vec<str>) -> bool needs { island.Desktop } {
     let any = false
     loop {
         let len = island.Desktop.next_event(mut buffer.view_of_mut())
         if len == 0 { return any }
         if island.core.parse_native(buffer.view_range(0, len)) is .Some(event) {
-            island.on_native(mut state, event, island.read_now())
+            match event {
+                .Thumbnail(path) => stale_thumbs.push(path)
+                other => island.on_native(mut state, other, island.read_now())
+            }
             any = true
         }
     }
@@ -177,6 +180,7 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
     let assets = island.Assets.new()
     // The settings window's own images: an image belongs to the window it was uploaded to.
     let panel = island.Assets.new()
+    let stale_thumbs: Vec<str> = []
     let screen: Option<island.core.Screen> = .None
     let told: island.core.MediaSource = .Automatic
     // Blood UI starts with a Dock icon.
@@ -217,7 +221,7 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
         },
     ) {
         // Changes made here, outside `update`, need the windows drawn again.
-        let redraw = island.take_events(mut state, mut buffer)
+        let redraw = island.take_events(mut state, mut buffer, mut stale_thumbs)
         let login = state.login
         let updates = state.updates
         if island.perform(mut state, path) { quit = true }
@@ -236,11 +240,15 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
                     state.cutout = found.cutout
                     screen = .Some(found)
                     assets.load_icons(mut w, d.scale)
+                    assets.load_airdrop_icon(mut w)
                     // Also starts the updater, which checks on its own schedule.
                     if island.look_up(mut state) { redraw = true }
                 }
             }
             assets.show_cover(mut w, state.media)
+            for thumb_path in std.mem.take(mut stale_thumbs) {
+                if assets.drop_thumb(mut w, thumb_path) { redraw = true }
+            }
             if assets.show_thumbs(mut w, state.shelf.files) { redraw = true }
             // The window exists by now, so it can be given file drops.
             let zones = state.zones()
@@ -256,6 +264,7 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
             if panel.icons.len() == 0 {
                 panel.load_icons(mut w, assets.scale)
                 panel.load_app_icon(mut w)
+                panel.load_airdrop_icon(mut w)
                 redraw = true
             }
             if state.focus_settings {

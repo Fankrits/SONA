@@ -10,7 +10,7 @@ Package {
         macos: Link {
             c_sources: ["native/pin_mac.m", "native/desktop_mac.m"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "ImageIO", "ServiceManagement", "UniformTypeIdentifiers"]
+            frameworks: ["AppKit", "ImageIO", "QuickLookThumbnailing", "ServiceManagement", "UniformTypeIdentifiers"]
         }
         linux: Link { c_sources: ["native/pin_stub.c", "native/desktop_stub.c"] }
         windows: Link {

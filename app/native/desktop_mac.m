@@ -3,14 +3,17 @@
 // reads the events. Everything runs on the main thread, where Blood's event loop runs.
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
+#import <QuickLookThumbnailing/QuickLookThumbnailing.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #include <fcntl.h>
 #include <unistd.h>
 
-#define SIDE 96        // a thumbnail's width and height in pixels
-#define MAX_PATHS 256  // further files in one drop or panel are left out
+#define SIDE 96              // a thumbnail's width and height in pixels
+#define MAX_PATHS 256        // further files in one drop or panel are left out
+#define THUMB_CACHE_LIMIT 128
+#define THUMB_FAILED_LIMIT 256
 
 static NSMutableArray<NSData *> *events; // each one a list of fields separated by NUL bytes
 static int wake[2] = { -1, -1 };          // a byte per event wakes Blood's event loop
@@ -348,12 +351,43 @@ void blood_island_open(const uint8_t *target, uint64_t len) {
     if (url) [NSWorkspace.sharedWorkspace openURL:url];
 }
 
-// A picture's own thumbnail, or nil for anything that is not a picture.
-static CGImageRef picture_of(NSString *file) CF_RETURNS_RETAINED {
-    NSURL *url = [NSURL fileURLWithPath:file];
+static BOOL is_regular_file(NSURL *url) {
     NSNumber *regular = nil; // reading a pipe or a device would block the app
     [url getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil];
-    if (!regular.boolValue) return NULL;
+    return regular.boolValue;
+}
+
+static BOOL draw_rgba(CGImageRef image, uint8_t *out) {
+    if (!image) return NO;
+    memset(out, 0, SIDE * SIDE * 4);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(out, SIDE, SIDE, 8, SIDE * 4, space,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (!context) return NO;
+    CGFloat w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    CGFloat scale = MIN(SIDE / MAX(w, 1), SIDE / MAX(h, 1));
+    CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+    CGContextDrawImage(context,
+        CGRectMake((SIDE - w * scale) / 2, (SIDE - h * scale) / 2, w * scale, h * scale), image);
+    CGContextRelease(context);
+    // Core Graphics premultiplies; Blood UI takes straight alpha.
+    for (uint8_t *p = out; p < out + SIDE * SIDE * 4; p += 4) {
+        unsigned alpha = p[3];
+        if (alpha == 0 || alpha == 255) continue;
+        for (int c = 0; c < 3; c++) p[c] = (uint8_t)MIN(255u, p[c] * 255u / alpha);
+    }
+    return YES;
+}
+
+static BOOL draw_nsimage(NSImage *icon, uint8_t *out) {
+    if (!icon) return NO;
+    NSRect rect = NSMakeRect(0, 0, SIDE, SIDE);
+    return draw_rgba([icon CGImageForProposedRect:&rect context:nil hints:nil], out);
+}
+
+// A picture's own thumbnail, or NULL for anything that is not a picture.
+static CGImageRef picture_of(NSURL *url) CF_RETURNS_RETAINED {
     CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
     if (!source) return NULL;
     CGImageRef image = NULL;
@@ -370,41 +404,88 @@ static CGImageRef picture_of(NSString *file) CF_RETURNS_RETAINED {
     return image;
 }
 
-// An SIDE by SIDE straight-alpha RGBA picture of `path`: the image itself, or else the icon
-// Finder shows. An empty path asks for the app's own icon.
+static NSCache<NSString *, NSData *> *thumb_cache;
+static NSCache<NSString *, NSNumber *> *thumb_failed;
+static NSMutableSet<NSString *> *thumb_in_flight;
+
+static void ensure_thumb_caches(void) {
+    if (thumb_cache) return;
+    thumb_cache = [NSCache new];
+    thumb_cache.countLimit = THUMB_CACHE_LIMIT;
+    thumb_failed = [NSCache new];
+    thumb_failed.countLimit = THUMB_FAILED_LIMIT;
+    thumb_in_flight = [NSMutableSet set];
+}
+
+// Asks QuickLook for a regular non-image file's thumbnail without blocking the main thread.
+// When it arrives, it is cached and a `thumbnail\0<path>` event is pushed on the main queue.
+// A file with no QuickLook thumbnail is remembered so it is not asked for in a loop.
+static void request_quicklook(NSString *file, NSURL *url) {
+    if (!file.length || [file containsString:@"\0"]) return;
+    if ([thumb_in_flight containsObject:file] || [thumb_failed objectForKey:file]) return;
+    [thumb_in_flight addObject:file];
+    QLThumbnailGenerationRequest *request = [[QLThumbnailGenerationRequest alloc]
+        initWithFileAtURL:url
+                     size:CGSizeMake(SIDE, SIDE)
+                    scale:1.0
+      representationTypes:QLThumbnailGenerationRequestRepresentationTypeThumbnail];
+    [QLThumbnailGenerator.sharedGenerator generateBestRepresentationForRequest:request
+                                                             completionHandler:^(QLThumbnailRepresentation *thumbnail, NSError *error) {
+        NSMutableData *data = nil;
+        if (thumbnail && !error &&
+            thumbnail.type == QLThumbnailRepresentationTypeThumbnail &&
+            thumbnail.CGImage) {
+            NSMutableData *buf = [NSMutableData dataWithLength:SIDE * SIDE * 4];
+            if (draw_rgba(thumbnail.CGImage, buf.mutableBytes)) data = buf;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [thumb_in_flight removeObject:file];
+            if (data) {
+                [thumb_cache setObject:data forKey:file];
+                push(@[ @"thumbnail", file ]);
+            } else {
+                [thumb_failed setObject:@YES forKey:file];
+            }
+        });
+    }];
+}
+
+// A SIDE by SIDE straight-alpha RGBA picture of `path`: the image itself, a cached QuickLook
+// thumbnail, or else the icon Finder shows (starting QuickLook in the background for regular
+// non-image files). An empty path asks for the app's own icon.
 uint64_t blood_island_thumbnail(const uint8_t *path, uint64_t len, uint8_t *out, uint64_t cap) {
     if (cap < SIDE * SIDE * 4) return 0;
     @autoreleasepool {
         NSString *file = text_of(path, len);
-        CGImageRef image = file.length ? picture_of(file) : NULL;
-        if (!image) {
-            NSImage *icon = file.length ? [NSWorkspace.sharedWorkspace iconForFile:file]
-                                        : NSApp.applicationIconImage;
-            NSRect rect = NSMakeRect(0, 0, SIDE, SIDE);
-            image = CGImageRetain([icon CGImageForProposedRect:&rect context:nil hints:nil]);
-        }
-        if (!image) return 0;
-        memset(out, 0, SIDE * SIDE * 4);
-        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        CGContextRef context = CGBitmapContextCreate(out, SIDE, SIDE, 8, SIDE * 4, space,
-            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-        CGColorSpaceRelease(space);
-        if (context) {
-            CGFloat w = CGImageGetWidth(image), h = CGImageGetHeight(image);
-            CGFloat scale = MIN(SIDE / MAX(w, 1), SIDE / MAX(h, 1));
-            CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
-            CGContextDrawImage(context,
-                CGRectMake((SIDE - w * scale) / 2, (SIDE - h * scale) / 2, w * scale, h * scale), image);
-            CGContextRelease(context);
-            // Core Graphics premultiplies; Blood UI takes straight alpha.
-            for (uint8_t *p = out; p < out + SIDE * SIDE * 4; p += 4) {
-                unsigned alpha = p[3];
-                if (alpha == 0 || alpha == 255) continue;
-                for (int c = 0; c < 3; c++) p[c] = (uint8_t)MIN(255u, p[c] * 255u / alpha);
+        if (file.length) {
+            NSURL *url = [NSURL fileURLWithPath:file];
+            if (is_regular_file(url)) {
+                CGImageRef image = picture_of(url);
+                if (image) {
+                    BOOL ok = draw_rgba(image, out);
+                    CGImageRelease(image);
+                    return ok ? 1 : 0;
+                }
+                ensure_thumb_caches();
+                NSData *cached = [thumb_cache objectForKey:file];
+                if (cached.length == SIDE * SIDE * 4) {
+                    memcpy(out, cached.bytes, SIDE * SIDE * 4);
+                    return 1;
+                }
+                request_quicklook(file, url);
             }
         }
-        CGImageRelease(image);
-        return context ? 1 : 0;
+        NSImage *icon = file.length ? [NSWorkspace.sharedWorkspace iconForFile:file]
+                                    : NSApp.applicationIconImage;
+        return draw_nsimage(icon, out) ? 1 : 0;
+    }
+}
+
+uint64_t blood_island_airdrop_icon(uint8_t *out, uint64_t cap) {
+    if (cap < SIDE * SIDE * 4) return 0;
+    @autoreleasepool {
+        NSImage *icon = [NSSharingService sharingServiceNamed:NSSharingServiceNameSendViaAirDrop].image;
+        return draw_nsimage(icon, out) ? 1 : 0;
     }
 }
 

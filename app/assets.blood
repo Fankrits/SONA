@@ -22,6 +22,8 @@ pub struct Assets {
     pub thumbs: Map<str, ui.ImageId>
     /// The app's own icon, for the About page.
     pub app_icon: ui.ImageId
+    /// The system's full-colour AirDrop icon, uploaded for this window.
+    pub airdrop_icon: ui.ImageId
 }
 
 pub fn Assets.new() -> island.Assets {
@@ -35,6 +37,7 @@ pub fn Assets.new() -> island.Assets {
         scale: 1.0
         thumbs: Map.new()
         app_icon: ui.ImageId.none()
+        airdrop_icon: ui.ImageId.none()
     }
 }
 
@@ -62,6 +65,25 @@ pub fn Assets.load_icons(mut a: island.Assets, mut w: ui.Window, scale: f32) nee
 
 pub fn Assets.load_app_icon(mut a: island.Assets, mut w: ui.Window) needs { island.Desktop, ui.WindowHost } {
     a.app_icon = island.picture(mut w, "")
+}
+
+pub fn Assets.load_airdrop_icon(mut a: island.Assets, mut w: ui.Window) needs { island.Desktop, ui.WindowHost } {
+    let pixels: Vec<u8> = []
+    pixels.resize_u8(THUMB_PX * THUMB_PX * 4, 0u8)
+    if island.Desktop.airdrop_icon(mut pixels.view_of_mut()) == 0 {
+        a.airdrop_icon = ui.ImageId.none()
+        return
+    }
+    a.airdrop_icon = w.upload_image(pixels.view_of(), THUMB_PX, THUMB_PX)
+}
+
+/// Drops `path`'s cached thumbnail, releasing its image, so `show_thumbs` asks for it again.
+pub fn Assets.drop_thumb(mut a: island.Assets, mut w: ui.Window, path: str) -> bool needs { ui.WindowHost } {
+    if a.thumbs.remove(path) is .Some(image) {
+        w.release_image(image)
+        return true
+    }
+    false
 }
 
 /// Loads a thumbnail for each new file on the shelf and releases those of files that left.

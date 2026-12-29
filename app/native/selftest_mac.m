@@ -2,12 +2,14 @@
 // are played by a stand-in NSDraggingInfo. Run it with packaging/macos/selftest.sh.
 #import <AppKit/AppKit.h>
 #include <poll.h>
+#include <sys/stat.h>
 
 int32_t blood_island_start(const uint8_t *drops, uint64_t len);
 void blood_island_accept_drops(uint32_t on);
 uint64_t blood_island_next_event(uint8_t *out, uint64_t cap);
 void blood_island_drag_file(const uint8_t *path, uint64_t len);
 uint64_t blood_island_thumbnail(const uint8_t *path, uint64_t len, uint8_t *out, uint64_t cap);
+uint64_t blood_island_airdrop_icon(uint8_t *out, uint64_t cap);
 int32_t blood_island_login_status(void);
 int32_t blood_island_updater_status(void);
 
@@ -170,6 +172,39 @@ int main(void) {
                @"a text file gets an icon");
         expect(thumbnail(@"", pixels, sizeof pixels) == 1, @"the app has an icon");
         expect(thumbnail(file, pixels, 16) == 0, @"a short buffer is refused");
+
+        // The real AirDrop icon is available and full-colour.
+        expect(blood_island_airdrop_icon(pixels, sizeof pixels) == 1, @"AirDrop has an icon");
+        expect(pixels[(48 * 96 + 48) * 4 + 3] > 0, @"the AirDrop icon is drawn");
+        expect(blood_island_airdrop_icon(pixels, 16) == 0, @"a short buffer is refused for AirDrop icon");
+
+        // A non-regular file (FIFO) returns an icon without blocking or requesting QuickLook.
+        NSString *fifo = [work stringByAppendingPathComponent:@"pipe"];
+        expect(mkfifo(fifo.UTF8String, 0600) == 0, @"FIFO created");
+        expect(thumbnail(fifo, pixels, sizeof pixels) == 1, @"a FIFO returns an icon without blocking");
+        expect(next() == nil, @"a FIFO queues no thumbnail event");
+
+        // Pump the run loop briefly so QuickLook finishes for `file` without looping.
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3.0];
+        NSString *gotThumb = nil;
+        while (!gotThumb && [deadline timeIntervalSinceNow] > 0) {
+            [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+            NSString *ev = next();
+            if ([ev hasPrefix:@"thumbnail|"]) gotThumb = ev;
+        }
+        if (gotThumb) {
+            NSString *want = [NSString stringWithFormat:@"thumbnail|%@", file];
+            expect([gotThumb isEqualToString:want],
+                   [NSString stringWithFormat:@"event %@, expected %@", gotThumb, want]);
+            expect(thumbnail(file, pixels, sizeof pixels) == 1, @"cached thumbnail is returned");
+            [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+            expect(next() == nil, @"cached thumbnail does not re-queue");
+        } else {
+            // No QuickLook thumbnail for this file must push nothing (no loop).
+            expect(thumbnail(file, pixels, sizeof pixels) == 1, @"failed thumbnail falls back to icon");
+            [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+            expect(next() == nil, @"failed thumbnail does not loop");
+        }
 
         // A drag off the shelf with no press to start it ends at once.
         blood_island_drag_file((const uint8_t *)file.UTF8String, strlen(file.UTF8String));

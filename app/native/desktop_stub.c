@@ -23,6 +23,10 @@ uint64_t blood_island_thumbnail(const uint8_t *path, uint64_t len, uint8_t *out,
     (void)path; (void)len; (void)out; (void)cap;
     return 0;
 }
+uint64_t blood_island_airdrop_icon(uint8_t *out, uint64_t cap) {
+    (void)out; (void)cap;
+    return 0;
+}
 void blood_island_chime(void) {}
 int32_t blood_island_login_status(void) { return -1; }
 int32_t blood_island_set_login(uint32_t on) { (void)on; return -1; }

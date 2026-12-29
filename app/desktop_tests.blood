@@ -9,8 +9,11 @@ test "the system side fills buffers and takes strings" {
         if std.os.target() is .MacOs {
             assert got == 1
             assert pixels[(48 * 96 + 48) * 4 + 3] == 255
+            assert island.Desktop.airdrop_icon(mut pixels.view_of_mut()) == 1
+            assert pixels[(48 * 96 + 48) * 4 + 3] > 0
         } else {
             assert got == 0
+            assert island.Desktop.airdrop_icon(mut pixels.view_of_mut()) == 0
         }
         assert island.Desktop.login_status() == -1
         assert island.Desktop.updater_status() == -1

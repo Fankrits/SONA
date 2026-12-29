@@ -2,7 +2,7 @@
 namespace island
 
 @derive(Copy, Eq, Show)
-pub enum Tab { Music, Shelf, Timer, Settings }
+pub enum Tab { Music, Shelf, Timer }
 
 /// The pages of the settings window, in sidebar order.
 @derive(Copy, Eq, Show)
@@ -351,6 +351,7 @@ fn show_settings(mut s: island.State, page: island.Page) {
     s.page = page
     s.settings_open = true
     s.focus_settings = true
+    island.close_island(mut s)
 }
 
 /// The pointer moved onto the island or off it.

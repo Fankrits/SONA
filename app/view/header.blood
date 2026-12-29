@@ -8,7 +8,8 @@ priv fn header(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg
         if s.zones().shelf { tab(mut v, assets, "tab-shelf", "File shelf", .Tray, .Shelf, current) }
         tab(mut v, assets, "tab-timer", "Timer", .Timer, .Timer, current)
         v.space()
-        tab(mut v, assets, "tab-settings", "Settings", .Gear, .Settings, current)
+        let look = island.view.Button { ink: island.ICON_DIM }
+        icon_button(mut v, assets, "tab-settings", "Settings", .Gear, look, .ShowSettings(.General))
     }
 }
 

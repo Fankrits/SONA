@@ -383,5 +383,9 @@ test "native events parse, and anything else is ignored" {
     assert parse_native("picked\0shelf") == .None
     assert parse_native("over\0east") == .None
     assert parse_native("menu\0dance") == .None
+    assert parse_native("thumbnail\0/tmp/clip.mov") == .Some(.Thumbnail("/tmp/clip.mov"))
+    assert parse_native("thumbnail\0") == .None
+    assert parse_native("thumbnail") == .None
+    assert parse_native("thumbnail\0/a\0/b") == .None
     assert parse_native("") == .None
 }

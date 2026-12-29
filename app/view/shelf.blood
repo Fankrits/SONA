@@ -4,6 +4,8 @@ namespace island.view
 priv const TILE_W: f32 = 74.0
 priv const TILE_H: f32 = 76.0
 priv const THUMB: f32 = 48.0
+priv const NAME_MAX_W: f32 = 68.0
+priv const MAX_NAME_CHARS: u64 = 16
 priv const PER_ROW: u64 = 5
 priv const TILE_GAP: f32 = 8.0
 /// A press that moves further than this carries the file off the island; less is a click.
@@ -37,11 +39,13 @@ priv fn tile(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>,
     let name = island.core.file_name(path)
     v.col_ix(i, ui.Box { w: .Fixed { pt: TILE_W }, h: .Fixed { pt: TILE_H } }) { mut v =>
         v.stack("tile", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            let look = v.style(ui.Style { radius: 10.0, hover_bg: .Some(island.gray(island.HOVER)) })
+            let look = v.style(ui.Style { radius: 10.0, hover_bg: .Some(island.gray(island.HOVER)), clip_children: true })
             v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .Center, style: look }) { mut v =>
                 thumbnail(assets, mut v, path)
-                let small = type_style(mut v, 11.0, ui.FACE_REGULAR, island.SECONDARY)
-                v.text("name", island.core.ellipsize(name, 12), small)
+                let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
+                let label = fit_name(mut v, name, font, NAME_MAX_W)
+                let small = v.style(ui.Style { font, color: .Some(island.gray(island.SECONDARY)) })
+                v.text("name", label, small)
             }
             v.on_drag { ev: ui.DragEvent => island.view.tile_drag(ev, i) }
             // A pointer click never reaches this, as dragging suppresses it; the keyboard does.
@@ -53,6 +57,20 @@ priv fn tile(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>,
             }
         }
     }
+}
+
+priv fn fit_name(mut v: ui.View<island.Msg>, name: str, font: ui.Font, max_w: f32) -> str {
+    if v.measure_text(name, font) <= max_w { return name.clone() }
+    let chars: u64 = 0
+    for _ in name.chars() { chars += 1 }
+    let cap = std.num.min(chars, MAX_NAME_CHARS)
+    let best = island.core.ellipsize(name, 1)
+    // Measure every candidate without breaking early so misses resolve together in one retry pass.
+    for n in 2..cap {
+        let candidate = island.core.ellipsize(name, n)
+        if v.measure_text(candidate, font) <= max_w { best = candidate }
+    }
+    best
 }
 
 priv fn tile_drag(ev: ui.DragEvent, i: u64) -> Option<island.Msg> {

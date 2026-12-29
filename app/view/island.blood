@@ -72,7 +72,6 @@ priv fn expanded(s: island.State, assets: island.Assets, mut v: ui.View<island.M
                     .Music => music(s, assets, mut v)
                     .Shelf => shelf(s, assets, mut v)
                     .Timer => timer(s, assets, mut v)
-                    .Settings => settings(s, assets, mut v)
                 }
             }
         }

@@ -138,16 +138,12 @@ test "clicking a preset starts the countdown" {
     assert s.timer.remaining_ns(0) == 300 * SEC
 }
 
-test "the header switches tabs" {
+test "the header switches tabs and the gear opens settings" {
     let s = open_state(.Music)
+    tap(mut s, in_content("header").child("tab-timer"))
+    assert s.tab == .Timer && s.presence.open
     tap(mut s, in_content("header").child("tab-settings"))
-    assert s.tab == .Settings
-}
-
-test "the settings tab switches the island's shape" {
-    let s = open_state(.Settings)
-    tap(mut s, in_content("settings-tab").child("shape-row").child("shape").child("pill"))
-    assert s.settings.shape == .Pill
+    assert s.settings_open && s.page == .General && s.focus_settings && !s.presence.open
 }
 
 test "the play button queues one media command" {

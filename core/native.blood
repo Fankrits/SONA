@@ -20,6 +20,8 @@ pub enum NativeEvent {
     Menu(island.core.MenuItem)
     /// Files chosen in an open panel, for this zone.
     Picked(island.core.DropZone, Vec<str>)
+    /// A QuickLook thumbnail is ready in the native cache for this path.
+    Thumbnail(str)
 }
 
 /// One event, or `.None` for anything that does not follow the protocol.
@@ -57,6 +59,10 @@ pub fn parse_native(bytes: [u8]) -> Option<island.core.NativeEvent> {
         let paths = island.core.rest_of(parts, 2)
         if paths.is_empty() { return .None }
         return .Some(.Picked(zone, paths))
+    }
+    if kind == "thumbnail" {
+        if parts.len() != 2 || second.is_empty() { return .None }
+        return .Some(.Thumbnail(second))
     }
     .None
 }

@@ -45,6 +45,7 @@ pub fn on_native(mut s: island.State, event: island.core.NativeEvent, now: islan
         }
         .Picked(zone, paths) => island.take_files(mut s, zone, paths)
         .Menu(item) => island.choose(mut s, item)
+        .Thumbnail(_) => {}
     }
 }
 

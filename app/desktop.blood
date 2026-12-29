@@ -25,6 +25,8 @@ pub extern service Desktop {
     /// A 96 by 96 straight-alpha RGBA picture of the file, or of the app for an empty path.
     /// 1 when `rgba` was filled.
     fn thumbnail(path: [u8], mut rgba: [u8]) -> u64 = "blood_island_thumbnail";
+    /// The system's full-colour 96 by 96 straight-alpha RGBA AirDrop icon. 1 when `rgba` was filled.
+    fn airdrop_icon(mut rgba: [u8]) -> u64 = "blood_island_airdrop_icon";
     fn chime() = "blood_island_chime";
     /// -1 not available, 0 off, 1 on, 2 waiting for approval in System Settings.
     fn login_status() -> i32 = "blood_island_login_status";
