@@ -7,9 +7,17 @@ Package {
     // The Windows program is a desktop app, without a console window of its own.
     ffi: Ffi {
         symbols: ["blood_island_*"]
-        macos: Link { c_sources: ["native/pin_mac.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit"] }
-        linux: Link { c_sources: ["native/pin_stub.c"] }
-        windows: Link { c_sources: ["native/pin_stub.c"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        macos: Link {
+            c_sources: ["native/pin_mac.m", "native/desktop_mac.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AppKit", "ImageIO", "ServiceManagement", "UniformTypeIdentifiers"]
+        }
+        linux: Link { c_sources: ["native/pin_stub.c", "native/desktop_stub.c"] }
+        windows: Link {
+            c_sources: ["native/pin_stub.c", "native/desktop_stub.c"]
+            libs: ["shell32"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
     }
     windows: Windows {
         icon: "res/blood-island.ico"

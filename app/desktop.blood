@@ -1,0 +1,36 @@
+/// What only the operating system can do for the island: file drag and drop, AirDrop, the menu bar
+/// item, file panels, thumbnails, login items and updates. macOS does all of it
+/// (native/desktop_mac.m); elsewhere every call does nothing but open a web page
+/// (native/desktop_stub.c). What happens on the system's side comes back as events: a pipe wakes
+/// the event loop, and `next_event` hands them out one at a time (see core/native.blood).
+namespace island
+
+pub extern service Desktop {
+    /// Starts collecting events, keeping promised files under `drops`. The pipe to watch, or -1.
+    fn start(drops: [u8]) -> i32 = "blood_island_start";
+    /// Lets files be dropped on the island's window, or with 0 refuses them. Safe to call again.
+    fn accept_drops(on: u32) = "blood_island_accept_drops";
+    /// Copies the next event into `out` and returns its length, or 0 when none waits.
+    fn next_event(mut out: [u8]) -> u64 = "blood_island_next_event";
+    /// Drags the file from the pointer. A `dragend` event follows.
+    fn drag_file(path: [u8]) = "blood_island_drag_file";
+    /// Shows the menu bar item as `State.menu_flags` says. Safe to call again.
+    fn menu(flags: u32) = "blood_island_menu";
+    /// Sends the files, NUL separated, by AirDrop.
+    fn airdrop(paths: [u8]) = "blood_island_airdrop";
+    /// A file panel for the shelf (0) or AirDrop (1), answered by a `picked` event.
+    fn choose_files(zone: u32) = "blood_island_choose_files";
+    /// Opens a file, a folder, an https address or `login-items` (System Settings).
+    fn open_target(target: [u8]) = "blood_island_open";
+    /// A 96 by 96 straight-alpha RGBA picture of the file, or of the app for an empty path.
+    /// 1 when `rgba` was filled.
+    fn thumbnail(path: [u8], mut rgba: [u8]) -> u64 = "blood_island_thumbnail";
+    fn chime() = "blood_island_chime";
+    /// -1 not available, 0 off, 1 on, 2 waiting for approval in System Settings.
+    fn login_status() -> i32 = "blood_island_login_status";
+    fn set_login(on: u32) -> i32 = "blood_island_set_login";
+    /// -1 no updater, 0 checks when asked, 1 checks on its own.
+    fn updater_status() -> i32 = "blood_island_updater_status";
+    fn check_updates() = "blood_island_check_updates";
+    fn set_auto_updates(on: u32) = "blood_island_set_auto_updates";
+}
