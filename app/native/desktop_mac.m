@@ -2,6 +2,7 @@
 // thumbnails, login items and updates. desktop.blood declares the calls and core/native.blood
 // reads the events. Everything runs on the main thread, where Blood's event loop runs.
 #import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
 #import <ImageIO/ImageIO.h>
 #import <QuickLookThumbnailing/QuickLookThumbnailing.h>
@@ -45,48 +46,133 @@ static void push_paths(NSString *kind, NSString *second, NSArray<NSURL *> *urls)
 
 static OSStatus search_hotkey_pressed(EventHandlerCallRef next, EventRef event, void *user) {
     (void)next;
-    (void)event;
     (void)user;
-    push(@[ @"hotkey", @"search" ]);
+    EventHotKeyID key_id = { 0, 0 };
+    if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL,
+                          sizeof(key_id), NULL, &key_id) != noErr) {
+        return noErr;
+    }
+    if (key_id.id == 1) {
+        push(@[ @"hotkey", @"search" ]);
+    } else if (key_id.id == 2) {
+        push(@[ @"hotkey", @"agent" ]);
+    } else if (key_id.id == 3) {
+        push(@[ @"hotkey", @"send-agent" ]);
+    }
     return noErr;
 }
 
-static EventHotKeyRef search_hot_key;
-static uint32_t current_hotkey = 1;
+static EventHotKeyRef hot_keys[3];
+static uint32_t current_hotkeys[3] = { 1, 1, 1 };
 
-static void register_search_hotkey(uint32_t kind) {
+static void register_hotkey(uint32_t slot, uint32_t kind) {
+    if (slot < 1 || slot > 3) return;
     static BOOL installed;
     if (!installed) {
         EventTypeSpec spec = { kEventClassKeyboard, kEventHotKeyPressed };
         InstallApplicationEventHandler(&search_hotkey_pressed, 1, &spec, NULL, NULL);
         installed = YES;
     }
-    if (search_hot_key) {
-        UnregisterEventHotKey(search_hot_key);
-        search_hot_key = NULL;
+    uint32_t idx = slot - 1;
+    if (hot_keys[idx]) {
+        UnregisterEventHotKey(hot_keys[idx]);
+        hot_keys[idx] = NULL;
     }
-    current_hotkey = kind;
+    current_hotkeys[idx] = kind;
     UInt32 key_code = 0;
     UInt32 mods = 0;
-    if (kind == 1) {
-        key_code = kVK_Space;
-        mods = optionKey;
-    } else if (kind == 2) {
-        key_code = kVK_Space;
-        mods = controlKey;
-    } else if (kind == 3) {
-        key_code = kVK_ANSI_K;
-        mods = cmdKey | shiftKey;
+    if (slot == 1) {
+        if (kind == 1) {
+            key_code = kVK_Space;
+            mods = optionKey;
+        } else if (kind == 2) {
+            key_code = kVK_Space;
+            mods = controlKey;
+        } else if (kind == 3) {
+            key_code = kVK_ANSI_K;
+            mods = cmdKey | shiftKey;
+        } else {
+            return;
+        }
+    } else if (slot == 2) {
+        if (kind == 1) {
+            key_code = kVK_ANSI_J;
+            mods = optionKey;
+        } else if (kind == 2) {
+            key_code = kVK_ANSI_J;
+            mods = controlKey;
+        } else if (kind == 3) {
+            key_code = kVK_ANSI_J;
+            mods = cmdKey | shiftKey;
+        } else {
+            return;
+        }
     } else {
-        return;
+        if (kind == 1) {
+            key_code = kVK_ANSI_J;
+            mods = optionKey | shiftKey;
+        } else if (kind == 2) {
+            key_code = kVK_ANSI_J;
+            mods = controlKey | shiftKey;
+        } else if (kind == 3) {
+            key_code = kVK_ANSI_L;
+            mods = cmdKey | shiftKey;
+        } else {
+            return;
+        }
     }
-    EventHotKeyID key_id = { 'BISR', 1 };
-    RegisterEventHotKey(key_code, mods, key_id, GetApplicationEventTarget(), 0, &search_hot_key);
+    EventHotKeyID key_id = { 'BISR', slot };
+    RegisterEventHotKey(key_code, mods, key_id, GetApplicationEventTarget(), 0, &hot_keys[idx]);
+}
+
+static void register_all_hotkeys(void) {
+    for (uint32_t slot = 1; slot <= 3; slot++) {
+        register_hotkey(slot, current_hotkeys[slot - 1]);
+    }
 }
 
 void blood_island_set_search_hotkey(uint32_t kind) {
-    if (kind == current_hotkey) return;
-    register_search_hotkey(kind);
+    if (kind == current_hotkeys[0]) return;
+    register_hotkey(1, kind);
+}
+
+void blood_island_set_agent_hotkey(uint32_t kind) {
+    if (kind == current_hotkeys[1]) return;
+    register_hotkey(2, kind);
+}
+
+void blood_island_set_send_hotkey(uint32_t kind) {
+    if (kind == current_hotkeys[2]) return;
+    register_hotkey(3, kind);
+}
+
+uint64_t blood_island_read_text_input(uint32_t mode, uint8_t *out, uint64_t cap) {
+    if (!out || cap == 0) return 0;
+    @autoreleasepool {
+        if (mode == 1 && AXIsProcessTrusted()) {
+            CGEventRef down = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)8, true);
+            CGEventRef up = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)8, false);
+            if (down && up) {
+                CGEventSetFlags(down, kCGEventFlagMaskCommand);
+                CGEventSetFlags(up, kCGEventFlagMaskCommand);
+                CGEventPost(kCGHIDEventTap, down);
+                CGEventPost(kCGHIDEventTap, up);
+                CFRelease(down);
+                CFRelease(up);
+                usleep(80000);
+            } else {
+                if (down) CFRelease(down);
+                if (up) CFRelease(up);
+            }
+        }
+        NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+        if (!text.length) return 0;
+        NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
+        if (!utf8.length) return 0;
+        uint64_t len = utf8.length < cap ? (uint64_t)utf8.length : cap;
+        memcpy(out, utf8.bytes, (size_t)len);
+        return len;
+    }
 }
 
 int32_t blood_island_start(const uint8_t *drops, uint64_t len) {
@@ -102,7 +188,7 @@ int32_t blood_island_start(const uint8_t *drops, uint64_t len) {
         press = event;
         return event;
     }];
-    register_search_hotkey(current_hotkey);
+    register_all_hotkeys();
     return wake[0];
 }
 
@@ -364,6 +450,8 @@ void blood_island_menu(uint32_t flags) {
     }
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Blood Island"];
     menu.autoenablesItems = NO;
+    add_item(menu, @"Agent Chat", @"agent", @"", YES);
+    add_item(menu, @"Send Clipboard to Agent", @"send-agent", @"", YES);
     add_item(menu, @"Search", @"search", @" ", YES);
     menu.itemArray.lastObject.keyEquivalentModifierMask = NSEventModifierFlagOption;
     if (flags & 2) {

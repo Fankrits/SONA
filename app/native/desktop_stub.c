@@ -16,6 +16,9 @@ int32_t blood_island_start(const uint8_t *drops, uint64_t len) { (void)drops; (v
 void blood_island_accept_drops(uint32_t on) { (void)on; }
 void blood_island_set_key_window(uint32_t on) { (void)on; }
 void blood_island_set_search_hotkey(uint32_t kind) { (void)kind; }
+void blood_island_set_agent_hotkey(uint32_t kind) { (void)kind; }
+void blood_island_set_send_hotkey(uint32_t kind) { (void)kind; }
+uint64_t blood_island_read_text_input(uint32_t mode, uint8_t *out, uint64_t cap) { (void)mode; (void)out; (void)cap; return 0; }
 uint64_t blood_island_next_event(uint8_t *out, uint64_t cap) { (void)out; (void)cap; return 0; }
 void blood_island_drag_file(const uint8_t *path, uint64_t len) { (void)path; (void)len; }
 void blood_island_menu(uint32_t flags) { (void)flags; }

@@ -12,6 +12,9 @@ pub extern service Desktop {
     fn accept_drops(on: u32) = "blood_island_accept_drops";
     fn set_key_window(on: u32) = "blood_island_set_key_window";
     fn set_search_hotkey(kind: u32) = "blood_island_set_search_hotkey";
+    fn set_agent_hotkey(kind: u32) = "blood_island_set_agent_hotkey";
+    fn set_send_hotkey(kind: u32) = "blood_island_set_send_hotkey";
+    fn read_text_input(mode: u32, mut buf: [u8]) -> u64 = "blood_island_read_text_input";
     /// Copies the next event into `out` and returns its length, or 0 when none waits.
     fn next_event(mut out: [u8]) -> u64 = "blood_island_next_event";
     /// Drags the file from the pointer. A `dragend` event follows.
