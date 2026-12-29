@@ -24,6 +24,12 @@ pub enum Msg {
     Quit
 }
 
+/// Work only the system can do, queued by `update` for the event loop.
+@derive(Copy, Eq, Show)
+pub enum Action {
+    Chime
+}
+
 /// The reading `update` needs from the machine's clock.
 @derive(Copy)
 pub struct Now {
@@ -45,6 +51,13 @@ pub struct State {
     pub cutout: island.core.Cutout = island.core.Cutout {}
     /// A media command waiting for the event loop to hand it to the helper.
     pub outbox: Option<island.core.MediaCommand> = .None
+    /// The shelf, AirDrop, the menu bar item and updates exist: on macOS.
+    pub mac: bool = false
+    /// The pointer is on the island.
+    pub hovering: bool = false
+    /// When a hover still waiting out its delay opens the island.
+    pub opens_ns: Option<u64> = .None
+    pub actions: Vec<island.Action> = []
 }
 
 /// The camera notch, with wings widened only for a countdown.
@@ -52,6 +65,11 @@ pub fn State.notch(s: island.State) -> island.core.Cutout {
     let cutout = s.cutout
     if s.timer.phase is .Idle { cutout.wing = island.core.SLIM_WING }
     cutout
+}
+
+/// The tab to show: the chosen one, unless its feature has been switched off.
+pub fn State.shown_tab(s: island.State) -> island.Tab {
+    if s.tab == .Music && !s.settings.music { .Timer } else { s.tab }
 }
 
 /// How long the closing spring takes, after which the window can shrink again.
@@ -68,15 +86,19 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
     s.now = now
     match msg {
         .Tick => {
+            if s.opens_ns is .Some(at) && now.mono_ns >= at { island.open_island(mut s) }
             let was_done = s.timer.phase is .Done
             s.timer.tick(now.mono_ns)
             if !was_done && s.timer.phase is .Done {
-                s.presence.set(true, now.mono_ns, island.close_ns())
-                s.tab = .Timer
+                if s.settings.open_when_done {
+                    island.open_island(mut s)
+                    s.tab = .Timer
+                }
+                if s.mac && s.settings.timer_sound { s.actions.push(.Chime) }
             }
         }
         .Frame => {}
-        .Hover(inside) => s.presence.set(inside, now.mono_ns, island.close_ns())
+        .Hover(inside) => island.hover(mut s, inside)
         .Select(tab) => s.tab = tab
         .StartTimer(seconds) => s.timer.start(seconds, now.mono_ns)
         .ToggleTimer => s.timer.toggle(now.mono_ns)
@@ -110,4 +132,25 @@ pub fn report(mut s: island.State, move track: island.core.Track, now_ns: u64) {
 priv fn move_position(mut s: island.State, ms: u64) {
     s.media.position_ms = ms
     s.media_ns = s.now.mono_ns
+}
+
+fn open_island(mut s: island.State) {
+    s.opens_ns = .None
+    s.presence.set(true, s.now.mono_ns, island.close_ns())
+}
+
+fn close_island(mut s: island.State) {
+    s.opens_ns = .None
+    s.presence.set(false, s.now.mono_ns, island.close_ns())
+}
+
+/// The pointer moved onto the island or off it.
+priv fn hover(mut s: island.State, inside: bool) {
+    s.hovering = inside
+    if !inside {
+        island.close_island(mut s)
+    } else if !s.presence.open && s.opens_ns is .None {
+        let delay = island.core.hover_delay_ns(s.settings.hover)
+        if delay == 0 { island.open_island(mut s) } else { s.opens_ns = .Some(s.now.mono_ns + delay) }
+    }
 }

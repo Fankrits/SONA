@@ -1,23 +1,22 @@
 /// The timer tab: presets, then the countdown, then the alert when it ends.
 namespace island.view
 
-priv const PRESET_MINUTES: [u64; 3] = [1, 5, 25]
-priv const PRESET_KEYS: [str; 3] = ["p1", "p5", "p25"]
+priv const PRESET_KEYS: [str; 3] = ["first", "second", "third"]
 
 priv fn timer(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     v.col("timer-tab", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
         match s.timer.phase {
-            .Idle => presets(assets, mut v)
+            .Idle => presets(s, assets, mut v)
             .Running { .. } | .Paused { .. } => countdown(s, assets, mut v)
             .Done => finished(assets, mut v)
         }
     }
 }
 
-priv fn presets(assets: island.Assets, mut v: ui.View<island.Msg>) {
+priv fn presets(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     v.row("presets", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
         for i in 0..3u64 {
-            let minutes = PRESET_MINUTES[i]
+            let minutes = s.settings.presets[i]
             chip(mut v, assets, PRESET_KEYS[i], "${minutes} min", .None, island.HOVER, .StartTimer(minutes * 60))
         }
     }

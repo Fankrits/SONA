@@ -7,7 +7,7 @@ priv const TIME_WIDTH: f32 = 34.0
 priv fn music(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     match s.media.playback {
         .Playing | .Paused => player(s, assets, mut v)
-        .Stopped => notice(mut v, assets, "Nothing playing", "Start something in your music player")
+        .Stopped => notice(mut v, assets, "Nothing playing", start_hint(s.settings.source))
         .Unavailable => notice(mut v, assets, "Media controls unavailable", s.media.title)
     }
 }
@@ -40,7 +40,7 @@ priv fn seek_row(s: island.State, assets: island.Assets, mut v: ui.View<island.M
         v.col("elapsed-box", ui.Box { w: .Fixed { pt: TIME_WIDTH }, align: .End }) { mut v =>
             v.text("elapsed", island.core.track_time(position), time)
         }
-        seek_bar(mut v, "seek", ratio, SEEK_WIDTH, island.rgb(assets.accent), duration)
+        seek_bar(mut v, "seek", ratio, SEEK_WIDTH, accent(s, assets), duration)
         v.col("total-box", ui.Box { w: .Fixed { pt: TIME_WIDTH } }) { mut v => v.text("total", total, time) }
     }
 }
@@ -55,6 +55,15 @@ priv fn transport(assets: island.Assets, mut v: ui.View<island.Msg>, playing: bo
         icon_button(mut v, assets, "play", name, toggle, main, .Media(.Toggle))
         icon_button(mut v, assets, "next", "Next track", .SkipForward, side, .Media(.Next))
     }
+}
+
+priv fn start_hint(source: island.core.MediaSource) -> str {
+    let words: str = match source {
+        .Automatic => "Start something in your music player"
+        .AppleMusic => "Start something in Apple Music"
+        .Spotify => "Start something in Spotify"
+    }
+    words.clone()
 }
 
 /// Shown in place of the player when there is no track to show.

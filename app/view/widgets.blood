@@ -68,6 +68,11 @@ priv fn artwork(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, ima
     }
 }
 
+/// The colour for playback: the cover's, or the default.
+priv fn accent(s: island.State, assets: island.Assets) -> ui.Color {
+    island.rgb(if s.settings.cover_accent { assets.accent } else { island.core.DEFAULT_ACCENT })
+}
+
 /// Four bars that bounce while music plays and rest low while it is paused.
 priv fn equalizer(mut v: ui.View<island.Msg>, key: str, ink: ui.Color, playing: bool) {
     v.canvas(key, ui.Size { w: 18.0, h: 14.0 }) { mut c, time =>

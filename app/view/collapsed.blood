@@ -3,7 +3,7 @@
 namespace island.view
 
 priv fn collapsed(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, fade: ui.StyleId) {
-    let music = s.media.playback == .Playing || s.media.playback == .Paused
+    let music = s.settings.music && (s.media.playback == .Playing || s.media.playback == .Paused)
     let timing = !(s.timer.phase is .Idle)
     let split = island.core.hides_center(s.settings.shape, s.cutout)
     let icon: island.Icon = if s.timer.phase is .Done { .Bell } else { .Timer }
@@ -21,7 +21,7 @@ priv fn collapsed(s: island.State, assets: island.Assets, mut v: ui.View<island.
                 let face = type_style(mut v, 13.0, ui.FACE_TABULAR_MONO, island.BRIGHT)
                 v.text("left", island.core.countdown_text(s.timer.remaining_ns(s.now.mono_ns)), face)
             } else if music {
-                equalizer(mut v, "bars", island.rgb(assets.accent), s.media.playback == .Playing)
+                equalizer(mut v, "bars", accent(s, assets), s.settings.equalizer && s.media.playback == .Playing)
             }
         }
     }
