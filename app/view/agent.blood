@@ -1,0 +1,418 @@
+/// The Agent tab: multi-turn ACP chat with streaming replies, tool activity, permission prompts,
+/// history switcher, and a clean capsule composer.
+namespace island.view
+
+priv const AGENT_COMPOSER_H: f32 = 42.0
+
+priv fn agent_changed(move change: ui.FieldChange) -> island.Msg {
+    .AgentEdit { change: move change }
+}
+
+priv fn agent(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    v.col("agent-tab", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+        agent_toolbar(s, assets, mut v)
+        if s.agent_model_picker_open {
+            agent_model_picker(s, mut v)
+        } else if s.agent_history_open {
+            agent_history_list(s, assets, mut v)
+        } else {
+            agent_body(s, assets, mut v)
+        }
+        agent_composer(s, assets, mut v)
+    }
+    v.on_input { move ev =>
+        match ev.kind {
+            .Key { key, .. } => {
+                if key == .Enter {
+                    .Send(.AgentSend)
+                } else if key == .Escape {
+                    if s.agent_busy {
+                        .Send(.AgentCancel)
+                    } else if !s.agent_field.value.is_empty() {
+                        .Send(.AgentClear)
+                    } else {
+                        .Send(.Hover(false))
+                    }
+                } else if ev.mods.cmd && key == .Char('n') {
+                    .Send(.AgentNewChat)
+                } else if ev.mods.cmd && ev.mods.shift && key == .Char('c') {
+                    .Send(.AgentCopyLast)
+                } else {
+                    .Pass
+                }
+            }
+            _ => .Pass
+        }
+    }
+}
+
+priv fn agent_toolbar(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let label: str = if !s.agent_name.is_empty() {
+        s.agent_name.clone()
+    } else {
+        island.preset_name(s.settings.agent_preset)
+    }
+    let dot_col = if !(s.agent_permission is .None) {
+        island.rgb(island.core.Rgb { r: 245, g: 178, b: 66 })
+    } else if !s.agent_error.is_empty() {
+        island.rgb(island.core.Rgb { r: 235, g: 92, b: 92 })
+    } else if s.agent_busy {
+        accent(s, assets)
+    } else if s.agent_ready {
+        island.rgb(island.core.Rgb { r: 74, g: 210, b: 128 })
+    } else {
+        island.gray(0x66)
+    }
+    let dot_style = v.style(ui.Style { bg: .Some(dot_col), corners: .Circle })
+    let chip = v.style(ui.Style {
+        bg: .Some(island.gray(0x14))
+        border: .Some(island.gray(0x28))
+        border_w: 1.0
+        corners: .Capsule
+        pad: ui.Insets.xy(10.0, 4.0)
+    })
+    v.row("toolbar", ui.Box { h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }) { mut v =>
+        v.row("status-pill", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: chip }) { mut v =>
+            v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot_style })
+            let name = type_style(mut v, 11.5, ui.FACE_MEDIUM, island.BRIGHT)
+            v.text("name", label, name)
+            if !s.agent_status.is_empty() {
+                let st = type_style(mut v, 11.0, ui.FACE_REGULAR, island.SECONDARY)
+                v.text("status", s.agent_status, st)
+            }
+        }
+        v.space()
+        let act = island.view.Button { side: 24.0, glyph: 13.0, fill: 0x1a, ink: island.ICON_DIM }
+        icon_button(mut v, assets, "new", "New chat", .Plus, act, .AgentNewChat)
+        icon_button(mut v, assets, "history", "Chat history", .History, act, .AgentToggleHistory)
+        if !island.last_assistant_text(s.agent_current).is_empty() {
+            icon_button(mut v, assets, "copy", "Copy last reply", .Copy, act, .AgentCopyLast)
+        }
+        if s.agent_busy {
+            icon_button(mut v, assets, "stop", "Stop generating", .Stop, act, .AgentCancel)
+        }
+    }
+}
+
+priv fn agent_body(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let card = v.style(ui.Style {
+        bg: .Some(island.gray(0x0b))
+        border: .Some(island.gray(0x24))
+        border_w: 1.0
+        radius: 16.0
+        pad: ui.Insets.xy(12.0, 10.0)
+    })
+    v.col("body-card", ui.Box { h: .Fill, gap: 6.0, style: card }) { mut v =>
+        if s.agent_current.messages.is_empty() && s.agent_error.is_empty() && s.agent_permission is .None {
+            v.col("empty", ui.Box { h: .Fill, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+                glyph(mut v, assets, "icon", .Agent, 20.0, 0.4)
+                let h = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.BRIGHT)
+                let sub = type_style(mut v, 11.5, ui.FACE_REGULAR, island.SECONDARY)
+                v.text("heading", "Ask ${island.preset_name(s.settings.agent_preset)}", h)
+                v.text("hint", "Start a conversation or send from Search with ⌘↵", sub)
+            }
+            return
+        }
+        v.scroll("messages", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            for i in 0..s.agent_current.messages.len() {
+                chat_row(s, assets, mut v, i)
+            }
+        }
+        if s.agent_permission is .Some(perm) {
+            permission_card(mut v, perm)
+        }
+        if !s.agent_error.is_empty() {
+            error_banner(mut v, s.agent_error, s.agent_auth_url)
+        }
+    }
+}
+
+priv fn chat_row(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, index: u64) {
+    let msg = s.agent_current.messages[index].clone()
+    match msg.role {
+        .User => {
+            let bubble = v.style(ui.Style {
+                bg: .Some(island.gray(0x1f))
+                radius: 12.0
+                pad: ui.Insets.xy(10.0, 6.0)
+            })
+            v.row("msg-${index}", ui.Box { w: .Fill, justify: .End }) { mut v =>
+                v.col("bubble", ui.Box { w: .Hug, style: bubble }) { mut v =>
+                    let txt = type_style(mut v, 13.0, ui.FACE_REGULAR, island.BRIGHT)
+                    v.text("text", msg.text, txt)
+                }
+            }
+        }
+        .Assistant => markdown_message(assets, mut v, index, msg.text)
+        .Thought => {
+            if !s.settings.agent_show_thoughts { return }
+            let expanded = s.agent_open_thoughts.contains(index)
+            let box_st = v.style(ui.Style {
+                bg: .Some(island.gray(0x13))
+                border: .Some(island.gray(0x24))
+                border_w: 1.0
+                radius: 8.0
+                pad: ui.Insets.xy(8.0, 4.0)
+            })
+            let label: str = if expanded { "▾ Thinking" } else { "▸ Thinking" }
+            v.col("msg-${index}", ui.Box { w: .Fill, gap: 4.0, style: box_st }) { mut v =>
+                let hdr = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.SECONDARY)
+                v.text("hdr", label, hdr)
+                if expanded {
+                    let body = type_style(mut v, 11.5, ui.FACE_REGULAR, 0xaa)
+                    v.text("body", msg.text.trim(), body)
+                }
+            }
+            v.on_click(.AgentToggleThought(index))
+            v.describe_click_label("Toggle thinking")
+        }
+        .Tool => {
+            if !s.settings.agent_show_tools { return }
+            let dot_col = if msg.meta == "completed" {
+                island.rgb(island.core.Rgb { r: 74, g: 210, b: 128 })
+            } else if msg.meta == "failed" {
+                island.rgb(island.core.Rgb { r: 235, g: 92, b: 92 })
+            } else if msg.meta == "in_progress" {
+                accent(s, assets)
+            } else {
+                island.rgb(island.core.Rgb { r: 245, g: 178, b: 66 })
+            }
+            let dot_st = v.style(ui.Style { bg: .Some(dot_col), corners: .Circle })
+            let pill = v.style(ui.Style {
+                bg: .Some(island.gray(0x15))
+                border: .Some(island.gray(0x25))
+                border_w: 1.0
+                radius: 8.0
+                pad: ui.Insets.xy(8.0, 4.0)
+            })
+            v.row("msg-${index}", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: pill }) { mut v =>
+                v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot_st })
+                let label = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.BRIGHT - 20)
+                v.text("text", island.core.ellipsize(msg.text, 48), label)
+                if !msg.meta.is_empty() {
+                    let meta = type_style(mut v, 10.5, ui.FACE_TABULAR_MONO, island.SECONDARY)
+                    v.text("meta", msg.meta, meta)
+                }
+            }
+        }
+    }
+}
+
+priv fn permission_card(mut v: ui.View<island.Msg>, perm: island.PendingPermission) {
+    let box_st = v.style(ui.Style {
+        bg: .Some(island.rgb(island.core.Rgb { r: 38, g: 30, b: 16 }))
+        border: .Some(island.rgb(island.core.Rgb { r: 180, g: 128, b: 42 }))
+        border_w: 1.0
+        radius: 10.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    v.col("permission", ui.Box { w: .Fill, gap: 6.0, style: box_st }) { mut v =>
+        let title = type_style(mut v, 12.0, ui.FACE_SEMIBOLD, island.BRIGHT)
+        v.text("title", "Permission: ${island.core.ellipsize(perm.title, 44)}", title)
+        v.row("options", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            for i in 0..perm.options.len() {
+                let opt = perm.options[i].clone()
+                let is_allow = opt.kind.starts_with("allow")
+                let kind: ui.kit.ButtonKind = if is_allow { .Primary } else { .Secondary }
+                button(
+                    mut v,
+                    "opt-${i}",
+                    opt.name,
+                    kind,
+                    .AgentPermission { request_id: perm.request_id.clone(), option_id: opt.option_id },
+                )
+            }
+            if perm.options.is_empty() {
+                button(
+                    mut v,
+                    "cancel",
+                    "Cancel",
+                    .Secondary,
+                    .AgentPermission { request_id: perm.request_id.clone(), option_id: "" },
+                )
+            }
+        }
+    }
+}
+
+priv fn error_banner(mut v: ui.View<island.Msg>, message: str, auth_url: str) {
+    let box_st = v.style(ui.Style {
+        bg: .Some(island.rgb(island.core.Rgb { r: 42, g: 18, b: 18 }))
+        border: .Some(island.rgb(island.core.Rgb { r: 160, g: 62, b: 62 }))
+        border_w: 1.0
+        radius: 10.0
+        pad: ui.Insets.xy(10.0, 6.0)
+    })
+    v.row("error", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: box_st }) { mut v =>
+        let txt = type_style(mut v, 11.5, ui.FACE_REGULAR, island.BRIGHT)
+        v.text("msg", island.core.ellipsize(message, 60), txt)
+        v.space()
+        if !auth_url.is_empty() {
+            button(mut v, "signin", "Sign in", .Primary, .AgentOpenAuth(auth_url.clone()))
+        }
+    }
+}
+
+priv fn agent_model_picker(s: island.State, mut v: ui.View<island.Msg>) {
+    let card = v.style(ui.Style {
+        bg: .Some(island.gray(0x0b))
+        border: .Some(island.gray(0x24))
+        border_w: 1.0
+        radius: 16.0
+        pad: ui.Insets.xy(8.0, 8.0)
+    })
+    v.col("models", ui.Box { h: .Fill, gap: 4.0, style: card }) { mut v =>
+        v.row("top", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            let h = type_style(mut v, 12.0, ui.FACE_SEMIBOLD, island.BRIGHT)
+            v.text("title", "Select model", h)
+        }
+        v.scroll("items", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+            for i in 0..s.agent_models.len() {
+                let m = s.agent_models[i].clone()
+                let chosen = s.settings.agent_model == m.id
+                let row_st = v.style(ui.Style {
+                    bg: if chosen { .Some(island.gray(0x22)) } else { .None }
+                    hover_bg: .Some(island.gray(0x1c))
+                    corners: .Capsule
+                    pad: ui.Insets.xy(12.0, 6.0)
+                })
+                v.row("model-${i}", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, style: row_st }) { mut v =>
+                    let t = type_style(mut v, 13.0, if chosen { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if chosen { island.BRIGHT } else { 0xd0 })
+                    v.text("label", island.core.ellipsize(m.name, 42), t)
+                    v.space()
+                    if chosen {
+                        let mark = type_style(mut v, 12.0, ui.FACE_SEMIBOLD, island.BRIGHT)
+                        v.text("check", "✓", mark)
+                    }
+                }
+                v.on_click(.SetAgentModel(m.id))
+                v.describe_click_label(m.name)
+            }
+        }
+    }
+}
+
+priv fn agent_history_list(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let card = v.style(ui.Style {
+        bg: .Some(island.gray(0x0b))
+        border: .Some(island.gray(0x24))
+        border_w: 1.0
+        radius: 16.0
+        pad: ui.Insets.xy(8.0, 8.0)
+    })
+    v.col("history", ui.Box { h: .Fill, gap: 4.0, style: card }) { mut v =>
+        v.row("top", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            let h = type_style(mut v, 12.0, ui.FACE_SEMIBOLD, island.BRIGHT)
+            v.text("title", "Recent chats", h)
+            v.space()
+            if !s.agent_history.is_empty() {
+                button(mut v, "clear", "Clear", .Secondary, .AgentClearHistory)
+            }
+        }
+        if s.agent_history.is_empty() {
+            v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                let sub = type_style(mut v, 12.0, ui.FACE_REGULAR, island.SECONDARY)
+                v.text("none", "No saved conversations yet", sub)
+            }
+            return
+        }
+        v.scroll("items", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+            for i in 0..s.agent_history.len() {
+                let conv = s.agent_history[i].clone()
+                let title: str = if conv.title.is_empty() { "Untitled chat" } else { conv.title }
+                let row_st = v.style(ui.Style {
+                    hover_bg: .Some(island.gray(0x1c))
+                    radius: 8.0
+                    pad: ui.Insets.xy(8.0, 6.0)
+                })
+                v.row("chat-${i}", ui.Box { h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center, style: row_st }) { mut v =>
+                    glyph(mut v, assets, "icon", .History, 13.0, island.ICON_DIM)
+                    let t = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.BRIGHT)
+                    v.text("label", island.core.ellipsize(title, 44), t)
+                    v.space()
+                    let count = type_style(mut v, 10.5, ui.FACE_TABULAR_MONO, island.SECONDARY)
+                    v.text("count", "${conv.messages.len()}", count)
+                }
+                v.on_click(.AgentSelectHistory(i))
+            }
+        }
+    }
+}
+
+priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let bar_fill = island.gray(0x0b)
+    let bar = v.style(ui.Style {
+        bg: .Some(bar_fill)
+        border: .Some(island.gray(0x2c))
+        border_w: 1.0
+        corners: .Capsule
+        pad: ui.Insets { left: 14.0, top: 0.0, right: 6.0, bottom: 0.0 }
+    })
+    let input_style = v.style(ui.Style {
+        bg: .Some(bar_fill)
+        hover_bg: .Some(bar_fill)
+        pressed_bg: .Some(bar_fill)
+        border_w: 0.0
+        color: .Some(island.gray(island.BRIGHT))
+        font: ui.Font.sized(14.0, ui.FACE_REGULAR)
+        pad: ui.Insets.xy(0.0, 6.0)
+    })
+    v.row("composer", ui.Box { h: .Fixed { pt: AGENT_COMPOSER_H }, gap: 8.0, align: .Center, style: bar }) { mut v =>
+        v.row("input-wrap", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            v.text_field(
+                "prompt",
+                "Message agent…",
+                s.agent_field,
+                ui.FieldSpec { style: input_style },
+                agent_changed,
+            )
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Key { key, .. } => {
+                        if key == .Enter {
+                            .Send(.AgentSend)
+                        } else if key == .Escape {
+                            if s.agent_busy {
+                                .Send(.AgentCancel)
+                            } else if !s.agent_field.value.is_empty() {
+                                .Send(.AgentClear)
+                            } else {
+                                .Send(.Hover(false))
+                            }
+                        } else if ev.mods.cmd && key == .Char('n') {
+                            .Send(.AgentNewChat)
+                        } else if ev.mods.cmd && ev.mods.shift && key == .Char('c') {
+                            .Send(.AgentCopyLast)
+                        } else {
+                            .Pass
+                        }
+                    }
+                    _ => .Pass
+                }
+            }
+        }
+        if !s.agent_models.is_empty() {
+            let mchip = v.style(ui.Style {
+                bg: .Some(if s.agent_model_picker_open { island.gray(0x26) } else { island.gray(0x16) })
+                hover_bg: .Some(island.gray(0x22))
+                border: .Some(island.gray(0x28))
+                border_w: 1.0
+                corners: .Capsule
+                pad: ui.Insets.xy(9.0, 4.0)
+            })
+            v.row("model-pill", ui.Box { w: .Hug, gap: 4.0, align: .Center, style: mchip }) { mut v =>
+                let mlabel = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.SECONDARY)
+                v.text("m", "${island.core.ellipsize(island.active_model_label(s), 18)} ▾", mlabel)
+            }
+            v.on_click(.AgentToggleModelPicker)
+            v.describe_click_label("Select model")
+        }
+        if s.agent_busy {
+            let stop_btn = island.view.Button { side: 28.0, glyph: 12.0, fill: 0x26, ink: 1.0 }
+            icon_button(mut v, assets, "cancel", "Stop", .Stop, stop_btn, .AgentCancel)
+        } else {
+            let send_btn = island.view.Button { side: 28.0, glyph: 13.0, fill: 0x26, ink: 1.0 }
+            icon_button(mut v, assets, "send", "Send message", .Send, send_btn, .AgentSend)
+        }
+    }
+}

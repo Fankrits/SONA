@@ -17,6 +17,8 @@ test "a disabled feature's tab gives way to another" {
     s.settings.timer = false
     assert s.shown_tab() == .Some(.Search)
     s.settings.search = false
+    assert s.shown_tab() == .Some(.Agent)
+    s.settings.agent = false
     assert s.shown_tab() is .None
 }
 

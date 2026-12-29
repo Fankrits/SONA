@@ -144,6 +144,172 @@ priv fn media_page(s: island.State, mut v: ui.View<island.Msg>) {
     }
 }
 
+priv fn agent_preset_pill(s: island.State, mut v: ui.View<island.Msg>, key: str, label: str, preset: island.core.AgentPreset) {
+    let selected = s.settings.agent_preset == preset
+    let st = v.style(ui.Style {
+        bg: if selected { .Some(island.gray(0x2c)) } else { .Some(island.gray(0x12)) }
+        hover_bg: .Some(island.gray(0x22))
+        border: if selected { .Some(island.gray(0x4a)) } else { .Some(island.gray(0x20)) }
+        border_w: 1.0
+        corners: .Capsule
+        pad: ui.Insets.xy(10.0, 5.0)
+    })
+    v.col(key, ui.Box { w: .Fill, align: .Center, justify: .Center, style: st }) { mut v =>
+        let t = type_style(mut v, 12.0, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, if selected { island.BRIGHT } else { island.SECONDARY })
+        v.text("label", label, t)
+    }
+    v.on_click(.SetAgentPreset(preset))
+    v.describe_click_label(label)
+}
+
+priv fn agent_page(s: island.State, mut v: ui.View<island.Msg>) {
+    title(mut v, "Agent")
+    group(mut v, "what") { mut v =>
+        option(mut v, "on", "Show Agent tab on the island", s.settings.agent, .Agent)
+        option(mut v, "in-search", "Offer Ask Agent inside Search", s.settings.agent_in_search, .AgentInSearch)
+    }
+    group(mut v, "provider") { mut v =>
+        v.col("agents", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets { left: 16.0, top: 10.0, right: 12.0, bottom: 10.0 } }) { mut v =>
+            let words = type_style(mut v, 13.0, ui.FACE_REGULAR, island.BRIGHT)
+            v.text("label", "Agent", words)
+            v.col("grid", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                v.row("r1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    agent_preset_pill(s, mut v, "opencode", "OpenCode", .OpenCode)
+                    agent_preset_pill(s, mut v, "gemini", "Gemini", .Gemini)
+                    agent_preset_pill(s, mut v, "agy", "AGY", .Antigravity)
+                    agent_preset_pill(s, mut v, "claude", "Claude", .Claude)
+                }
+                v.row("r2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    agent_preset_pill(s, mut v, "codex", "Codex", .Codex)
+                    agent_preset_pill(s, mut v, "goose", "Goose", .Goose)
+                    agent_preset_pill(s, mut v, "cursor", "Cursor", .Cursor)
+                    agent_preset_pill(s, mut v, "custom", "Custom", .Custom)
+                }
+            }
+        }
+        if s.agent_models.is_empty() {
+            line(mut v, "model", "Model") { mut v =>
+                note(mut v, "none", "Open Agent tab to load models")
+            }
+        } else {
+            v.col("model", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { left: 16.0, top: 6.0, right: 12.0, bottom: 10.0 } }) { mut v =>
+                let words = type_style(mut v, 13.0, ui.FACE_REGULAR, island.BRIGHT)
+                v.text("label", "Model", words)
+                let shown = std.num.min(s.agent_models.len(), 6)
+                for i in 0..shown {
+                    let m = s.agent_models[i].clone()
+                    let chosen = s.settings.agent_model == m.id
+                    let st = v.style(ui.Style {
+                        bg: if chosen { .Some(island.gray(0x2c)) } else { .Some(island.gray(0x12)) }
+                        hover_bg: .Some(island.gray(0x22))
+                        border: if chosen { .Some(island.gray(0x4a)) } else { .Some(island.gray(0x20)) }
+                        border_w: 1.0
+                        radius: 8.0
+                        pad: ui.Insets.xy(10.0, 5.0)
+                    })
+                    v.row("m-${i}", ui.Box { w: .Fill, align: .Center, style: st }) { mut v =>
+                        let t = type_style(mut v, 12.0, if chosen { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if chosen { island.BRIGHT } else { island.SECONDARY })
+                        v.text("name", island.core.ellipsize(m.name, 46), t)
+                        v.space()
+                        if chosen {
+                            let chk = type_style(mut v, 11.5, ui.FACE_SEMIBOLD, island.BRIGHT)
+                            v.text("check", "✓", chk)
+                        }
+                    }
+                    v.on_click(.SetAgentModel(m.id))
+                    v.describe_click_label(m.name)
+                }
+            }
+        }
+    }
+    if s.mac {
+        group(mut v, "shortcuts") { mut v =>
+            line(mut v, "toggle", "Open / close Agent") { mut v =>
+                let choice: u64 = match s.settings.agent_shortcut {
+                    .Off => 0
+                    .OptionJ => 1
+                    .ControlJ => 2
+                    .ShiftCommandJ => 3
+                }
+                ui.kit.segments(mut v, "pick", ["Off", "⌥J", "⌃J", "⇧⌘J"], choice, 250.0, .Dark) { i =>
+                    if i == 3 {
+                        .SetAgentShortcut(.ShiftCommandJ)
+                    } else if i == 2 {
+                        .SetAgentShortcut(.ControlJ)
+                    } else if i == 1 {
+                        .SetAgentShortcut(.OptionJ)
+                    } else {
+                        .SetAgentShortcut(.Off)
+                    }
+                }
+            }
+            line(mut v, "send", "Send to Agent") { mut v =>
+                let choice: u64 = match s.settings.agent_send_shortcut {
+                    .Off => 0
+                    .OptionShiftJ => 1
+                    .ControlShiftJ => 2
+                    .ShiftCommandL => 3
+                }
+                ui.kit.segments(mut v, "pick", ["Off", "⌥⇧J", "⌃⇧J", "⇧⌘L"], choice, 260.0, .Dark) { i =>
+                    if i == 3 {
+                        .SetAgentSendShortcut(.ShiftCommandL)
+                    } else if i == 2 {
+                        .SetAgentSendShortcut(.ControlShiftJ)
+                    } else if i == 1 {
+                        .SetAgentSendShortcut(.OptionShiftJ)
+                    } else {
+                        .SetAgentSendShortcut(.Off)
+                    }
+                }
+            }
+            line(mut v, "source", "Send source") { mut v =>
+                let choice: u64 = match s.settings.agent_send_source {
+                    .ClipboardSend => 0
+                    .ClipboardDraft => 1
+                    .SelectionSend => 2
+                }
+                ui.kit.segments(mut v, "pick", ["Clip send", "Clip draft", "Selection"], choice, 270.0, .Dark) { i =>
+                    if i == 2 {
+                        .SetAgentSendSource(.SelectionSend)
+                    } else if i == 1 {
+                        .SetAgentSendSource(.ClipboardDraft)
+                    } else {
+                        .SetAgentSendSource(.ClipboardSend)
+                    }
+                }
+            }
+        }
+    }
+    group(mut v, "safety") { mut v =>
+        line(mut v, "approval", "Tool permissions") { mut v =>
+            let choice: u64 = match s.settings.agent_approval {
+                .Ask => 0
+                .AutoDeny => 1
+                .AutoAllow => 2
+            }
+            ui.kit.segments(mut v, "pick", ["Ask", "Auto-deny", "Auto-allow"], choice, 260.0, .Dark) { i =>
+                if i == 2 {
+                    .SetAgentApproval(.AutoAllow)
+                } else if i == 1 {
+                    .SetAgentApproval(.AutoDeny)
+                } else {
+                    .SetAgentApproval(.Ask)
+                }
+            }
+        }
+        option(mut v, "thoughts", "Show thinking status", s.settings.agent_show_thoughts, .AgentShowThoughts)
+        option(mut v, "tools", "Show tool call activity", s.settings.agent_show_tools, .AgentShowTools)
+    }
+    group(mut v, "history") { mut v =>
+        option(mut v, "keep", "Keep chat history after a restart", s.settings.agent_keep_history, .AgentKeepHistory)
+        line(mut v, "clear-row", "${s.agent_history.len()} saved conversations") { mut v =>
+            button(mut v, "clear", "Clear history", .Secondary, .AgentClearHistory)
+        }
+    }
+    note(mut v, "hint", "Uses ACP over stdio. Prefix Search with '? ' or press ⌘Enter to start a new chat immediately.")
+    if s.mac { note(mut v, "selection-note", "Selection mode uses Accessibility permission if granted; otherwise falls back to clipboard.") }
+}
+
 priv fn search_page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     title(mut v, "Search")
     group(mut v, "what") { mut v =>

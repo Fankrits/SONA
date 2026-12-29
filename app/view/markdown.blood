@@ -1,0 +1,231 @@
+/// Native Markdown renderer for Agent replies using Blood's official `md` package (MIT, pure Blood).
+namespace island.view
+
+priv enum MdNode {
+    Heading { level: u64, text: str }
+    Text { text: str, bullet: str, depth: u64, quoted: bool, tight: bool }
+    Code { lang: str, text: str }
+    Rule
+    TableRow { text: str, header: bool }
+}
+
+/// Converts inline Markdown tokens into clean display text (no raw `**`, `` ` ``, `*`, `~~`).
+priv fn flatten_inline(bytes: [u8], mut inlines: md.Inlines) -> str {
+    let out = std.bytes.Bytes.new()
+    inlines.parse(bytes, |tok| {
+        match tok {
+            .Text { text } => out.push_bytes(text)
+            .Code { text } => out.push_bytes(text)
+            .Autolink { text, .. } => out.push_bytes(text)
+            .Break { kind } => {
+                if kind is .Hard { out.push_str("\n") } else { out.push_str(" ") }
+            }
+            _ => {}
+        }
+    })
+    out.into_str_lossy()
+}
+
+/// Parses a Markdown string (including incomplete streaming blocks) into flat renderable nodes.
+priv fn parse_md_nodes(src: str) -> Vec<island.view.MdNode> {
+    let nodes: Vec<island.view.MdNode> = []
+    let quote_depth: u64 = 0
+    let list_depth: u64 = 0
+    let next_order: Vec<u64> = []
+    let active_bullet: str = ""
+    let item_first_para = false
+
+    md.parse_events(src, .Gfm, |batch, mut inlines| {
+        for i in 0u64..batch.events.len {
+            match batch.events[i] {
+                .Quote { count } => quote_depth += count
+                .EndQuote { count } => {
+                    quote_depth = if quote_depth > count { quote_depth - count } else { 0 }
+                }
+                .Item { kind, position, task } => {
+                    if position is .First { .. } {
+                        list_depth += 1
+                        let start: u64 = match kind {
+                            .Bullet => 0
+                            .Ordered { start } => start
+                        }
+                        next_order.push(start)
+                    }
+                    let ord: u64 = if next_order.is_empty() { 0 } else { next_order[next_order.len() - 1] }
+                    active_bullet = match task {
+                        .Checked => "☑"
+                        .Unchecked => "☐"
+                        .None => {
+                            if ord > 0 {
+                                next_order[next_order.len() - 1] = ord + 1
+                                "${ord}."
+                            } else if list_depth > 1 {
+                                "◦"
+                            } else {
+                                "•"
+                            }
+                        }
+                    }
+                    item_first_para = true
+                }
+                .EndItem => {
+                    active_bullet = ""
+                    item_first_para = false
+                }
+                .EndList { count, .. } => {
+                    for _ in 0u64..count {
+                        if list_depth > 0 { list_depth -= 1 }
+                        if !next_order.is_empty() { let _ = (try next_order.pop()).ok() }
+                    }
+                    active_bullet = ""
+                    item_first_para = false
+                }
+                .Heading { level, text } => {
+                    let clean = flatten_inline(text.slice(batch.text), mut inlines)
+                    nodes.push(.Heading { level, text: clean })
+                }
+                .Para { text, .. } => {
+                    let clean = flatten_inline(text.slice(batch.text), mut inlines)
+                    let bullet = if item_first_para {
+                        item_first_para = false
+                        active_bullet.clone()
+                    } else {
+                        ""
+                    }
+                    nodes.push(.Text {
+                        text: clean
+                        bullet
+                        depth: list_depth
+                        quoted: quote_depth > 0
+                        tight: md.is_tight_para(batch.events, i)
+                    })
+                }
+                .Code { info, text } => {
+                    let lang = std.text.from_utf8_lossy(info.slice(batch.text)).trim().clone()
+                    let body = std.text.from_utf8_lossy(text.slice(batch.text))
+                    let trimmed = if body.ends_with("\n") { body[0..body.len() - 1].clone() } else { body }
+                    nodes.push(.Code { lang, text: trimmed })
+                }
+                .Rule => nodes.push(.Rule)
+                .Raw { text } => {
+                    let raw = std.text.from_utf8_lossy(text.slice(batch.text)).trim().clone()
+                    if !raw.is_empty() {
+                        nodes.push(.Text { text: raw, bullet: "", depth: list_depth, quoted: quote_depth > 0, tight: false })
+                    }
+                }
+                .Table { text, layout } => {
+                    let tbl = text.slice(batch.text)
+                    let hdr = std.bytes.Bytes.new()
+                    for c in layout.start..layout.end {
+                        if c > layout.start { hdr.push_str("  │  ") }
+                        let cell = batch.columns[c].cell.slice(tbl)
+                        hdr.push_str(flatten_inline(cell, mut inlines))
+                    }
+                    nodes.push(.TableRow { text: hdr.into_str_lossy(), header: true })
+                    let at: u64 = layout.body
+                    let cells: Vec<md.Span> = []
+                    while at < tbl.len {
+                        let nl = std.bytes.find_byte(tbl, at, tbl.len, 10u8)
+                        let row = tbl[at..nl]
+                        md.split_table_row(row, mut cells)
+                        let line = std.bytes.Bytes.new()
+                        for k in 0u64..cells.len() {
+                            if k > 0u64 { line.push_str("  │  ") }
+                            line.push_str(flatten_inline(cells[k].slice(row), mut inlines))
+                        }
+                        nodes.push(.TableRow { text: line.into_str_lossy(), header: false })
+                        at = if nl < tbl.len { nl + 1u64 } else { tbl.len }
+                    }
+                }
+            }
+        }
+    })
+    nodes
+}
+
+/// Renders one assistant Markdown message inside `msg-{index}` using native Blood UI controls.
+priv fn markdown_message(assets: island.Assets, mut v: ui.View<island.Msg>, index: u64, src: str) {
+    let nodes = parse_md_nodes(src)
+    v.col("msg-${index}", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+        if nodes.is_empty() {
+            let txt = type_style(mut v, 13.0, ui.FACE_REGULAR, 0xe4)
+            v.text("raw", src, txt)
+            return
+        }
+        for i in 0..nodes.len() {
+            render_md_node(assets, mut v, i, nodes[i].clone())
+        }
+    }
+}
+
+priv fn render_md_node(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64, move node: island.view.MdNode) {
+    match move node {
+        .Heading { level, text } => {
+            let size: f32 = if level <= 1 { 15.5 } else if level == 2 { 14.5 } else { 13.5 }
+            let st = type_style(mut v, size, ui.FACE_SEMIBOLD, island.BRIGHT)
+            v.text("md-${i}", text, st)
+        }
+        .Text { text, bullet, depth, quoted, .. } => {
+            let indent: f32 = if depth > 1 { (depth - 1).to_f32() * 14.0 } else { 0.0 }
+            let body_st = type_style(mut v, 13.0, ui.FACE_REGULAR, if quoted { island.SECONDARY } else { 0xe4 })
+            if quoted {
+                let bar = v.style(ui.Style { bg: .Some(island.gray(0x4a)), radius: 2.0 })
+                v.row("md-${i}", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets { left: indent, top: 1.0, right: 0.0, bottom: 1.0 } }) { mut v =>
+                    v.rect("qbar", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fill, style: bar })
+                    v.text("t", text, body_st)
+                }
+            } else if !bullet.is_empty() {
+                let b_st = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.SECONDARY)
+                let bw: f32 = if bullet.len() > 2 { 18.0 } else { 12.0 }
+                v.row("md-${i}", ui.Box { w: .Fill, gap: 6.0, align: .Start, pad: ui.Insets { left: indent, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    v.col("b-box", ui.Box { w: .Fixed { pt: bw }, align: .Center }) { mut v =>
+                        v.text("b", bullet, b_st)
+                    }
+                    v.col("t-box", ui.Box { w: .Fill }) { mut v =>
+                        v.text("t", text, body_st)
+                    }
+                }
+            } else {
+                v.col("md-${i}", ui.Box { w: .Fill, pad: ui.Insets { left: indent, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    v.text("t", text, body_st)
+                }
+            }
+        }
+        .Code { lang, text } => {
+            let card = v.style(ui.Style {
+                bg: .Some(island.gray(0x14))
+                border: .Some(island.gray(0x28))
+                border_w: 1.0
+                radius: 8.0
+                pad: ui.Insets { left: 10.0, top: 6.0, right: 8.0, bottom: 8.0 }
+            })
+            let label: str = if lang.is_empty() { "code" } else { lang }
+            v.col("md-${i}", ui.Box { w: .Fill, gap: 4.0, style: card }) { mut v =>
+                v.row("head", ui.Box { h: .Fixed { pt: 18.0 }, align: .Center }) { mut v =>
+                    let l_st = type_style(mut v, 10.0, ui.FACE_TABULAR_MONO, island.SECONDARY)
+                    v.text("lang", label, l_st)
+                    v.space()
+                    let cp = island.view.Button { side: 18.0, glyph: 11.0, ink: island.ICON_DIM }
+                    icon_button(mut v, assets, "copy", "Copy code", .Copy, cp, .AgentCopyCode(text.clone()))
+                }
+                let code_st = type_style(mut v, 11.5, ui.FACE_MONO, 0xe8)
+                v.text("body", text, code_st)
+            }
+        }
+        .Rule => {
+            let line = v.style(ui.Style { bg: .Some(island.gray(0x2c)) })
+            v.rect("md-${i}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+        }
+        .TableRow { text, header } => {
+            let bg_st = v.style(ui.Style {
+                bg: if header { .Some(island.gray(0x18)) } else { .None }
+                radius: 4.0
+                pad: ui.Insets.xy(6.0, 2.0)
+            })
+            let st = type_style(mut v, 11.0, if header { ui.FACE_SEMIBOLD } else { ui.FACE_MONO }, if header { island.BRIGHT } else { 0xd8 })
+            v.row("md-${i}", ui.Box { w: .Fill, style: bg_st }) { mut v =>
+                v.text("r", text, st)
+            }
+        }
+    }
+}

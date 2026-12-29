@@ -57,6 +57,21 @@ pub fn on_native(mut s: island.State, event: island.core.NativeEvent, now: islan
                 island.open_island(mut s)
             }
         }
+        .HotkeyAgent => {
+            if !s.settings.agent { return }
+            if s.is_agent_open() {
+                island.close_island(mut s)
+            } else {
+                s.tab = .Agent
+                s.focus_agent = true
+                island.open_island(mut s)
+            }
+        }
+        .HotkeySendToAgent => {
+            if !s.settings.agent { return }
+            let mode: u32 = if s.settings.agent_send_source == .SelectionSend { 1 } else { 0 }
+            s.actions.push(.ReadSendText(mode))
+        }
     }
 }
 
@@ -77,6 +92,19 @@ priv fn take_files(mut s: island.State, zone: island.core.DropZone, paths: Vec<s
 
 priv fn choose(mut s: island.State, item: island.core.MenuItem) {
     match item {
+        .Agent => {
+            if s.settings.agent {
+                s.tab = .Agent
+                s.focus_agent = true
+                island.open_island(mut s)
+            }
+        }
+        .SendToAgent => {
+            if s.settings.agent {
+                let mode: u32 = if s.settings.agent_send_source == .SelectionSend { 1 } else { 0 }
+                s.actions.push(.ReadSendText(mode))
+            }
+        }
         .Search => {
             if s.settings.search {
                 s.tab = .Search

@@ -11,7 +11,8 @@ pub fn draw(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) 
     let token = island.motion_token(s.settings.animation)
     let t = v.spring("open", if open { 1.0 } else { 0.0 }, token)
     let tall_t = v.spring("search-h", if s.is_searching() { 1.0 } else { 0.0 }, token)
-    let sil = island.core.morph_for(s.settings.shape, s.notch(), s.settings.corners, t, tall_t)
+    let agent_t = v.spring("agent-t", if s.is_agent_open() { 1.0 } else { 0.0 }, token)
+    let sil = island.core.morph_panel(s.settings.shape, s.notch(), s.settings.corners, t, tall_t, agent_t)
     let look = island.core.look(s.settings, assets.palette)
     let shade = unit(t)
     let black = island.core.Rgb { r: 0, g: 0, b: 0 }
@@ -87,12 +88,12 @@ priv fn body(s: island.State, assets: island.Assets, look: island.core.Look, top
     let opening = v.style(ui.Style { opacity: unit((t - 0.2) / 0.7) })
     v.stack("body", ui.Box { w: .Fixed { pt: sil.w }, h: .Fixed { pt: sil.h }, style: frame }) { mut v =>
         if t < 0.34 { collapsed(s, assets, mut v, closing) }
-        if t > 0.2 || s.focus_search { expanded(s, assets, mut v, opening) }
+        if t > 0.2 || s.focus_search || s.focus_agent { expanded(s, assets, mut v, opening) }
     }
 }
 
 priv fn expanded(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, fade: ui.StyleId) {
-    let full = island.core.opened_for(s.settings.shape, s.is_searching())
+    let full = island.core.opened_panel(s.settings.shape, s.is_searching(), s.is_agent_open())
     let side = island.core.CONTENT_INSET
     let inset = ui.Insets { left: side, top: 8.0, right: side, bottom: 14.0 }
     v.col("expanded", ui.Box { h: .Fill, align: .Center, style: fade }) { mut v =>
@@ -107,6 +108,7 @@ priv fn expanded(s: island.State, assets: island.Assets, mut v: ui.View<island.M
                     .Some(.Shelf) => shelf(s, assets, mut v)
                     .Some(.Timer) => timer(s, assets, mut v)
                     .Some(.Search) => search(s, assets, mut v)
+                    .Some(.Agent) => agent(s, assets, mut v)
                     .None => notice(s.settings.cover_shape, mut v, assets, "No tabs enabled", "Turn a feature back on in Settings")
                 }
             }

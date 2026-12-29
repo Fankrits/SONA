@@ -2,11 +2,11 @@
 namespace island
 
 @derive(Copy, Eq, Show)
-pub enum Tab { Music, Shelf, Timer, Search }
+pub enum Tab { Music, Shelf, Timer, Search, Agent }
 
 /// The pages of the settings window, in sidebar order.
 @derive(Copy, Eq, Show)
-pub enum Page { General, Island, Appearance, Media, Timer, Search, Shelf, Airdrop, About }
+pub enum Page { General, Island, Appearance, Media, Timer, Search, Agent, Shelf, Airdrop, About }
 
 /// An on or off switch, as a message names it.
 @derive(Copy, Eq, Show)
@@ -26,6 +26,11 @@ pub enum Flag {
     SearchWeb
     SearchIcons
     SearchSubtitles
+    Agent
+    AgentInSearch
+    AgentShowThoughts
+    AgentShowTools
+    AgentKeepHistory
     OpenWhenDone
     TimerSound
     Shelf
@@ -80,6 +85,27 @@ pub enum Msg {
     SetSearchEngine(island.core.SearchEngine)
     SetSearchShortcut(island.core.SearchShortcut)
     StepSearchMax(bool)
+    SetAgentPreset(island.core.AgentPreset)
+    SetAgentModel(str)
+    AgentToggleModelPicker
+    SetAgentShortcut(island.core.AgentShortcut)
+    SetAgentSendShortcut(island.core.AgentSendShortcut)
+    SetAgentSendSource(island.core.AgentSendSource)
+    SetAgentApproval(island.core.AgentApproval)
+    AgentEdit { change: ui.FieldChange }
+    AgentClear
+    AgentSend
+    AgentNewChat
+    AgentCancel
+    AgentCopyLast
+    AgentCopyCode(str)
+    AgentToggleThought(u64)
+    AgentToggleHistory
+    AgentSelectHistory(u64)
+    AgentClearHistory
+    AgentPermission { request_id: str, option_id: str }
+    AgentOpenAuth(str)
+    StartAgentFromSearch
     ResetAppearance
     /// Steps the timer preset in this slot up or down.
     StepPreset(u64, bool)
@@ -120,7 +146,29 @@ pub enum Action {
     CheckUpdates
     SetAutoUpdates(bool)
     OpenLink(island.Link)
+    CopyText(str)
+    /// Reads clipboard (0) or selected text with clipboard fallback (1) and sends/drafts to Agent.
+    ReadSendText(u32)
     Quit
+}
+
+/// Outbound ACP work queued by `update` for the event loop to deliver to `AcpBridge`.
+@derive(Eq, Show)
+pub enum AgentCmd {
+    Prompt(str)
+    NewSession
+    SetModel(str)
+    Cancel
+    Permission { request_id: str, option_id: str }
+}
+
+/// Pending `session/request_permission` prompt awaiting user approval in the Agent tab.
+@derive(Eq, Show)
+pub struct PendingPermission {
+    pub request_id: str
+    pub title: str
+    pub kind: str
+    pub options: Vec<island.core.PermissionOpt>
 }
 
 /// The reading `update` needs from the machine's clock.
@@ -175,6 +223,25 @@ pub struct State {
     pub focus_search: bool = false
     /// Last query sent to the background file search.
     pub search_last_query: str = ""
+    /// Active ACP agent chat state.
+    pub agent_field: ui.TextField = ui.TextField {}
+    pub focus_agent: bool = false
+    pub agent_settles_ns: u64 = 0
+    pub agent_current: island.core.Conversation = island.core.Conversation {}
+    pub agent_history: Vec<island.core.Conversation> = []
+    pub agent_history_open: bool = false
+    pub agent_model_picker_open: bool = false
+    pub agent_models: Vec<island.core.AcpModel> = []
+    pub agent_busy: bool = false
+    pub agent_ready: bool = false
+    pub agent_name: str = ""
+    pub agent_status: str = ""
+    pub agent_error: str = ""
+    pub agent_auth_url: str = ""
+    pub agent_thought: str = ""
+    pub agent_open_thoughts: Vec<u64> = []
+    pub agent_permission: Option<island.PendingPermission> = .None
+    pub agent_outbox: Vec<island.AgentCmd> = []
     pub actions: Vec<island.Action> = []
 }
 
@@ -183,14 +250,54 @@ pub fn search_input_id() -> ui.Id {
     ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("search-tab").child("bar").child("input-wrap").child("query")
 }
 
+/// The UI id of the Agent composer field for programmatic focus.
+pub fn agent_input_id() -> ui.Id {
+    ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("agent-tab").child("composer").child("input-wrap").child("prompt")
+}
+
 /// True while the search tab is the active tab in the expanded island.
 pub fn State.is_searching(s: island.State) -> bool {
     s.presence.open && s.shown_tab() == .Some(.Search) && s.drag is .None
 }
 
+/// True while the agent chat tab is the active tab in the expanded island.
+pub fn State.is_agent_open(s: island.State) -> bool {
+    s.presence.open && s.shown_tab() == .Some(.Agent) && s.drag is .None
+}
+
+/// True when the overlay panel should accept keyboard input (Search or Agent tab).
+pub fn State.wants_key_focus(s: island.State) -> bool {
+    s.is_searching() || s.is_agent_open()
+}
+
 /// True while the window needs extra vertical room for the search panel or its closing spring.
 pub fn State.search_room(s: island.State) -> bool {
     s.is_searching() || s.now.mono_ns < s.search_settles_ns
+}
+
+/// True while the window needs extra width/height for the Agent panel or its closing spring.
+pub fn State.agent_room(s: island.State) -> bool {
+    s.is_agent_open() || s.now.mono_ns < s.agent_settles_ns
+}
+
+/// Numeric code passed to `Desktop.set_agent_hotkey`.
+pub fn agent_hotkey_code(shortcut: island.core.AgentShortcut) -> u32 {
+    match shortcut {
+        .Off => 0
+        .OptionJ => 1
+        .ControlJ => 2
+        .ShiftCommandJ => 3
+    }
+}
+
+/// Numeric code passed to `Desktop.set_send_hotkey`.
+pub fn send_hotkey_code(shortcut: island.core.AgentSendShortcut) -> u32 {
+    match shortcut {
+        .Off => 0
+        .OptionShiftJ => 1
+        .ControlShiftJ => 2
+        .ShiftCommandL => 3
+    }
 }
 
 /// Recomputes `search_results` from the current query, apps, and files.
@@ -273,11 +380,13 @@ pub fn State.shown_tab(s: island.State) -> Option<island.Tab> {
     let shelf = s.zones().shelf
     let timer = s.settings.timer
     let search = s.settings.search
+    let agent = s.settings.agent
     match s.tab {
         .Music if music => .Some(.Music)
         .Shelf if shelf => .Some(.Shelf)
         .Timer if timer => .Some(.Timer)
         .Search if search => .Some(.Search)
+        .Agent if agent => .Some(.Agent)
         _ => if music {
             .Some(.Music)
         } else if shelf {
@@ -286,6 +395,8 @@ pub fn State.shown_tab(s: island.State) -> Option<island.Tab> {
             .Some(.Timer)
         } else if search {
             .Some(.Search)
+        } else if agent {
+            .Some(.Agent)
         } else {
             .None
         }
@@ -334,13 +445,17 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .Hover(inside) => island.hover(mut s, inside)
         .Select(tab) => {
             let was_search = s.tab == .Search
+            let was_agent = s.tab == .Agent
             s.tab = tab
-            if was_search && tab != .Search {
-                s.search_settles_ns = now.mono_ns + island.close_ns(island.motion_token(s.settings.animation))
-            }
+            let settle = now.mono_ns + island.close_ns(island.motion_token(s.settings.animation))
+            if was_search && tab != .Search { s.search_settles_ns = settle }
+            if was_agent && tab != .Agent { s.agent_settles_ns = settle }
             if tab == .Search {
                 s.focus_search = true
                 s.refresh_search()
+            }
+            if tab == .Agent {
+                s.focus_agent = true
             }
         }
         .StartTimer(seconds) => s.timer.start(seconds, now.mono_ns)
@@ -376,6 +491,106 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             s.refresh_search()
         }
         .SetSearchShortcut(shortcut) => s.settings.search_shortcut = shortcut
+        .SetAgentPreset(preset) => {
+            s.settings.agent_preset = preset
+            s.settings.agent_model = ""
+            s.agent_models = []
+            s.agent_model_picker_open = false
+            s.agent_ready = false
+            s.agent_error = ""
+            s.agent_auth_url = ""
+        }
+        .SetAgentModel(model_id) => {
+            s.settings.agent_model = model_id.clone()
+            s.agent_model_picker_open = false
+            if !model_id.is_empty() {
+                s.agent_outbox.push(.SetModel(model_id.clone()))
+            }
+        }
+        .AgentToggleModelPicker => {
+            s.agent_model_picker_open = !s.agent_model_picker_open
+            if s.agent_model_picker_open { s.agent_history_open = false }
+        }
+        .SetAgentShortcut(shortcut) => s.settings.agent_shortcut = shortcut
+        .SetAgentSendShortcut(shortcut) => s.settings.agent_send_shortcut = shortcut
+        .SetAgentSendSource(source) => s.settings.agent_send_source = source
+        .SetAgentApproval(approval) => s.settings.agent_approval = approval
+        .AgentEdit { change } => {
+            let _ = s.agent_field.apply_change(change)
+        }
+        .AgentClear => s.agent_field.set("")
+        .AgentSend => {
+            let prompt = s.agent_field.value.trim().clone()
+            if !prompt.is_empty() {
+                s.agent_field.set("")
+                island.send_agent_prompt(mut s, prompt, false)
+            }
+        }
+        .AgentNewChat => island.start_new_agent_chat(mut s)
+        .AgentCancel => {
+            if s.agent_busy {
+                s.agent_outbox.push(.Cancel)
+                s.agent_status = "Cancelling…"
+            }
+        }
+        .AgentCopyLast => {
+            let last = island.last_assistant_text(s.agent_current)
+            if !last.is_empty() { s.actions.push(.CopyText(last)) }
+        }
+        .AgentCopyCode(code) => {
+            if !code.is_empty() { s.actions.push(.CopyText(code.clone())) }
+        }
+        .AgentToggleThought(index) => {
+            if s.agent_open_thoughts.contains(index) {
+                let next: Vec<u64> = []
+                for i in 0..s.agent_open_thoughts.len() {
+                    if s.agent_open_thoughts[i] != index { next.push(s.agent_open_thoughts[i]) }
+                }
+                s.agent_open_thoughts = next
+            } else {
+                s.agent_open_thoughts.push(index)
+            }
+        }
+        .AgentToggleHistory => s.agent_history_open = !s.agent_history_open
+        .AgentSelectHistory(index) => {
+            if index < s.agent_history.len() {
+                island.archive_current_chat(mut s)
+                s.agent_current = s.agent_history[index].clone()
+                s.agent_history_open = false
+                s.agent_open_thoughts = []
+                s.agent_error = ""
+                s.agent_auth_url = ""
+                s.focus_agent = true
+            }
+        }
+        .AgentClearHistory => {
+            s.agent_history = []
+            s.agent_history_open = false
+        }
+        .AgentPermission { request_id, option_id } => {
+            s.agent_permission = .None
+            s.agent_outbox.push(.Permission { request_id: request_id.clone(), option_id: option_id.clone() })
+        }
+        .AgentOpenAuth(url) => s.actions.push(.OpenFile(url.clone()))
+        .StartAgentFromSearch => {
+            let raw = s.search_field.value.trim().clone()
+            let prompt = if raw.starts_with("? ") && raw.len() > 2 {
+                raw[2..raw.len()].trim().clone()
+            } else {
+                raw
+            }
+            if !prompt.is_empty() && s.settings.agent {
+                s.search_field.set("")
+                s.search_files = []
+                s.search_results = []
+                s.search_selected = 0
+                s.search_last_query = ""
+                island.send_agent_prompt(mut s, prompt, true)
+                s.tab = .Agent
+                s.focus_agent = true
+                island.open_island(mut s)
+            }
+        }
         .StepSearchMax(up) => {
             let cur = s.settings.search_max
             s.settings.search_max = if up {
@@ -481,10 +696,213 @@ fn open_island(mut s: island.State) {
 
 fn close_island(mut s: island.State) {
     s.opens_ns = .None
-    if s.tab == .Search {
-        s.search_settles_ns = s.now.mono_ns + island.close_ns(island.motion_token(s.settings.animation))
-    }
+    let settle = s.now.mono_ns + island.close_ns(island.motion_token(s.settings.animation))
+    if s.tab == .Search { s.search_settles_ns = settle }
+    if s.tab == .Agent { s.agent_settles_ns = settle }
     s.presence.set(false, s.now.mono_ns, island.close_ns(island.motion_token(s.settings.animation)))
+}
+
+/// Saves the active conversation into `agent_history` if it has any messages.
+pub fn archive_current_chat(mut s: island.State) {
+    if s.agent_current.messages.is_empty() { return }
+    let conv = s.agent_current.clone()
+    let kept: Vec<island.core.Conversation> = [conv.clone()]
+    for i in 0..s.agent_history.len() {
+        if kept.len() >= 20 { break }
+        let existing = s.agent_history[i].clone()
+        if existing.id != conv.id || existing.id.is_empty() {
+            kept.push(existing)
+        }
+    }
+    s.agent_history = kept
+}
+
+/// Starts a fresh conversation in the Agent tab.
+pub fn start_new_agent_chat(mut s: island.State) {
+    if s.agent_busy { s.agent_outbox.push(.Cancel) }
+    island.archive_current_chat(mut s)
+    s.agent_current = island.core.Conversation { id: "c-${s.now.mono_ns}" }
+    s.agent_busy = false
+    s.agent_thought = ""
+    s.agent_open_thoughts = []
+    s.agent_error = ""
+    s.agent_auth_url = ""
+    s.agent_permission = .None
+    s.agent_history_open = false
+    s.agent_outbox.push(.NewSession)
+    s.focus_agent = true
+}
+
+/// Appends a user message and queues the prompt for the ACP bridge.
+pub fn send_agent_prompt(mut s: island.State, prompt: str, new_session: bool) {
+    if new_session || s.agent_current.messages.is_empty() {
+        if new_session {
+            island.archive_current_chat(mut s)
+            s.agent_current = island.core.Conversation { id: "c-${s.now.mono_ns}", title: island.core.ellipsize(prompt, 36) }
+            s.agent_outbox.push(.NewSession)
+        } else if s.agent_current.title.is_empty() {
+            s.agent_current.id = "c-${s.now.mono_ns}"
+            s.agent_current.title = island.core.ellipsize(prompt, 36)
+        }
+    }
+    s.agent_history_open = false
+    s.agent_error = ""
+    s.agent_auth_url = ""
+    s.agent_thought = ""
+    s.agent_permission = .None
+    s.agent_busy = true
+    s.agent_status = "Thinking…"
+    s.agent_current.messages.push(island.core.ChatMessage { role: .User, text: prompt.clone() })
+    s.agent_outbox.push(.Prompt(prompt.clone()))
+}
+
+/// Builds a compact context prefix from recent turns when continuing a restored chat on a fresh ACP session.
+pub fn build_memory_prompt(conv: island.core.Conversation, prompt: str) -> str {
+    let msgs = conv.messages
+    // Only inject context if there are prior turns besides the brand-new trailing user prompt.
+    if msgs.len() <= 1 { return prompt.clone() }
+    let start: u64 = if msgs.len() > 9 { msgs.len() - 9 } else { 0 }
+    let buf = std.bytes.Bytes.new()
+    buf.push_str("Previous conversation context (continue naturally):\n")
+    for i in start..msgs.len() - 1 {
+        let m = msgs[i].clone()
+        if m.role == .User {
+            buf.push_str("User: ")
+            buf.push_str(island.core.ellipsize(m.text, 400))
+            buf.push_str("\n")
+        } else if m.role == .Assistant {
+            buf.push_str("Assistant: ")
+            buf.push_str(island.core.ellipsize(m.text, 600))
+            buf.push_str("\n")
+        }
+    }
+    buf.push_str("\nUser: ")
+    buf.push_str(prompt)
+    buf.into_str_lossy()
+}
+
+/// Returns the most recent assistant message text for copying.
+pub fn last_assistant_text(conv: island.core.Conversation) -> str {
+    let i = conv.messages.len()
+    while i > 0 {
+        i -= 1
+        if conv.messages[i].role == .Assistant && !conv.messages[i].text.is_empty() {
+            return conv.messages[i].text.clone()
+        }
+    }
+    ""
+}
+
+/// Returns the display label of the currently selected model (or `"Model"` when unknown).
+pub fn active_model_label(s: island.State) -> str {
+    let want = s.settings.agent_model
+    if !want.is_empty() {
+        for i in 0..s.agent_models.len() {
+            if s.agent_models[i].id == want { return s.agent_models[i].name.clone() }
+        }
+        return want.clone()
+    }
+    if !s.agent_models.is_empty() { return s.agent_models[0].name.clone() }
+    "Default"
+}
+
+/// Applies one decoded ACP event to the app state.
+pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
+    match move event {
+        .Initialized { agent_name, .. } => {
+            s.agent_ready = true
+            if !agent_name.is_empty() { s.agent_name = agent_name }
+            s.agent_status = ""
+        }
+        .SessionReady { session_id, models, current_model } => {
+            s.agent_current.session_id = session_id
+            if !models.is_empty() { s.agent_models = models }
+            if !s.settings.agent_model.is_empty() && s.settings.agent_model != current_model {
+                s.agent_outbox.push(.SetModel(s.settings.agent_model.clone()))
+            } else if s.settings.agent_model.is_empty() && !current_model.is_empty() {
+                s.settings.agent_model = current_model
+            }
+            s.agent_status = ""
+        }
+        .MessageChunk { text, .. } => {
+            s.agent_busy = true
+            s.agent_status = "Responding…"
+            let n = s.agent_current.messages.len()
+            if n > 0 && s.agent_current.messages[n - 1].role == .Assistant {
+                let updated = s.agent_current.messages[n - 1].text.clone()
+                updated.push(text)
+                s.agent_current.messages[n - 1].text = updated
+            } else {
+                s.agent_current.messages.push(island.core.ChatMessage { role: .Assistant, text })
+            }
+        }
+        .ThoughtChunk { text } => {
+            s.agent_busy = true
+            s.agent_status = "Thinking…"
+            s.agent_thought = island.core.ellipsize(text.replace("\n", " ").trim(), 80)
+            if !s.settings.agent_show_thoughts { return }
+            let n = s.agent_current.messages.len()
+            if n > 0 && s.agent_current.messages[n - 1].role == .Thought {
+                let updated = s.agent_current.messages[n - 1].text.clone()
+                updated.push(text)
+                s.agent_current.messages[n - 1].text = updated
+            } else {
+                s.agent_current.messages.push(island.core.ChatMessage { role: .Thought, text })
+            }
+        }
+        .ToolUpdated { id, title, kind, status } => {
+            if !s.settings.agent_show_tools { return }
+            let label = if title.is_empty() { kind.clone() } else { title.clone() }
+            let meta = if status.is_empty() { kind } else { status }
+            if !id.is_empty() {
+                for i in 0..s.agent_current.messages.len() {
+                    if s.agent_current.messages[i].role == .Tool && s.agent_current.messages[i].id == id {
+                        if !title.is_empty() { s.agent_current.messages[i].text = label }
+                        s.agent_current.messages[i].meta = meta
+                        return
+                    }
+                }
+            }
+            s.agent_current.messages.push(island.core.ChatMessage { role: .Tool, text: label, meta, id })
+        }
+        .SessionTitle { title } => {
+            if !title.is_empty() { s.agent_current.title = island.core.ellipsize(title, 40) }
+        }
+        .TurnDone { .. } => {
+            s.agent_busy = false
+            s.agent_thought = ""
+            s.agent_status = ""
+            s.agent_permission = .None
+            if s.settings.agent_keep_history { island.archive_current_chat(mut s) }
+        }
+        .PermissionAsked { request_id, title, kind, options } => {
+            match s.settings.agent_approval {
+                .AutoAllow => {
+                    let chosen = island.core.pick_permission_option(options, true)
+                    s.agent_outbox.push(.Permission { request_id, option_id: chosen })
+                }
+                .AutoDeny => {
+                    let chosen = island.core.pick_permission_option(options, false)
+                    s.agent_outbox.push(.Permission { request_id, option_id: chosen })
+                }
+                .Ask => {
+                    s.agent_status = "Waiting for approval"
+                    s.agent_permission = .Some(island.PendingPermission { request_id, title, kind, options })
+                }
+            }
+        }
+        .AuthRequired { url, message } => {
+            s.agent_busy = false
+            s.agent_auth_url = url
+            s.agent_error = message
+            s.agent_status = "Sign in required"
+        }
+        .RpcError { message } => {
+            s.agent_busy = false
+            s.agent_error = message
+            s.agent_status = "Error"
+        }
+    }
 }
 
 priv fn reset_appearance(mut s: island.State) {
@@ -547,6 +965,11 @@ priv fn toggle(mut s: island.State, flag: island.Flag) {
         }
         .SearchIcons => s.settings.search_icons = !s.settings.search_icons
         .SearchSubtitles => s.settings.search_subtitles = !s.settings.search_subtitles
+        .Agent => s.settings.agent = !s.settings.agent
+        .AgentInSearch => s.settings.agent_in_search = !s.settings.agent_in_search
+        .AgentShowThoughts => s.settings.agent_show_thoughts = !s.settings.agent_show_thoughts
+        .AgentShowTools => s.settings.agent_show_tools = !s.settings.agent_show_tools
+        .AgentKeepHistory => s.settings.agent_keep_history = !s.settings.agent_keep_history
         .OpenWhenDone => s.settings.open_when_done = !s.settings.open_when_done
         .TimerSound => s.settings.timer_sound = !s.settings.timer_sound
         .Shelf => s.settings.shelf = !s.settings.shelf

@@ -38,12 +38,13 @@ priv fn screen_of(d: ui.DisplayMetrics) -> island.core.Screen {
 
 /// An overlay window: no frame, above menu bars and other windows, never taking focus.
 priv fn window_spec(s: island.State, screen: Option<island.core.Screen>) -> ui.app.WindowSpec {
-    let size = island.core.extent_for(
+    let size = island.core.extent_panel(
         s.settings.shape,
         s.notch(),
         s.settings.corners,
         s.presence.needs_room(s.now.mono_ns),
         s.search_room(),
+        s.agent_room(),
     )
     let origin: Option<ui.app.Point> = match screen {
         .Some(sc) => {
@@ -87,7 +88,7 @@ priv fn take_events(mut state: island.State, mut buffer: Vec<u8>, mut stale_thum
 }
 
 /// Does what `update` queued. True when the app should quit.
-priv fn perform(mut state: island.State, settings_file: Option<str>) -> bool needs { island.Desktop } {
+priv fn perform(mut state: island.State, settings_file: Option<str>, mut pending_copies: Vec<str>) -> bool needs { island.Desktop } {
     let quit = false
     for action in std.mem.take(mut state.actions) {
         match action {
@@ -110,6 +111,25 @@ priv fn perform(mut state: island.State, settings_file: Option<str>) -> bool nee
                     .SettingsFolder => island.folder_of(settings_file ?? "")
                 }
                 island.Desktop.open_target(std.bytes.of_str(target).view_of())
+            }
+            .CopyText(text) => pending_copies.push(text.clone())
+            .ReadSendText(mode) => {
+                let buf: Vec<u8> = []
+                buf.resize_u8(65536, 0u8)
+                let len = island.Desktop.read_text_input(mode, mut buf.view_of_mut())
+                if len > 0 {
+                    let text = std.text.from_utf8_lossy(buf.view_range(0, len)).trim().clone()
+                    if !text.is_empty() {
+                        if state.settings.agent_send_source == .ClipboardDraft {
+                            state.agent_field.set(text)
+                        } else {
+                            island.send_agent_prompt(mut state, text, false)
+                        }
+                        state.tab = .Agent
+                        state.focus_agent = true
+                        island.open_island(mut state)
+                    }
+                }
             }
             .Quit => quit = true
         }
@@ -162,22 +182,33 @@ priv fn sync_media(mut state: island.State, mut bridge: island.media.Bridge, mut
     if bridge.poll() is .Some(track) { island.report(mut state, track, std.perf.now_ns()) }
 }
 
-priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch, path: Option<str>) -> u8
-    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, island.Pin, island.Desktop } {
+priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch, mut acp: island.AcpBridge, path: Option<str>) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, island.Pin, island.Desktop } {
     let runner = ui.app.Runner.open<island.Win, island.Msg>()
     defer runner.close()
     let settings = match path {
         .Some(p) => island.load_settings(p)
         .None => island.core.Settings {}
     }
-    let saved = settings
+    let saved = settings.clone()
     let mac = std.os.target() is .MacOs
     let state = island.State { now: island.read_now(), settings, mac, search_apps: island.scan_apps() }
     let kept: Vec<str> = []
+    let kept_agent: Vec<island.core.Conversation> = []
+    let pending_copies: Vec<str> = []
+    let pending_prompt: str = ""
     let drops: str = ""
     if path is .Some(p) {
         kept = island.open_shelf(mut state, p)
         drops = island.drops_dir(p)
+        if state.settings.agent_keep_history {
+            let loaded = island.load_agent_history(island.agent_history_path(p))
+            kept_agent = loaded.clone()
+            state.agent_history = loaded.clone()
+            if !loaded.is_empty() {
+                state.agent_current = loaded[0].clone()
+            }
+        }
     }
     // A pipe that gets a byte for each event the system side has waiting, or -1.
     let wake = island.Desktop.start(std.bytes.of_str(drops).view_of())
@@ -210,8 +241,11 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             // Shrink the window as soon as the closing morph has landed.
             if s.now.mono_ns < s.presence.settles_ns { sh.at("settle", s.presence.settles_ns, .Tick) }
             if s.now.mono_ns < s.search_settles_ns { sh.at("search-settle", s.search_settles_ns, .Tick) }
+            if s.now.mono_ns < s.agent_settles_ns { sh.at("agent-settle", s.agent_settles_ns, .Tick) }
             if s.focus_search && s.is_searching() { sh.at("focus-search", s.now.mono_ns, .Tick) }
+            if s.focus_agent && s.is_agent_open() { sh.at("focus-agent", s.now.mono_ns, .Tick) }
             if s.opens_ns is .Some(at) { sh.at("open", at, .Tick) }
+            if s.agent_busy { sh.every("agent-stream", std.time.millis(FRAME_MS), .Tick) }
             if s.media.playback == .Playing && s.settings.music && s.settings.equalizer {
                 sh.every("equalizer", std.time.millis(FRAME_MS), .Frame)
             }
@@ -230,15 +264,82 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                 s.focus_search = false
                 cmds.focus(island.search_input_id())
             }
+            if s.focus_agent && s.is_agent_open() {
+                s.focus_agent = false
+                cmds.focus(island.agent_input_id())
+            }
         },
     ) {
         // Changes made here, outside `update`, need the windows drawn again.
         let redraw = island.take_events(mut state, mut buffer, mut stale_thumbs)
         let login = state.login
         let updates = state.updates
-        if island.perform(mut state, path) { quit = true }
+        if island.perform(mut state, path, mut pending_copies) { quit = true }
         if login != state.login || updates != state.updates { redraw = true }
         island.sync_media(mut state, mut bridge, mut told)
+        let cwd: str = if !state.settings.agent_cwd.is_empty() {
+            state.settings.agent_cwd.clone()
+        } else {
+            std.sys.Env.var_non_empty("HOME") ?? "."
+        }
+        let outbox = std.mem.take(mut state.agent_outbox)
+        let acp_preset = state.settings.agent_preset
+        let acp_command = state.settings.agent_command.clone()
+        let acp_args = state.settings.agent_args.clone()
+        for acp_cmd in outbox {
+            match acp_cmd.clone() {
+                .NewSession => {
+                    if !acp.is_running() {
+                        if acp.ensure_started(acp_preset, acp_command, acp_args, cwd).is_err() {
+                            state.agent_busy = false
+                            state.agent_error = "Could not start ${island.preset_name(acp_preset)}"
+                            redraw = true
+                        }
+                    } else if acp.ready {
+                        acp.request_new_session(cwd)
+                    }
+                }
+                .Prompt(text) => {
+                    let was_running = acp.is_running() && !acp.session_id.is_empty()
+                    let wire_text = if was_running {
+                        text
+                    } else {
+                        island.build_memory_prompt(state.agent_current, text)
+                    }
+                    let started = acp.ensure_started(acp_preset, acp_command, acp_args, cwd)
+                    match started {
+                        .Err(err) => {
+                            state.agent_busy = false
+                            state.agent_error = err
+                            state.agent_status = "Unavailable"
+                            redraw = true
+                        }
+                        .Ok(()) => {
+                            if !acp.ready || acp.session_id.is_empty() {
+                                pending_prompt = wire_text
+                            } else {
+                                acp.send_prompt(wire_text)
+                            }
+                        }
+                    }
+                }
+                .Cancel => acp.send_cancel()
+                .SetModel(model_id) => acp.set_model(model_id)
+                .Permission { request_id, option_id } => acp.send_permission_reply(request_id, option_id)
+            }
+        }
+        for ev in acp.poll() {
+            let need_session = ev is .Initialized { .. }
+            let got_session = ev is .SessionReady { .. }
+            island.apply_acp_event(mut state, ev.clone())
+            if need_session { acp.request_new_session(cwd) }
+            if got_session && !pending_prompt.is_empty() {
+                let text = pending_prompt.clone()
+                pending_prompt = ""
+                acp.send_prompt(text)
+            }
+            redraw = true
+        }
         let query = state.search_field.value.trim().clone()
         if state.settings.search_files_on {
             if query != state.search_last_query {
@@ -297,8 +398,13 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             // The window exists by now, so it can be given file drops.
             let zones = state.zones()
             island.Desktop.accept_drops(if zones.shelf || zones.airdrop { 1 } else { 0 })
-            island.Desktop.set_key_window(if state.is_searching() { 1 } else { 0 })
+            island.Desktop.set_key_window(if state.wants_key_focus() { 1 } else { 0 })
             island.Desktop.set_search_hotkey(if state.settings.search { island.search_hotkey_code(state.settings.search_shortcut) } else { 0 })
+            island.Desktop.set_agent_hotkey(if state.settings.agent { island.agent_hotkey_code(state.settings.agent_shortcut) } else { 0 })
+            island.Desktop.set_send_hotkey(if state.settings.agent { island.send_hotkey_code(state.settings.agent_send_shortcut) } else { 0 })
+            for clip in std.mem.take(mut pending_copies) {
+                let _ = w.clipboard_write(clip)
+            }
             if state.mac && state.settings.dock_icon != dock {
                 dock = state.settings.dock_icon
                 let _ = w.set_dock_icon_visible(dock)
@@ -337,7 +443,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                     std.sys.Stdio.eprintln("blood-island: could not save the settings")
                     retry_ns = state.now.mono_ns + LOOK_NS
                 } else {
-                    saved = state.settings
+                    saved = state.settings.clone()
                 }
             }
             let shelved: Vec<str> = if state.settings.keep_shelf { state.shelf.files.clone() } else { [] }
@@ -349,7 +455,19 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                     kept = shelved
                 }
             }
+            if state.settings.agent_keep_history && state.agent_history != kept_agent {
+                if (try island.save_agent_history(island.agent_history_path(p), state.agent_history)).is_err() {
+                    std.sys.Stdio.eprintln("blood-island: could not save agent history")
+                    retry_ns = state.now.mono_ns + LOOK_NS
+                } else {
+                    kept_agent = state.agent_history.clone()
+                }
+            }
         }
+    }
+    if path is .Some(p) && state.settings.agent_keep_history {
+        island.archive_current_chat(mut state)
+        let _ = try island.save_agent_history(island.agent_history_path(p), state.agent_history)
     }
     if runner.open_error_count() > 0 { 2 } else { 0 }
 }
@@ -362,7 +480,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let path = island.settings_path()
         let bridge = island.media.Bridge.start()?
         let file_search = island.FileSearch.new()
-        let code = island.run(mut bridge, mut file_search, path)
+        let acp = island.AcpBridge.new()
+        let code = island.run(mut bridge, mut file_search, mut acp, path)
+        acp.close()
         file_search.stop()
         bridge.stop()
         code
