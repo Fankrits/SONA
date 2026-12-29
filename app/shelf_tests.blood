@@ -47,3 +47,108 @@ test "moving a pressed tile starts a drag out, a still release opens it" {
     feed(mut w, mut s, assets, .Move { x: x + 20.0, y })
     assert s.actions.len() == 2 && s.actions[1] == .DragOut("/tmp/b.png")
 }
+
+test "dragging files over the closed island opens it, and leaving closes it" {
+    let s = State { mac: true }
+    on_native(mut s, .DragOver(0.0), Now { mono_ns: SEC })
+    assert s.presence.open && s.drag == .Some(0.0)
+    update(mut s, .Hover(false), Now { mono_ns: SEC })
+    assert s.presence.open
+    on_native(mut s, .DragLeave, Now { mono_ns: 2 * SEC })
+    assert !s.presence.open && s.drag is .None
+}
+
+test "files dropped on the shelf side are kept, on the AirDrop side sent" {
+    let s = State { mac: true }
+    on_native(mut s, .DragOver(-100.0), Now {})
+    on_native(mut s, .Drop(-100.0, ["/tmp/a"]), Now {})
+    assert s.shelf.files.len() == 1 && s.tab == .Shelf && s.actions.is_empty()
+    on_native(mut s, .Drop(150.0, ["/tmp/b"]), Now {})
+    assert s.shelf.files.len() == 1
+    assert s.actions.len() == 1 && s.actions[0] == .Airdrop(["/tmp/b"])
+    s.settings.keep_airdropped = true
+    on_native(mut s, .Drop(150.0, ["/tmp/c"]), Now {})
+    assert s.shelf.files.len() == 2 && s.shelf.files[0] == "/tmp/c"
+}
+
+test "promised files join the shelf later without opening a closed island" {
+    let s = State { mac: true }
+    on_native(mut s, .DragOver(-100.0), Now {})
+    on_native(mut s, .Drop(-100.0, []), Now {})
+    assert s.drag is .None && s.shelf.files.is_empty()
+    update(mut s, .Hover(false), Now { mono_ns: SEC })
+    on_native(mut s, .Promised(-100.0, ["/tmp/photo.jpg"]), Now { mono_ns: 2 * SEC })
+    assert s.shelf.files.len() == 1 && s.tab == .Shelf && !s.presence.open
+    on_native(mut s, .Promised(150.0, ["/tmp/mail.eml"]), Now {})
+    assert s.actions.len() == 1 && s.actions[0] == .Airdrop(["/tmp/mail.eml"])
+}
+
+test "drops do nothing when the shelf and AirDrop are off, or off macOS" {
+    let s = State {}
+    on_native(mut s, .DragOver(0.0), Now {})
+    on_native(mut s, .Drop(0.0, ["/tmp/a"]), Now {})
+    assert !s.presence.open && s.shelf.files.is_empty()
+}
+
+test "a file dragged off the shelf goes only when asked and taken" {
+    let s = mac_state(.Shelf)
+    with_files(mut s)
+    update(mut s, .ShelfDrag(0), Now {})
+    update(mut s, .ShelfDrag(0), Now {})
+    assert s.actions.len() == 1 && s.actions[0] == .DragOut("/tmp/a.txt")
+    update(mut s, .Hover(false), Now {})
+    assert s.presence.open
+    on_native(mut s, .DragEnd(true), Now {})
+    assert s.dragging_out is .None && s.shelf.files.len() == 2
+    s.settings.remove_dragged = true
+    update(mut s, .ShelfDrag(0), Now {})
+    on_native(mut s, .DragEnd(false), Now {})
+    assert s.shelf.files.len() == 2
+    update(mut s, .ShelfDrag(0), Now {})
+    // Files added meanwhile move the dragged one down; it is still the one taken off.
+    s.shelf.add(["/tmp/new"])
+    on_native(mut s, .DragEnd(true), Now {})
+    assert s.shelf.files == ["/tmp/new", "/tmp/b.png"]
+    // The pointer left during the drag, so the island closed when it ended.
+    assert !s.presence.open
+}
+
+test "the menu bar item's entries do what they say" {
+    let s = State { mac: true }
+    with_files(mut s)
+    on_native(mut s, .Menu(.Shelf), Now {})
+    assert s.presence.open && s.tab == .Shelf
+    on_native(mut s, .Menu(.AirdropFiles), Now {})
+    on_native(mut s, .Menu(.ClearShelf), Now {})
+    on_native(mut s, .Menu(.About), Now {})
+    assert s.actions[0] == .Pick(.AirDrop) && s.shelf.files.is_empty()
+    assert s.settings_open && s.page == .About && s.focus_settings
+    on_native(mut s, .Menu(.Quit), Now {})
+    assert s.actions[1] == .Quit
+}
+
+test "the menu bar item offers what is switched on" {
+    let s = State { mac: true }
+    assert s.menu_flags() == 7
+    with_files(mut s)
+    s.updates = .Manual
+    assert s.menu_flags() == 31
+    s.settings.shelf = false
+    assert s.menu_flags() == 29
+    s.settings.menu_bar = false
+    s.mac = false
+    assert s.menu_flags() == 24
+}
+
+test "while files are dragged over, the island shows the two zones" {
+    let s = mac_state(.Music)
+    s.drag = .Some(-50.0)
+    let zones = in_content("zones")
+    let shelf = rect_in(s, OPEN_W, OPEN_H, zones.child("shelf"))
+    let airdrop = rect_in(s, OPEN_W, OPEN_H, zones.child("airdrop"))
+    assert airdrop.w == island.core.AIRDROP_W && shelf.x < airdrop.x
+    // The drawn gap between the zones is where a drop changes zone.
+    let middle = (shelf.x + shelf.w + airdrop.x) / 2.0 - OPEN_W / 2.0
+    assert island.core.drop_zone(middle - 1.0, s.zones()) == .Some(.Shelf)
+    assert island.core.drop_zone(middle + 1.0, s.zones()) == .Some(.AirDrop)
+}

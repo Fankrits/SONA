@@ -76,6 +76,8 @@ pub enum Msg {
     Pick(island.core.DropZone)
     CheckUpdates
     Open(island.Link)
+    /// The system side has events waiting.
+    Native
     Quit
 }
 
@@ -91,6 +93,7 @@ pub enum Action {
     CheckUpdates
     SetAutoUpdates(bool)
     OpenLink(island.Link)
+    Quit
 }
 
 /// The reading `update` needs from the machine's clock.
@@ -121,6 +124,8 @@ pub struct State {
     pub hovering: bool = false
     /// When a hover still waiting out its delay opens the island.
     pub opens_ns: Option<u64> = .None
+    /// Files are being dragged over the island, this many points right of its center.
+    pub drag: Option<f32> = .None
     /// The shelf file being dragged somewhere else.
     pub dragging_out: Option<str> = .None
     pub settings_open: bool = false
@@ -142,6 +147,37 @@ pub fn State.notch(s: island.State) -> island.core.Cutout {
 /// Which drop zones a drag over the island can use.
 pub fn State.zones(s: island.State) -> island.core.Zones {
     island.core.Zones { shelf: s.mac && s.settings.shelf, airdrop: s.mac && s.settings.airdrop }
+}
+
+/// What the menu bar item should offer, as the bits native/desktop_mac.m reads.
+pub fn State.menu_flags(s: island.State) -> u32 {
+    let zones = s.zones()
+    let flags: u32 = 0
+    if s.settings.menu_bar { flags += 1 }
+    if zones.shelf { flags += 2 }
+    if zones.airdrop { flags += 4 }
+    if !s.shelf.files.is_empty() { flags += 8 }
+    if !(s.updates is .Unavailable) { flags += 16 }
+    flags
+}
+
+/// The login item's state as `Desktop.login_status` numbers it.
+pub fn login_item(status: i32) -> island.LoginItem {
+    match status {
+        0 => .Off
+        1 => .On
+        2 => .NeedsApproval
+        _ => .Unavailable
+    }
+}
+
+/// The updater's state as `Desktop.updater_status` numbers it.
+pub fn updates_of(status: i32) -> island.Updates {
+    match status {
+        0 => .Manual
+        1 => .Automatic
+        _ => .Unavailable
+    }
 }
 
 /// The tab to show: the chosen one, unless its feature has been switched off.
@@ -224,6 +260,8 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .Pick(zone) => s.actions.push(.Pick(zone))
         .CheckUpdates => s.actions.push(.CheckUpdates)
         .Open(link) => s.actions.push(.OpenLink(link))
+        // The event loop reads the events; on_native applies them.
+        .Native => {}
         .Quit => {}
     }
 }
@@ -263,8 +301,8 @@ fn show_settings(mut s: island.State, page: island.Page) {
 priv fn hover(mut s: island.State, inside: bool) {
     s.hovering = inside
     if !inside {
-        // A drag out keeps the island open until it ends.
-        if s.dragging_out is .None { island.close_island(mut s) }
+        // A drag in or out keeps the island open until it ends.
+        if s.drag is .None && s.dragging_out is .None { island.close_island(mut s) }
     } else if !s.presence.open && s.opens_ns is .None {
         let delay = island.core.hover_delay_ns(s.settings.hover)
         if delay == 0 { island.open_island(mut s) } else { s.opens_ns = .Some(s.now.mono_ns + delay) }

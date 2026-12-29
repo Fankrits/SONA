@@ -1,4 +1,4 @@
-/// The file shelf.
+/// The file shelf, and the two zones shown while files are dragged over the island.
 namespace island.view
 
 priv const TILE_W: f32 = 74.0
@@ -96,5 +96,36 @@ priv fn empty_shelf(assets: island.Assets, mut v: ui.View<island.Msg>) {
         let words = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.SECONDARY)
         v.text("hint", "Drag files here", words)
         chip(mut v, assets, "add", "Add files…", .None, island.HOVER, .Pick(.Shelf))
+    }
+}
+
+/// Shown in place of the header and tab while files are dragged over the island.
+priv fn drop_zones(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, dx: f32) {
+    let zones = s.zones()
+    let over = island.core.drop_zone(dx, zones)
+    v.row("zones", ui.Box { h: .Fill, gap: island.core.DROP_GAP }) { mut v =>
+        if zones.shelf {
+            zone(mut v, assets, "shelf", .Tray, "Shelf", "Keep for later", over == .Some(.Shelf), .Fill)
+        }
+        if zones.airdrop {
+            let w: ui.Sizing = if zones.shelf { .Fixed { pt: island.core.AIRDROP_W } } else { .Fill }
+            zone(mut v, assets, "airdrop", .Broadcast, "AirDrop", "Send nearby", over == .Some(.AirDrop), w)
+        }
+    }
+}
+
+priv fn zone(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, icon: island.Icon, title: str, detail: str, lit: bool, w: ui.Sizing) {
+    let frame = v.style(ui.Style {
+        radius: 16.0
+        border_w: if lit { 1.5 } else { 1.0 }
+        border: .Some(island.gray(if lit { island.SECONDARY } else { island.BORDER }))
+        bg: .Some(island.gray(if lit { island.SELECTED } else { island.TILE }))
+    })
+    v.col(key, ui.Box { w, h: .Fill, gap: 6.0, align: .Center, justify: .Center, style: frame }) { mut v =>
+        glyph(mut v, assets, "icon", icon, 28.0, if lit { 1.0 } else { island.ICON_DIM })
+        let strong = type_style(mut v, 13.0, ui.FACE_SEMIBOLD, island.BRIGHT)
+        v.text("title", title, strong)
+        let small = type_style(mut v, 11.0, ui.FACE_REGULAR, island.SECONDARY)
+        v.text("detail", detail, small)
     }
 }

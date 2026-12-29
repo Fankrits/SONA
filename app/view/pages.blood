@@ -92,6 +92,7 @@ priv fn island_page(s: island.State, mut v: ui.View<island.Msg>) {
             }
         }
     }
+    if s.mac { note(mut v, "hint", "Dragging files onto the island opens it at once.") }
 }
 
 priv fn media_page(s: island.State, mut v: ui.View<island.Msg>) {

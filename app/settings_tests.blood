@@ -106,3 +106,9 @@ test "the island's settings tab opens the settings window" {
     tap(mut s, in_content("settings-tab").child("quit-row").child("all"))
     assert s.settings_open && s.page == .General
 }
+
+test "the system's numbers for the login item and the updater" {
+    assert login_item(-1) == .Unavailable && login_item(0) == .Off
+    assert login_item(1) == .On && login_item(2) == .NeedsApproval
+    assert updates_of(-1) == .Unavailable && updates_of(0) == .Manual && updates_of(1) == .Automatic
+}

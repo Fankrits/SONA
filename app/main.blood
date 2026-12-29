@@ -3,6 +3,12 @@ namespace island
 
 priv const TICK_MS: i64 = 200
 priv const FRAME_MS: i64 = 33
+/// Room for one event from the system: a few hundred file paths.
+priv const EVENT_BYTES: u64 = 262144
+/// How often the login item and the updater are read again while the settings window shows.
+priv const LOOK_NS: u64 = 1000000000
+priv const WEBSITE: str = "https://github.com/Fankrits/blood-island"
+priv const RELEASES: str = "https://github.com/Fankrits/blood-island/releases"
 
 /// The app's two windows.
 @derive(Copy, Eq, Show)
@@ -58,8 +64,67 @@ priv fn settings_spec(s: island.State) -> ui.app.WindowSpec {
     }
 }
 
+/// Applies everything the system reported since the last turn. True when there was something.
+priv fn take_events(mut state: island.State, mut buffer: Vec<u8>) -> bool needs { island.Desktop } {
+    let any = false
+    loop {
+        let len = island.Desktop.next_event(mut buffer.view_of_mut())
+        if len == 0 { return any }
+        if island.core.parse_native(buffer.view_range(0, len)) is .Some(event) {
+            island.on_native(mut state, event, island.read_now())
+            any = true
+        }
+    }
+}
+
+/// Does what `update` queued. True when the app should quit.
+priv fn perform(mut state: island.State, settings_file: Option<str>) -> bool needs { island.Desktop } {
+    let quit = false
+    for action in std.mem.take(mut state.actions) {
+        match action {
+            .Airdrop(paths) => island.Desktop.airdrop(std.bytes.of_str(std.text.join(paths, "\0")).view_of())
+            .OpenFile(path) => island.Desktop.open_target(std.bytes.of_str(path).view_of())
+            .DragOut(path) => island.Desktop.drag_file(std.bytes.of_str(path).view_of())
+            .Pick(zone) => island.Desktop.choose_files(if zone == .AirDrop { 1 } else { 0 })
+            .Chime => island.Desktop.chime()
+            .SetLogin(on) => state.login = island.login_item(island.Desktop.set_login(if on { 1 } else { 0 }))
+            .CheckUpdates => island.Desktop.check_updates()
+            .SetAutoUpdates(on) => {
+                island.Desktop.set_auto_updates(if on { 1 } else { 0 })
+                state.updates = island.updates_of(island.Desktop.updater_status())
+            }
+            .OpenLink(link) => {
+                let target: str = match link {
+                    .Website => WEBSITE
+                    .Releases => RELEASES
+                    .LoginItems => "login-items"
+                    .SettingsFolder => island.folder_of(settings_file ?? "")
+                }
+                island.Desktop.open_target(std.bytes.of_str(target).view_of())
+            }
+            .Quit => quit = true
+        }
+    }
+    quit
+}
+
+/// Reads what only the system knows. True when something changed.
+priv fn look_up(mut state: island.State) -> bool needs { island.Desktop } {
+    let login = island.login_item(island.Desktop.login_status())
+    let updates = island.updates_of(island.Desktop.updater_status())
+    let changed = login != state.login || updates != state.updates
+    state.login = login
+    state.updates = updates
+    changed
+}
+
 /// Exchanges data with the media helper between two turns of the event loop.
-priv fn sync_media(mut state: island.State, mut bridge: island.media.Bridge) {
+priv fn sync_media(mut state: island.State, mut bridge: island.media.Bridge, mut told: island.core.MediaSource) {
+    // The helper starts on automatic and is told of any other choice.
+    if state.settings.source != told {
+        told = state.settings.source
+        bridge.send(.Source(told))
+    }
     if state.outbox is .Some(command) {
         bridge.send(command)
         state.outbox = .None
@@ -68,7 +133,7 @@ priv fn sync_media(mut state: island.State, mut bridge: island.media.Bridge) {
 }
 
 priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
-    needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, island.Pin } {
+    needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost, island.Pin, island.Desktop } {
     let runner = ui.app.Runner.open<island.Win, island.Msg>()
     defer runner.close()
     let settings = match path {
@@ -78,12 +143,20 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
     let saved = settings
     let mac = std.os.target() is .MacOs
     let state = island.State { now: island.read_now(), settings, mac }
+    let drops: str = ""
+    if path is .Some(p) { drops = island.drops_dir(p) }
+    // A pipe that gets a byte for each event the system side has waiting, or -1.
+    let wake = island.Desktop.start(std.bytes.of_str(drops).view_of())
+    let buffer: Vec<u8> = []
+    buffer.resize_u8(EVENT_BYTES, 0u8)
     let assets = island.Assets.new()
     // The settings window's own images: an image belongs to the window it was uploaded to.
     let panel = island.Assets.new()
     let screen: Option<island.core.Screen> = .None
+    let told: island.core.MediaSource = .Automatic
     // Blood UI starts with a Dock icon.
     let dock = true
+    let looked_ns: u64 = 0
     let quit = false
 
     while !quit && runner.next(
@@ -98,7 +171,11 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
             sh.every("tick", std.time.millis(TICK_MS), .Tick)
             // Shrink the window as soon as the closing morph has landed.
             if s.now.mono_ns < s.presence.settles_ns { sh.at("settle", s.presence.settles_ns, .Tick) }
-            if s.media.playback == .Playing { sh.every("equalizer", std.time.millis(FRAME_MS), .Frame) }
+            if s.opens_ns is .Some(at) { sh.at("open", at, .Tick) }
+            if s.media.playback == .Playing && s.settings.music && s.settings.equalizer {
+                sh.every("equalizer", std.time.millis(FRAME_MS), .Frame)
+            }
+            if wake >= 0 { sh.fd(wake, .Native) }
         },
         { id, s, mut v =>
             match id {
@@ -111,9 +188,10 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
             island.update(mut s, msg, island.read_now())
         },
     ) {
-        island.sync_media(mut state, mut bridge)
         // Changes made here, outside `update`, need the windows drawn again.
-        let redraw = false
+        let redraw = island.take_events(mut state, mut buffer)
+        if island.perform(mut state, path) { quit = true }
+        island.sync_media(mut state, mut bridge, mut told)
         let _ = runner.with_window(island.Win.Island) { mut w =>
             if screen is .None {
                 if ui.Window.window_display(w) is .Some(d) {
@@ -121,9 +199,14 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
                     state.cutout = found.cutout
                     screen = .Some(found)
                     assets.load_icons(mut w, d.scale)
+                    // Also starts the updater, which checks on its own schedule.
+                    if island.look_up(mut state) { redraw = true }
                 }
             }
             assets.show_cover(mut w, state.media)
+            // The window exists by now, so it can be given file drops.
+            let zones = state.zones()
+            island.Desktop.accept_drops(if zones.shelf || zones.airdrop { 1 } else { 0 })
             if state.settings.dock_icon != dock {
                 dock = state.settings.dock_icon
                 let _ = w.set_dock_icon_visible(dock)
@@ -139,9 +222,16 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
             if state.focus_settings {
                 state.focus_settings = false
                 let _ = w.set_visible(true)
+                looked_ns = 0
             }
         }
         if !showing { panel = island.Assets.new() }
+        // The system can change these behind the app's back.
+        if showing && state.now.mono_ns >= looked_ns + LOOK_NS {
+            looked_ns = state.now.mono_ns
+            if island.look_up(mut state) { redraw = true }
+        }
+        island.Desktop.menu(state.menu_flags())
         if screen is .Some(sc) { island.Pin.pin_top(island.core.top_inset(state.settings.shape, sc)) }
         if redraw { runner.invalidate_all() }
         if state.settings != saved {
@@ -159,7 +249,7 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide {
         std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio,
-        ui.WindowHost, island.Pin,
+        ui.WindowHost, island.Pin, island.Desktop,
     } {
         let path = island.settings_path()
         let bridge = island.media.Bridge.start()?

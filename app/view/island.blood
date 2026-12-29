@@ -59,16 +59,21 @@ priv fn body(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>,
 
 priv fn expanded(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, fade: ui.StyleId) {
     let full = island.core.opened(s.settings.shape)
-    let inset = ui.Insets { left: 18.0, top: 8.0, right: 18.0, bottom: 14.0 }
+    let side = island.core.CONTENT_INSET
+    let inset = ui.Insets { left: side, top: 8.0, right: side, bottom: 14.0 }
     v.col("expanded", ui.Box { h: .Fill, align: .Center, style: fade }) { mut v =>
         // Laid out at the open size throughout, so opening reveals it instead of reflowing it.
         v.col("content", ui.Box { w: .Fixed { pt: full.w }, h: .Fixed { pt: full.h }, gap: 6.0, pad: inset }) { mut v =>
-            header(s, assets, mut v)
-            match s.shown_tab() {
-                .Music => music(s, assets, mut v)
-                .Shelf => shelf(s, assets, mut v)
-                .Timer => timer(s, assets, mut v)
-                .Settings => settings(s, assets, mut v)
+            if s.drag is .Some(dx) {
+                drop_zones(s, assets, mut v, dx)
+            } else {
+                header(s, assets, mut v)
+                match s.shown_tab() {
+                    .Music => music(s, assets, mut v)
+                    .Shelf => shelf(s, assets, mut v)
+                    .Timer => timer(s, assets, mut v)
+                    .Settings => settings(s, assets, mut v)
+                }
             }
         }
     }

@@ -1,0 +1,80 @@
+/// What the macOS side saw: drags over the island, drops, the menu bar item and file panels.
+namespace island
+
+pub fn on_native(mut s: island.State, event: island.core.NativeEvent, now: island.Now) {
+    s.now = now
+    match event {
+        .DragOver(dx) => {
+            let zones = s.zones()
+            if zones.shelf || zones.airdrop {
+                s.drag = .Some(dx)
+                island.open_island(mut s)
+            }
+        }
+        .DragLeave => {
+            if !(s.drag is .None) {
+                s.drag = .None
+                s.hovering = false
+                island.close_island(mut s)
+            }
+        }
+        .Drop(dx, paths) => {
+            s.drag = .None
+            // The pointer is over the island now, so moving it away closes it.
+            s.hovering = true
+            if !paths.is_empty() && island.core.drop_zone(dx, s.zones()) is .Some(zone) {
+                island.take_files(mut s, zone, paths)
+            }
+        }
+        // Written after the drop, when the pointer may be gone, so the island is not opened.
+        .Promised(dx, paths) => {
+            match island.core.drop_zone(dx, s.zones()) {
+                .Some(.Shelf) => {
+                    s.shelf.add(paths)
+                    s.tab = .Shelf
+                }
+                .Some(.AirDrop) => island.take_files(mut s, .AirDrop, paths)
+                .None => {}
+            }
+        }
+        .DragEnd(taken) => {
+            if s.dragging_out is .Some(path) && taken && s.settings.remove_dragged { s.shelf.forget(path) }
+            s.dragging_out = .None
+            // Leaving was ignored during the drag, so close now unless the pointer came back.
+            if !s.hovering { island.close_island(mut s) }
+        }
+        .Picked(zone, paths) => island.take_files(mut s, zone, paths)
+        .Menu(item) => island.choose(mut s, item)
+    }
+}
+
+/// Files handed to a zone, by a drop or by a file panel.
+priv fn take_files(mut s: island.State, zone: island.core.DropZone, paths: Vec<str>) {
+    match zone {
+        .Shelf => {
+            s.shelf.add(paths)
+            s.tab = .Shelf
+            island.open_island(mut s)
+        }
+        .AirDrop => {
+            if s.zones().shelf && s.settings.keep_airdropped { s.shelf.add(paths) }
+            s.actions.push(.Airdrop(paths.clone()))
+        }
+    }
+}
+
+priv fn choose(mut s: island.State, item: island.core.MenuItem) {
+    match item {
+        .Shelf => {
+            s.tab = .Shelf
+            island.open_island(mut s)
+        }
+        .AddFiles => s.actions.push(.Pick(.Shelf))
+        .AirdropFiles => s.actions.push(.Pick(.AirDrop))
+        .ClearShelf => s.shelf.clear()
+        .Settings => island.show_settings(mut s, .General)
+        .About => island.show_settings(mut s, .About)
+        .Updates => s.actions.push(.CheckUpdates)
+        .Quit => s.actions.push(.Quit)
+    }
+}
