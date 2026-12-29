@@ -29,25 +29,44 @@ cover_file() { printf '%s/art-%s' "$cache" "$(printf '%s' "$1" | cksum | cut -d 
 player_file() { printf '%s/player-%s' "$cache" "$(printf '%s' "$1" | cksum | cut -d ' ' -f 1)"; }
 
 # Stores the picture in the adapter's JSON, converted to PNG unless the app can read it.
+# Writes to PID-unique temp files and moves into place atomically so readers never see a partial file.
 save_adapter_cover() {
-    local data type
+    local data type part="$2.$$.part" out="$2.$$.png" old
     data=$(jq -r '.artworkData // empty' <<<"$1")
     [ -n "$data" ] || return 0
     type=$(jq -r '.artworkMimeType // empty' <<<"$1")
-    mkdir -p "$cache" && rm -f "$cache"/art-*
-    base64 -d <<<"$data" >"$2.part" || return 0
+    mkdir -p "$cache" || return 0
+    base64 -d <<<"$data" >"$part" || { rm -f "$part"; return 0; }
     case $type in
-        image/jpeg|image/png) mv "$2.part" "$2" ;;
-        *) sips -s format png "$2.part" --out "$2" >/dev/null 2>&1; rm -f "$2.part" ;;
+        image/jpeg|image/png) mv -f "$part" "$2" || { rm -f "$part"; return 0; } ;;
+        *)
+            if sips -s format png "$part" --out "$out" >/dev/null 2>&1; then
+                mv -f "$out" "$2"
+            fi
+            rm -f "$part" "$out"
+            [ -f "$2" ] || return 0
+            ;;
     esac
+    for old in "$cache"/art-*; do
+        case $old in "$2"|*.part|*.png) ;; *) rm -f "$old" ;; esac
+    done
 }
 
 # Browsers offer a new song's cover for about a second, which the poll below can miss, so this
-# listens for every change. The alarm ends the listener, so it cannot outlive the app for long.
+# listens for every change continuously. The wrapper stops the stream once the app exits so it
+# cannot outlive it, without restarting on a timer and leaving a blind gap.
 watch_covers() {
     local line json file
     while kill -0 "$1" 2>/dev/null; do
-        /usr/bin/perl -e 'alarm 10; exec @ARGV' /usr/bin/perl "$adapter_script" "$framework" \
+        /usr/bin/perl -e '
+            my $parent = shift;
+            my $pid = fork();
+            die "fork: $!" unless defined $pid;
+            if ($pid == 0) { exec @ARGV; die "exec: $!"; }
+            while (kill(0, $parent) && waitpid($pid, 1) == 0) { sleep 1; }
+            kill("TERM", $pid);
+            waitpid($pid, 0);
+        ' "$1" /usr/bin/perl "$adapter_script" "$framework" \
             stream --no-diff --debounce=0 2>/dev/null |
             while IFS= read -r line; do
                 case $line in *'"artworkData":"'*) ;; *) continue ;; esac
@@ -55,6 +74,7 @@ watch_covers() {
                 file=$(cover_file "$(jq -r "$cover_name"' | gsub("[\t\n\u001f]"; " ")' <<<"$json")")
                 [ -f "$file" ] || save_adapter_cover "$json" "$file"
             done
+        sleep 0.2
     done
 }
 
