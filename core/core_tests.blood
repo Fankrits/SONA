@@ -231,3 +231,44 @@ test "preset steps are single minutes up to ten and fives after, within bounds" 
     assert step_preset(1, false) == 1
     assert step_preset(PRESET_MAX, true) == PRESET_MAX
 }
+
+test "the shelf puts new files first, moves duplicates up and stays capped" {
+    let shelf = Shelf {}
+    shelf.add(["/a", "/b"])
+    shelf.add(["/c", "/a", "", "/c"])
+    assert shelf.files.len() == 3
+    assert shelf.files[0] == "/c" && shelf.files[1] == "/a" && shelf.files[2] == "/b"
+    for i in 0..40u64 { shelf.add(["/f${i}"]) }
+    assert shelf.files.len() == SHELF_CAP
+    assert shelf.files[0] == "/f39"
+    shelf.remove(0)
+    assert shelf.files[0] == "/f38"
+    shelf.remove(999)
+    assert shelf.files.len() == SHELF_CAP - 1
+    shelf.forget("/f30")
+    shelf.forget("/not there")
+    assert shelf.files.len() == SHELF_CAP - 2 && !shelf.files.contains("/f30")
+}
+
+test "the shelf survives a round trip and ignores a broken file" {
+    let shelf = Shelf {}
+    shelf.add(["/tmp/one two.txt", "/tmp/π.png"])
+    assert decode_shelf(encode_shelf(shelf)) == shelf
+    assert decode_shelf("nonsense") == Shelf {}
+}
+
+test "tiles are named after the file or folder" {
+    assert file_name("/Users/ada/Documents/report.pdf") == "report.pdf"
+    assert file_name("/Users/ada/Projects/") == "Projects"
+    assert file_name("/") == "/"
+}
+
+test "a drop lands in the zone drawn under it" {
+    let both = Zones {}
+    assert drop_zone(-200.0, both) == .Some(.Shelf)
+    assert drop_zone(64.0, both) == .Some(.Shelf)
+    assert drop_zone(66.0, both) == .Some(.AirDrop)
+    assert drop_zone(-200.0, Zones { shelf: false }) == .Some(.AirDrop)
+    assert drop_zone(200.0, Zones { airdrop: false }) == .Some(.Shelf)
+    assert drop_zone(0.0, Zones { shelf: false, airdrop: false }) == .None
+}

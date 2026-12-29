@@ -1,0 +1,100 @@
+/// The file shelf: paths parked on the island, newest first. They point at the files where they
+/// are; nothing is copied.
+namespace island.core
+
+/// More than this and the oldest fall off the end.
+pub const SHELF_CAP: u64 = 24
+
+@derive(Eq, Show)
+pub struct Shelf {
+    pub files: Vec<str> = []
+}
+
+/// Puts `paths` at the front, keeping their order. One already on the shelf moves forward.
+pub fn Shelf.add(mut s: island.core.Shelf, paths: [str]) {
+    let files: Vec<str> = []
+    for i in 0..paths.len() {
+        let path = paths[i].clone()
+        if !path.is_empty() && !files.contains(path.clone()) { files.push(path) }
+    }
+    for i in 0..s.files.len() {
+        let path = s.files[i].clone()
+        if !files.contains(path.clone()) { files.push(path) }
+    }
+    files.truncate(SHELF_CAP)
+    s.files = files
+}
+
+pub fn Shelf.remove(mut s: island.core.Shelf, i: u64) {
+    if i < s.files.len() { let _ = s.files.remove(i) ?? "" }
+}
+
+/// Takes `path` off, wherever it is now.
+pub fn Shelf.forget(mut s: island.core.Shelf, path: str) {
+    for i in 0..s.files.len() {
+        if s.files[i] == path {
+            s.remove(i)
+            return
+        }
+    }
+}
+
+pub fn Shelf.clear(mut s: island.core.Shelf) {
+    s.files.clear()
+}
+
+/// The path at `i`, if there is one.
+pub fn Shelf.file(s: island.core.Shelf, i: u64) -> Option<str> {
+    if i < s.files.len() { .Some(s.files[i].clone()) } else { .None }
+}
+
+/// The last part of a path, which is what a tile shows.
+pub fn file_name(path: str) -> str {
+    let trimmed = if path.ends_with("/") && path.len() > 1 { path[0..path.len() - 1].clone() } else { path.clone() }
+    let parts = trimmed.split("/")
+    if parts.len() == 0 || parts[parts.len() - 1].is_empty() { return trimmed }
+    parts[parts.len() - 1].clone()
+}
+
+@derive(std.Json)
+priv struct ShelfFile {
+    files: Vec<str> = []
+}
+
+pub fn encode_shelf(s: island.core.Shelf) -> str {
+    std.json.encode(ShelfFile { files: s.files.clone() })
+}
+
+/// Anything unreadable gives an empty shelf.
+pub fn decode_shelf(text: str) -> island.core.Shelf {
+    let file = std.json.decode<ShelfFile>(text) ?? ShelfFile {}
+    let shelf = island.core.Shelf {}
+    shelf.add(file.files)
+    shelf
+}
+
+/// Where dragged files can be let go on the open island.
+@derive(Copy, Eq, Show)
+pub enum DropZone { Shelf, AirDrop }
+
+/// The open island's side padding, and the drop zones laid out inside it. The views use the
+/// same numbers, so a drop lands in the zone that is drawn.
+pub const CONTENT_INSET: f32 = 18.0
+pub const AIRDROP_W: f32 = 132.0
+pub const DROP_GAP: f32 = 10.0
+
+/// Which zones are switched on.
+@derive(Copy, Eq, Show)
+pub struct Zones {
+    pub shelf: bool = true
+    pub airdrop: bool = true
+}
+
+/// The zone at `dx` points right of the island's center, or `.None` when both are off.
+pub fn drop_zone(dx: f32, on: island.core.Zones) -> Option<island.core.DropZone> {
+    // The middle of the gap between the two zones.
+    let edge = island.core.OPEN_NOTCH.w / 2.0 - CONTENT_INSET - AIRDROP_W - DROP_GAP / 2.0
+    if on.airdrop && (!on.shelf || dx >= edge) { return .Some(.AirDrop) }
+    if on.shelf { return .Some(.Shelf) }
+    .None
+}
