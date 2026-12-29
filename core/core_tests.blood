@@ -201,3 +201,33 @@ test "the media source is named to the helper" {
     assert command_line(.Source(.AppleMusic)) == "source music\n"
     assert command_line(.Source(.Automatic)) == "source auto\n"
 }
+
+test "settings files from older versions keep their choices and fill in the rest" {
+    let old = decode_settings("{\"shape\":\"pill\"}")
+    assert old.shape == .Pill
+    assert old == Settings { shape: .Pill }
+}
+
+test "every setting survives a round trip" {
+    let changed = Settings {
+        shape: .Pill, hover: .Long, music: false, source: .Spotify, equalizer: false, cover_accent: false
+        presets: [2, 10, 45], open_when_done: false, timer_sound: true, shelf: false, keep_shelf: false
+        remove_dragged: true, airdrop: false, keep_airdropped: true, menu_bar: false, dock_icon: true
+    }
+    assert decode_settings(encode_settings(changed)) == changed
+}
+
+test "presets out of range fall back to the defaults" {
+    assert decode_settings("{\"presets\":[0,5,25]}").presets == [1, 5, 25]
+    assert decode_settings("{\"presets\":[1,5]}").presets == [1, 5, 25]
+    assert decode_settings("{\"presets\":[1,5,181]}").presets == [1, 5, 25]
+}
+
+test "preset steps are single minutes up to ten and fives after, within bounds" {
+    assert step_preset(5, true) == 6
+    assert step_preset(10, true) == 15
+    assert step_preset(15, false) == 10
+    assert step_preset(10, false) == 9
+    assert step_preset(1, false) == 1
+    assert step_preset(PRESET_MAX, true) == PRESET_MAX
+}

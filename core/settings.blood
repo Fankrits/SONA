@@ -1,27 +1,145 @@
 /// The choices that survive a restart, stored as a small JSON file.
 namespace island.core
 
+/// How long the pointer rests on the closed island before it opens.
+@derive(Copy, Eq, Show)
+pub enum HoverDelay { Instant, Short, Long }
+
+/// The longest a timer preset can be, in minutes.
+pub const PRESET_MAX: u64 = 180
+
 @derive(Copy, Eq, Show)
 pub struct Settings {
     pub shape: island.core.Shape = island.core.Shape.Notch
+    pub hover: island.core.HoverDelay = island.core.HoverDelay.Instant
+    /// Whether the island shows what is playing at all.
+    pub music: bool = true
+    pub source: island.core.MediaSource = island.core.MediaSource.Automatic
+    pub equalizer: bool = true
+    /// Tint the seek bar and the equalizer from the cover art.
+    pub cover_accent: bool = true
+    /// The timer's three presets, in minutes.
+    pub presets: [u64; 3] = [1, 5, 25]
+    pub open_when_done: bool = true
+    pub timer_sound: bool = false
+    pub shelf: bool = true
+    /// Keep the shelf's files after a restart.
+    pub keep_shelf: bool = true
+    /// Take a file off the shelf once it has been dragged somewhere else.
+    pub remove_dragged: bool = false
+    pub airdrop: bool = true
+    /// Put files dropped on AirDrop on the shelf too.
+    pub keep_airdropped: bool = false
+    pub menu_bar: bool = true
+    pub dock_icon: bool = false
 }
 
-/// The file's layout, kept apart from `Settings` so an unknown value cannot break loading.
+/// The file's layout, kept apart from `Settings` so an unknown value cannot break loading. A
+/// field missing from the file, as in files written by older versions, keeps its default.
 @derive(std.Json)
 priv struct SettingsFile {
     shape: str = "notch"
+    hover: str = "instant"
+    music: bool = true
+    source: str = "auto"
+    equalizer: bool = true
+    cover_accent: bool = true
+    presets: Vec<u64> = [1, 5, 25]
+    open_when_done: bool = true
+    timer_sound: bool = false
+    shelf: bool = true
+    keep_shelf: bool = true
+    remove_dragged: bool = false
+    airdrop: bool = true
+    keep_airdropped: bool = false
+    menu_bar: bool = true
+    dock_icon: bool = false
 }
 
 pub fn encode_settings(s: island.core.Settings) -> str {
-    let shape = match s.shape {
+    let shape: str = match s.shape {
         .Notch => "notch"
         .Pill => "pill"
     }
-    std.json.encode(SettingsFile { shape: shape.clone() })
+    let hover: str = match s.hover {
+        .Instant => "instant"
+        .Short => "short"
+        .Long => "long"
+    }
+    std.json.encode(SettingsFile {
+        shape: shape.clone()
+        hover: hover.clone()
+        music: s.music
+        source: island.core.source_word(s.source)
+        equalizer: s.equalizer
+        cover_accent: s.cover_accent
+        presets: [s.presets[0], s.presets[1], s.presets[2]]
+        open_when_done: s.open_when_done
+        timer_sound: s.timer_sound
+        shelf: s.shelf
+        keep_shelf: s.keep_shelf
+        remove_dragged: s.remove_dragged
+        airdrop: s.airdrop
+        keep_airdropped: s.keep_airdropped
+        menu_bar: s.menu_bar
+        dock_icon: s.dock_icon
+    })
 }
 
 /// Anything unreadable gives the defaults: a bad file must not stop the island from starting.
 pub fn decode_settings(text: str) -> island.core.Settings {
     let file = std.json.decode<SettingsFile>(text) ?? SettingsFile {}
-    island.core.Settings { shape: if file.shape == "pill" { .Pill } else { .Notch } }
+    island.core.Settings {
+        shape: if file.shape == "pill" { .Pill } else { .Notch }
+        hover: if file.hover == "short" { .Short } else if file.hover == "long" { .Long } else { .Instant }
+        music: file.music
+        source: if file.source == "music" {
+            .AppleMusic
+        } else if file.source == "spotify" {
+            .Spotify
+        } else {
+            .Automatic
+        }
+        equalizer: file.equalizer
+        cover_accent: file.cover_accent
+        presets: island.core.presets_from(file.presets)
+        open_when_done: file.open_when_done
+        timer_sound: file.timer_sound
+        shelf: file.shelf
+        keep_shelf: file.keep_shelf
+        remove_dragged: file.remove_dragged
+        airdrop: file.airdrop
+        keep_airdropped: file.keep_airdropped
+        menu_bar: file.menu_bar
+        dock_icon: file.dock_icon
+    }
+}
+
+/// Three presets from the file, or the defaults if any is missing or out of range.
+priv fn presets_from(values: [u64]) -> [u64; 3] {
+    if values.len() != 3 { return [1, 5, 25] }
+    for i in 0..3u64 {
+        if values[i] == 0 || values[i] > PRESET_MAX { return [1, 5, 25] }
+    }
+    [values[0], values[1], values[2]]
+}
+
+/// How long the hover must last before the island opens.
+pub fn hover_delay_ns(delay: island.core.HoverDelay) -> u64 {
+    match delay {
+        .Instant => 0
+        .Short => 200000000
+        .Long => 500000000
+    }
+}
+
+/// The next preset length up or down: single minutes up to ten, then steps of five.
+pub fn step_preset(minutes: u64, up: bool) -> u64 {
+    if up {
+        let step: u64 = if minutes < 10 { 1 } else { 5 }
+        std.num.min(minutes + step, PRESET_MAX)
+    } else {
+        let step: u64 = if minutes <= 10 { 1 } else { 5 }
+        if minutes <= step { 1 } else { minutes - step }
+    }
 }
