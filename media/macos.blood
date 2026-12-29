@@ -48,8 +48,36 @@ save_adapter_cover() {
             ;;
     esac
     for old in "$cache"/art-*; do
-        case $old in "$2"|*.part|*.png) ;; *) rm -f "$old" ;; esac
+        case $old in "$2"|"$2.itunes"|*.part|*.png) ;; *) rm -f "$old" ;; esac
     done
+}
+
+# Fallback when a browser omits artworkData or the app starts mid-track: fetches the album
+# cover once in the background from the public iTunes Search API without overwriting native art.
+fetch_itunes_cover() {
+    local title=$1 artist=$2 dest=$3
+    [ -n "$title" ] || return 0
+    [ -f "$dest" ] || [ -f "$dest.itunes" ] && return 0
+    mkdir -p "$cache" || return 0
+    : > "$dest.itunes"
+    {
+        local term url part="$dest.$$.itunes.part" old
+        term=$(jq -rn --arg t "$title $artist" '$t | @uri')
+        url=$(curl -sfL --max-time 5 "https://itunes.apple.com/search?entity=song&limit=1&term=$term" |
+            jq -r '.results[0].artworkUrl100 // empty | sub("100x100bb"; "600x600bb")')
+        if [ -n "$url" ] && [ ! -f "$dest" ] && curl -sfL --max-time 10 -o "$part" "$url"; then
+            if [ ! -f "$dest" ]; then
+                mv -f "$part" "$dest"
+                for old in "$cache"/art-*; do
+                    case $old in "$dest"|"$dest.itunes"|*.part|*.png) ;; *) rm -f "$old" ;; esac
+                done
+            else
+                rm -f "$part"
+            fi
+        else
+            rm -f "$part"
+        fi
+    } >/dev/null 2>&1 &
 }
 
 # Browsers offer a new song's cover for about a second, which the poll below can miss, so this
@@ -69,7 +97,7 @@ watch_covers() {
         ' "$1" /usr/bin/perl "$adapter_script" "$framework" \
             stream --no-diff --debounce=0 2>/dev/null |
             while IFS= read -r line; do
-                case $line in *'"artworkData":"'*) ;; *) continue ;; esac
+                case $line in *'"artworkData"'*) ;; *) continue ;; esac
                 json=$(jq -c .payload <<<"$line")
                 file=$(cover_file "$(jq -r "$cover_name"' | gsub("[\t\n\u001f]"; " ")' <<<"$json")")
                 [ -f "$file" ] || save_adapter_cover "$json" "$file"
@@ -96,7 +124,11 @@ report_adapter() {
     IFS=$sep read -r -a part <<< "$fields"
     file=$(cover_file "${part[5]}")
     [ -f "$file" ] || save_adapter_cover "$json" "$file"
-    [ -f "$file" ] && art=$file
+    if [ -f "$file" ]; then
+        art=$file
+    else
+        fetch_itunes_cover "${part[1]}" "${part[2]}" "$file"
+    fi
     report "${part[0]}" "${part[1]}" "${part[2]}" "${part[3]}" "${part[4]}" "$art"
 }
 
