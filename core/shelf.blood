@@ -65,12 +65,12 @@ pub fn encode_shelf(s: island.core.Shelf) -> str {
     std.json.encode(ShelfFile { files: s.files.clone() })
 }
 
-/// Anything unreadable gives an empty shelf.
-pub fn decode_shelf(text: str) -> island.core.Shelf {
-    let file = std.json.decode<ShelfFile>(text) ?? ShelfFile {}
+/// `.None` when the text is not a shelf, which is not the same as an empty one.
+pub fn decode_shelf(text: str) -> Option<island.core.Shelf> {
+    let .Some(file) = (try std.json.decode<ShelfFile>(text)).ok() else { return .None }
     let shelf = island.core.Shelf {}
     shelf.add(file.files)
-    shelf
+    .Some(shelf)
 }
 
 /// Where dragged files can be let go on the open island.

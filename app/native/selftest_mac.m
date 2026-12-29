@@ -62,6 +62,18 @@ static uint64_t thumbnail(NSString *path, uint8_t *out, uint64_t cap) {
     return blood_island_thumbnail((const uint8_t *)utf8, strlen(utf8), out, cap);
 }
 
+@interface Promiser : NSObject <NSFilePromiseProviderDelegate>
+@end
+@implementation Promiser
+- (NSString *)filePromiseProvider:(NSFilePromiseProvider *)provider fileNameForType:(NSString *)type {
+    return @"promised.txt";
+}
+- (void)filePromiseProvider:(NSFilePromiseProvider *)provider writePromiseToURL:(NSURL *)url
+          completionHandler:(void (^)(NSError *))done {
+    done(nil);
+}
+@end
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -115,6 +127,19 @@ int main(void) {
         expect([window draggingEntered:info] == NSDragOperationNone, @"refused with no drop zone on");
         expect(next() == nil, @"a refused drag makes no event");
         blood_island_accept_drops(1);
+
+        // A promised drop with nowhere to be written is refused, and the island is told to let go.
+        [@"in the way" writeToFile:drops atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        NSPasteboard *promised = [NSPasteboard pasteboardWithUniqueName];
+        Promiser *promiser = [Promiser new];
+        [promised writeObjects:@[ [[NSFilePromiseProvider alloc] initWithFileType:@"public.plain-text"
+                                                                         delegate:promiser] ]];
+        drag.draggingPasteboard = promised;
+        [window draggingEntered:info];
+        expect_event(@"over|130");
+        expect(![window performDragOperation:info], @"a promise with no folder is refused");
+        expect_event(@"leave");
+        drag.draggingPasteboard = board;
 
         drag.draggingSource = [NSClassFromString(@"BloodIslandDragSource") new];
         expect([window draggingEntered:info] == NSDragOperationNone, @"its own tile is refused");

@@ -166,12 +166,13 @@ static BOOL prepare_drag(id self, SEL cmd, id<NSDraggingInfo> info) { return YES
 
 // Photos, Mail and others hand over files that do not exist yet: they are written into a new
 // folder under drops_dir and reported as "promised" once they are there.
-static void receive(NSArray<NSFilePromiseReceiver *> *promises, NSString *dx) {
+static BOOL receive(NSArray<NSFilePromiseReceiver *> *promises, NSString *dx) {
+    if (!promises.count || !drops_dir.length) return NO; // nothing to take, or nowhere to write it
     NSString *folder = [drops_dir stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     if (![NSFileManager.defaultManager createDirectoryAtPath:folder
                                  withIntermediateDirectories:YES
                                                   attributes:nil
-                                                       error:nil]) return;
+                                                       error:nil]) return NO;
     NSMutableArray<NSURL *> *written = [NSMutableArray array];
     dispatch_group_t group = dispatch_group_create();
     for (NSFilePromiseReceiver *promise in promises) {
@@ -193,6 +194,7 @@ static void receive(NSArray<NSFilePromiseReceiver *> *promises, NSString *dx) {
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{
         if (written.count) push_paths(@"promised", dx, written);
     });
+    return YES;
 }
 
 static BOOL perform_drag(id self, SEL cmd, id<NSDraggingInfo> info) {
@@ -208,10 +210,12 @@ static BOOL perform_drag(id self, SEL cmd, id<NSDraggingInfo> info) {
     }
     NSArray<NSFilePromiseReceiver *> *promises =
         [board readObjectsForClasses:@[ NSFilePromiseReceiver.class ] options:nil];
-    if (!promises.count || !drops_dir.length) return NO; // nothing to take, or nowhere to write it
+    if (!receive(promises, dx)) {
+        push(@[ @"leave" ]); // or the island would keep showing its drop zones
+        return NO;
+    }
     // The drag is over now; the files are reported once the source has written them.
     push(@[ @"drop", dx ]);
-    receive(promises, dx);
     return YES;
 }
 
@@ -310,6 +314,12 @@ void blood_island_airdrop(const uint8_t *paths, uint64_t len) {
 
 void blood_island_choose_files(uint32_t zone) {
     static NSOpenPanel *open;
+    static uint32_t open_zone;
+    // A panel left open for the other zone would send the files to the wrong place.
+    if (open.visible && open_zone != zone) {
+        [open cancel:nil];
+        open = nil;
+    }
     if (!open.visible) {
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.allowsMultipleSelection = YES;
@@ -321,6 +331,7 @@ void blood_island_choose_files(uint32_t zone) {
             if (response == NSModalResponseOK) push_paths(@"picked", word, panel.URLs);
         }];
         open = panel;
+        open_zone = zone;
     }
     [NSApp activate];
     [open makeKeyAndOrderFront:nil];

@@ -164,7 +164,7 @@ priv fn shelf_page(s: island.State, mut v: ui.View<island.Msg>) {
         let count = s.shelf.files.len()
         let words: str = if count == 1 { "1 file on the shelf" } else { "${count} files on the shelf" }
         line(mut v, "count", words) { mut v =>
-            button(mut v, "add", "Add files…", .Secondary, .Pick(.Shelf))
+            if s.settings.shelf { button(mut v, "add", "Add files…", .Secondary, .Pick(.Shelf)) }
             button(mut v, "clear", "Clear", .Secondary, .ShelfClear)
         }
     }

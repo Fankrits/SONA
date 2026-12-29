@@ -253,8 +253,8 @@ test "the shelf puts new files first, moves duplicates up and stays capped" {
 test "the shelf survives a round trip and ignores a broken file" {
     let shelf = Shelf {}
     shelf.add(["/tmp/one two.txt", "/tmp/π.png"])
-    assert decode_shelf(encode_shelf(shelf)) == shelf
-    assert decode_shelf("nonsense") == Shelf {}
+    assert decode_shelf(encode_shelf(shelf)) == .Some(shelf)
+    assert decode_shelf("nonsense") is .None
 }
 
 test "tiles are named after the file or folder" {

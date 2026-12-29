@@ -13,12 +13,12 @@ priv fn put(path: str) needs { std.sys.Fs } {
 test "the shelf is kept in a file beside the settings" {
     provide { std.sys.MemFs } {
         assert shelf_path(SETTINGS_FILE) == std.path.join("/home/ada/.config/blood-island", "shelf.json")
-        assert load_shelf(shelf_path(SETTINGS_FILE)) == island.core.Shelf {}
+        assert load_shelf(shelf_path(SETTINGS_FILE)) == .Some(island.core.Shelf {})
         let shelf = island.core.Shelf {}
         shelf.add(["/tmp/a", "/tmp/b"])
         let written = try save_shelf(shelf_path(SETTINGS_FILE), shelf)
         assert written.is_ok()
-        assert load_shelf(shelf_path(SETTINGS_FILE)) == shelf
+        assert load_shelf(shelf_path(SETTINGS_FILE)) == .Some(shelf)
     }
 }
 
@@ -46,5 +46,23 @@ test "starting restores the shelf and clears away what nothing points at" {
         let _ = open_shelf(mut fresh, SETTINGS_FILE)
         assert fresh.shelf.files.is_empty()
         assert !(std.sys.Fs.exists(photo) ?? true)
+    }
+}
+
+test "a damaged shelf file is set aside and no promised copy is removed" {
+    provide { std.sys.MemFs } {
+        let photo = std.path.join(std.path.join(drops_dir(SETTINGS_FILE), "one"), "photo.jpg")
+        put(photo)
+        put(shelf_path(SETTINGS_FILE))
+
+        let s = State {}
+        assert open_shelf(mut s, SETTINGS_FILE).is_empty()
+        assert std.sys.Fs.exists(photo) ?? false
+        assert std.sys.Fs.exists("${shelf_path(SETTINGS_FILE)}.bad") ?? false
+
+        // The next start still leaves the copies for the owner to recover.
+        let again = State {}
+        let _ = open_shelf(mut again, SETTINGS_FILE)
+        assert std.sys.Fs.exists(photo) ?? false
     }
 }

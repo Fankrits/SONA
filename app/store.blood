@@ -42,9 +42,10 @@ pub fn shelf_path(settings_file: str) -> str { std.path.join(island.folder_of(se
 /// Where files that did not exist before they were dropped (from Photos, say) are written.
 pub fn drops_dir(settings_file: str) -> str { std.path.join(island.folder_of(settings_file), "drops") }
 
-/// The saved shelf, or an empty one when there is no readable file.
-pub fn load_shelf(path: str) -> island.core.Shelf needs { std.sys.Fs } {
-    let .Some(text) = (try std.sys.Fs.read_text(path)).ok() else { return island.core.Shelf {} }
+/// The saved shelf, empty when none was saved yet, and `.None` when the file cannot be read.
+pub fn load_shelf(path: str) -> Option<island.core.Shelf> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? true) { return .Some(island.core.Shelf {}) }
+    let .Some(text) = (try std.sys.Fs.read_text(path)).ok() else { return .None }
     island.core.decode_shelf(text)
 }
 
