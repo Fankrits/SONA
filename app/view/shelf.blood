@@ -121,22 +121,23 @@ priv fn empty_shelf(assets: island.Assets, mut v: ui.View<island.Msg>) {
 priv fn drop_zones(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, dx: f32) {
     let zones = s.zones()
     let over = island.core.drop_zone(dx, zones)
+    let lit_border = control_color(s, assets, island.SECONDARY, 75)
     v.row("zones", ui.Box { h: .Fill, gap: island.core.DROP_GAP }) { mut v =>
         if zones.shelf {
-            zone(mut v, assets, "shelf", .Tray, "Shelf", "Keep for later", over == .Some(.Shelf), .Fill)
+            zone(mut v, assets, "shelf", .Tray, "Shelf", "Keep for later", over == .Some(.Shelf), lit_border, .Fill)
         }
         if zones.airdrop {
             let w: ui.Sizing = if zones.shelf { .Fixed { pt: island.core.AIRDROP_W } } else { .Fill }
-            zone(mut v, assets, "airdrop", .Broadcast, "AirDrop", "Send nearby", over == .Some(.AirDrop), w)
+            zone(mut v, assets, "airdrop", .Broadcast, "AirDrop", "Send nearby", over == .Some(.AirDrop), lit_border, w)
         }
     }
 }
 
-priv fn zone(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, icon: island.Icon, title: str, detail: str, lit: bool, w: ui.Sizing) {
+priv fn zone(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, icon: island.Icon, title: str, detail: str, lit: bool, lit_border: ui.Color, w: ui.Sizing) {
     let frame = v.style(ui.Style {
         radius: 16.0
         border_w: if lit { 1.5 } else { 1.0 }
-        border: .Some(island.gray(if lit { island.SECONDARY } else { island.BORDER }))
+        border: .Some(if lit { lit_border } else { island.gray(island.BORDER) })
         bg: .Some(island.gray(if lit { island.SELECTED } else { island.TILE }))
     })
     v.col(key, ui.Box { w, h: .Fill, gap: 6.0, align: .Center, justify: .Center, style: frame }) { mut v =>

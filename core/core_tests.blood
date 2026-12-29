@@ -80,6 +80,46 @@ test "the window hugs the closed island and leaves shadow room when open" {
     assert window_extent(.Pill, Cutout {}, false) == Extent { w: 200.0, h: 34.0 }
 }
 
+test "corners scale radii, preserve regular, clamp closed pills and agree with covers" {
+    assert CLOSED_NOTCH.with_corners(.Regular) == CLOSED_NOTCH
+    assert OPEN_NOTCH.with_corners(.Regular) == OPEN_NOTCH
+    assert CLOSED_PILL.with_corners(.Regular) == CLOSED_PILL
+    assert OPEN_PILL.with_corners(.Regular) == OPEN_PILL
+
+    let sharp_n = CLOSED_NOTCH.with_corners(.Sharp)
+    assert sharp_n.ear == 3.0 && sharp_n.bottom == 6.0 && sharp_n.w == CLOSED_NOTCH.w && sharp_n.h == CLOSED_NOTCH.h
+    let round_n = OPEN_NOTCH.with_corners(.Round)
+    assert round_n.ear == 14.0 * 1.4 && round_n.bottom == 26.0 * 1.4
+
+    // Closed pill is already a full capsule; rounding cannot push past half its height.
+    assert CLOSED_PILL.with_corners(.Round) == CLOSED_PILL
+    assert CLOSED_PILL.with_corners(.Sharp).top == 8.5 && CLOSED_PILL.with_corners(.Sharp).bottom == 8.5
+    assert OPEN_PILL.with_corners(.Sharp).top == 15.0 && OPEN_PILL.with_corners(.Round).top == 42.0
+
+    assert morph_with(.Notch, Cutout {}, .Sharp, 0.0) == sharp_n
+    assert morph_with(.Notch, Cutout {}, .Round, 1.0) == round_n
+    let ext_round = extent_with(.Notch, Cutout {}, .Round, false)
+    let round_closed = CLOSED_NOTCH.with_corners(.Round)
+    assert ext_round.w == round_closed.outer_width()
+    // Hit testing uses the scaled ear width, matching the drawn silhouette and window extent.
+    assert round_closed.covers(ext_round.w, 0.0, 0.0)
+    assert round_closed.covers(ext_round.w, ext_round.w, round_closed.h)
+    let ext_open_sharp = extent_with(.Notch, Cutout {}, .Sharp, true)
+    let sharp_open = OPEN_NOTCH.with_corners(.Sharp)
+    assert ext_open_sharp.w == sharp_open.outer_width() + 2.0 * SHADOW_MARGIN
+    assert sharp_open.covers(ext_open_sharp.w, SHADOW_MARGIN, 0.0)
+    assert !sharp_open.covers(ext_open_sharp.w, SHADOW_MARGIN - 1.0, 0.0)
+}
+
+test "cover_radius follows the chosen cover shape" {
+    assert cover_radius(.Rounded, 100.0, 14.0) == 14.0
+    assert cover_radius(.Square, 100.0, 14.0) == 0.0
+    assert cover_radius(.Circle, 100.0, 14.0) == 50.0
+    assert cover_radius(.Rounded, 20.0, 5.0) == 5.0
+    assert cover_radius(.Square, 20.0, 5.0) == 0.0
+    assert cover_radius(.Circle, 20.0, 5.0) == 10.0
+}
+
 test "a camera notch widens the closed notch but not the pill" {
     let cutout = Cutout { w: 185.0, h: 37.0 }
     let s = closed(.Notch, cutout)

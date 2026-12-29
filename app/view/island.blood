@@ -8,13 +8,19 @@ priv const QUARTER_TURN: f32 = 1.5707964
 pub fn draw(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     let open = s.presence.open
     let hovering = s.hovering
-    let t = v.spring("open", if open { 1.0 } else { 0.0 }, motion.MORPH)
-    let sil = island.core.morph(s.settings.shape, s.notch(), t)
+    let t = v.spring("open", if open { 1.0 } else { 0.0 }, island.motion_token(s.settings.animation))
+    let sil = island.core.morph_with(s.settings.shape, s.notch(), s.settings.corners, t)
+    let look = island.core.look(s.settings, assets.palette)
+    let shade = unit(t)
+    let black = island.core.Rgb { r: 0, g: 0, b: 0 }
+    let top = blend_rgb(black, look.top, shade)
+    let bottom = blend_rgb(black, look.bottom, shade)
+    let ear_ink = island.rgb(top)
     v.col("island", ui.Box { h: .Fill, align: .Center }) { mut v =>
         v.row("silhouette", ui.Box { w: .Hug }) { mut v =>
-            ear(mut v, "ear-left", sil.ear, true)
-            body(s, assets, mut v, sil, t)
-            ear(mut v, "ear-right", sil.ear, false)
+            ear(mut v, "ear-left", sil.ear, true, ear_ink)
+            body(s, assets, look, top, bottom, mut v, sil, t)
+            ear(mut v, "ear-right", sil.ear, false, ear_ink)
         }
     }
     // Listen on the whole window and test the shape here. A handler on the shape itself would
@@ -34,18 +40,42 @@ pub fn draw(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) 
 
 priv fn unit(x: f32) -> f32 { std.f32.min(std.f32.max(x, 0.0), 1.0) }
 
-/// The black body. It holds both layers, which cross-fade as it grows.
-priv fn body(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, sil: island.core.Silhouette, t: f32) {
+priv fn blend_rgb(a: island.core.Rgb, b: island.core.Rgb, t: f32) -> island.core.Rgb {
+    let k = unit(t)
+    island.core.Rgb {
+        r: std.f32.round(island.core.lerp(a.r.to_f32(), b.r.to_f32(), k)).to_u8()
+        g: std.f32.round(island.core.lerp(a.g.to_f32(), b.g.to_f32(), k)).to_u8()
+        b: std.f32.round(island.core.lerp(a.b.to_f32(), b.b.to_f32(), k)).to_u8()
+    }
+}
+
+/// The body. It holds both layers, which cross-fade as it grows.
+priv fn body(s: island.State, assets: island.Assets, look: island.core.Look, top: island.core.Rgb, bottom: island.core.Rgb, mut v: ui.View<island.Msg>, sil: island.core.Silhouette, t: f32) {
     let shade = unit(t)
+    let shadow_t = if s.settings.shadow { shade } else { 0.0 }
     let pill = s.settings.shape == .Pill
+    let black = island.core.Rgb { r: 0, g: 0, b: 0 }
+    let has_grad = top != black || bottom != black
+    let border: Option<ui.Color> = if s.settings.outline {
+        .Some(island.rgb(island.core.shade(look.accent, 60)))
+    } else if pill {
+        .Some(island.gray(island.BORDER))
+    } else {
+        .None
+    }
     let frame = v.style(ui.Style {
-        bg: .Some(island.gray(0))
+        bg: if has_grad { .None } else { .Some(island.gray(0)) }
+        gradient: if has_grad {
+            .Some(ui.Gradient { from: island.rgb(top), to: island.rgb(bottom), vertical: true })
+        } else {
+            .None
+        }
         radii: .Some(ui.CornerRadii.new(sil.top, sil.top, sil.bottom, sil.bottom))
-        border: if pill { .Some(island.gray(island.BORDER)) } else { .None }
-        border_w: if pill { 1.0 } else { 0.0 }
-        shadow_blur: 18.0 * shade
-        shadow_dy: 6.0 * shade
-        shadow_alpha: 0.5 * shade
+        border
+        border_w: if s.settings.outline || pill { 1.0 } else { 0.0 }
+        shadow_blur: 18.0 * shadow_t
+        shadow_dy: 6.0 * shadow_t
+        shadow_alpha: 0.5 * shadow_t
         clip_children: true
     })
     // The closed readout is gone by the time the open one is easy to see.
@@ -78,14 +108,14 @@ priv fn expanded(s: island.State, assets: island.Assets, mut v: ui.View<island.M
     }
 }
 
-priv fn ear(mut v: ui.View<island.Msg>, key: str, r: f32, left: bool) {
+priv fn ear(mut v: ui.View<island.Msg>, key: str, r: f32, left: bool, ink: ui.Color) {
     if r < 1.0 { return }
-    v.canvas(key, ui.Size { w: r, h: r }) { mut c, _time => paint_ear(mut c, r, left) }
+    v.canvas(key, ui.Size { w: r, h: r }) { mut c, _time => paint_ear(mut c, r, left, ink) }
 }
 
 /// A square with a quarter circle cut out of it: the concave join between a notch and the
 /// screen edge, drawn as a fan from the corner that touches the body.
-priv fn paint_ear(mut c: ui.canvas.Ctx, r: f32, left: bool) {
+priv fn paint_ear(mut c: ui.canvas.Ctx, r: f32, left: bool, ink: ui.Color) {
     let hub = ui.canvas.Pt.new(if left { r } else { 0.0 }, 0.0)
     // Only the curve is an outer edge. The others meet the body, a neighbour or the screen,
     // where anti-aliasing would show as a seam.
@@ -93,7 +123,7 @@ priv fn paint_ear(mut c: ui.canvas.Ctx, r: f32, left: bool) {
     for i in 0..EAR_STEPS {
         let from = curve_point(r, left, i)
         let to = curve_point(r, left, i + 1)
-        c.tri_solid(hub, from, to, island.gray(0), flags)
+        c.tri_solid(hub, from, to, ink, flags)
     }
 }
 

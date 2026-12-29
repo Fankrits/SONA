@@ -344,3 +344,186 @@ test "motion tokens and close_ns follow the chosen animation" {
     assert s.presence.needs_room(2 * SEC + close_ns(snappy_t))
     assert !s.presence.needs_room(2 * SEC + close_ns(bouncy_t))
 }
+
+priv struct CaptureShell {
+    fb: ui.engine.FrameBuffers = ui.engine.FrameBuffers.new()
+}
+
+impl ui.engine.Backend for CaptureShell {
+    fn present(mut sh: CaptureShell, decl: ui.engine.Decl, shown: ui.engine.Shown, _out: ui.engine.Projected, _kind: ui.engine.FrameKind) {
+        ui.engine.encode_gpu(decl, shown, .Dark, mut sh.fb)
+    }
+    fn access(mut sh: CaptureShell, _a: ui.engine.Access) {}
+    fn fullscreen(mut sh: CaptureShell) {}
+    fn projects_paint() -> bool { false }
+}
+
+priv fn capture_frame(s: island.State, assets: island.Assets, width: f32, height: f32) -> ui.engine.FrameBuffers {
+    let w = ui.Scene.open<island.Msg>(256, width, height)
+    let sh = CaptureShell {}
+    let _ = w.step_outline_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    sh.fb
+}
+
+priv fn has_gradient_quad(fb: ui.engine.FrameBuffers) -> Option<ui.engine.QuadInst> {
+    for q in fb.quads {
+        if q.kind == ui.engine.QUAD_GRADIENT { return .Some(q) }
+    }
+    .None
+}
+
+priv fn has_shadow_quad(fb: ui.engine.FrameBuffers) -> bool {
+    for q in fb.quads {
+        let sh = std.simd.f16x4.to_array(q.shadow)
+        if q.kind == ui.engine.QUAD_RECT && sh[3u64].to_f32() > 0.0 { return true }
+    }
+    false
+}
+
+priv fn has_border_quad(fb: ui.engine.FrameBuffers, w_pt: f32, h_pt: f32) -> Option<ui.engine.QuadInst> {
+    for q in fb.quads {
+        let r = std.simd.f32x4.to_array(q.rect)
+        let b = std.simd.f16x4.to_array(q.border)
+        if q.kind == ui.engine.QUAD_RECT && r[2u64] == w_pt && r[3u64] == h_pt && b[0u64].to_f32() > 0.0 {
+            return .Some(q)
+        }
+    }
+    .None
+}
+
+priv fn quad_at(fb: ui.engine.FrameBuffers, w_pt: f32, h_pt: f32) -> Option<ui.engine.QuadInst> {
+    for q in fb.quads {
+        let r = std.simd.f32x4.to_array(q.rect)
+        if q.kind == ui.engine.QUAD_RECT && r[2u64] == w_pt && r[3u64] == h_pt { return .Some(q) }
+    }
+    .None
+}
+
+test "closed_art and closed_equalizer hide those elements on the closed island" {
+    let readout = ui.key("island").child("silhouette").child("body").child("collapsed").child("readout")
+    let assets = island.Assets.new()
+    let playing = island.core.Track { playback: .Playing, title: "Song", duration_ms: 10000 }
+    let both = State { media: playing.clone() }
+    let w1 = ui.Scene.open<island.Msg>(256, 212.0, 32.0)
+    let sh1 = ui.FakeShell {}
+    let _ = w1.step_with(both, mut sh1, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    assert !(w1.rect_of(readout.child("art")) is .None)
+    assert !(w1.rect_of(readout.child("bars")) is .None)
+
+    let no_art = State { media: playing.clone(), settings: island.core.Settings { closed_art: false } }
+    let w2 = ui.Scene.open<island.Msg>(256, 212.0, 32.0)
+    let sh2 = ui.FakeShell {}
+    let _ = w2.step_with(no_art, mut sh2, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    assert w2.rect_of(readout.child("art")) is .None
+    assert !(w2.rect_of(readout.child("bars")) is .None)
+
+    let no_eq = State { media: playing, settings: island.core.Settings { closed_equalizer: false } }
+    let w3 = ui.Scene.open<island.Msg>(256, 212.0, 32.0)
+    let sh3 = ui.FakeShell {}
+    let _ = w3.step_with(no_eq, mut sh3, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    assert !(w3.rect_of(readout.child("art")) is .None)
+    assert w3.rect_of(readout.child("bars")) is .None
+}
+
+test "corners shift the drawn notch body to match extent_with" {
+    let ext_s = island.core.extent_with(.Notch, island.core.Cutout {}, .Sharp, false)
+    let sharp = rect_in(State { settings: island.core.Settings { corners: .Sharp } }, ext_s.w, ext_s.h, body_id())
+    assert sharp.x == 3.0 && sharp.w == 200.0
+
+    let ext_r = island.core.extent_with(.Notch, island.core.Cutout {}, .Round, false)
+    let round = rect_in(State { settings: island.core.Settings { corners: .Round } }, ext_r.w, ext_r.h, body_id())
+    assert std.f32.abs(round.x - 8.4) < 0.01 && round.w == 200.0
+}
+
+test "cover artwork pixels are clipped with rounded clip_children radii" {
+    let assets = island.Assets.new()
+    assets.cover = ui.ImageId { raw: 7 }
+    let track = island.core.Track { playback: .Playing, title: "Song", duration_ms: 10000 }
+
+    let shapes: [(island.core.CoverShape, f32); 3] = [(.Square, 0.0), (.Rounded, 14.0), (.Circle, 50.0)]
+    for (shape, expected) in shapes {
+        let s = open_state(.Music)
+        s.media = track.clone()
+        s.settings.cover_shape = shape
+        let fb = capture_frame(s, assets, OPEN_W, OPEN_H)
+        assert fb.images.len() == 1
+        let im = fb.images[0]
+        if expected == 0.0 {
+            assert (im.flags & ui.engine.IMAGE_CLIP_INDEX) == 0u32
+        } else {
+            assert (im.flags & ui.engine.IMAGE_CLIP_INDEX) != 0u32
+            let clip_ix = (im.flags >> 16u32).to_u64()
+            let r = std.simd.f32x4.to_array(fb.clips[clip_ix].radii)
+            assert r[0u64] == expected && r[1u64] == expected && r[2u64] == expected && r[3u64] == expected
+        }
+    }
+}
+
+test "body applies gradient only when open, matches ears to top, outlines and removes shadow" {
+    let assets = island.Assets.new()
+    let pal = island.core.Palette {
+        primary: island.core.Rgb { r: 235, g: 30, b: 30 }
+        secondary: island.core.Rgb { r: 30, g: 60, b: 235 }
+    }
+    assets.palette = .Some(pal)
+
+    // Defaults: no gradient, shadow present, no notch border.
+    let fb_def = capture_frame(open_state(.Music), island.Assets.new(), OPEN_W, OPEN_H)
+    assert has_gradient_quad(fb_def) is .None
+    assert has_shadow_quad(fb_def)
+    assert has_border_quad(fb_def, 440.0, 188.0) is .None
+
+    // Tinted closed: stays pure black with black ears.
+    let closed_tint = State { settings: island.core.Settings { background: .Tinted, tint: 40 } }
+    let fb_ct = capture_frame(closed_tint, assets, 212.0, 32.0)
+    assert has_gradient_quad(fb_ct) is .None
+    assert fb_ct.tris.len() > 0
+    let c_ear = std.simd.f16x4.to_array(fb_ct.tris[0].ink_a)
+    assert c_ear[0u64].to_f32() == 0.0 && c_ear[1u64].to_f32() == 0.0 && c_ear[2u64].to_f32() == 0.0
+
+    // Tinted open: gradient top->bottom and ears match top colour (red-dominant, blue lower).
+    let open_tint = open_state(.Music)
+    open_tint.settings.background = .Tinted
+    open_tint.settings.tint = 40
+    let fb_ot = capture_frame(open_tint, assets, OPEN_W, OPEN_H)
+    let .Some(gq) = has_gradient_quad(fb_ot) else { assert false; return }
+    let top = std.simd.f16x4.to_array(gq.fill)
+    let bot = std.simd.f16x4.to_array(gq.second_ink)
+    let o_ear = std.simd.f16x4.to_array(fb_ot.tris[0].ink_a)
+    assert top[0u64].to_f32() > top[2u64].to_f32()
+    assert bot[2u64].to_f32() > bot[0u64].to_f32()
+    assert std.f32.abs(o_ear[0u64].to_f32() - top[0u64].to_f32()) < 0.01
+    assert std.f32.abs(o_ear[2u64].to_f32() - top[2u64].to_f32()) < 0.01
+
+    // Outline adds a dimmed accent border; shadow off removes shadow.
+    let outlined = open_state(.Music)
+    outlined.settings.outline = true
+    outlined.settings.shadow = false
+    let fb_out = capture_frame(outlined, assets, OPEN_W, OPEN_H)
+    assert !has_shadow_quad(fb_out)
+    let .Some(bq) = has_border_quad(fb_out, 440.0, 188.0) else { assert false; return }
+    let bc = std.simd.f16x4.to_array(bq.second_ink)
+    assert bc[0u64].to_f32() > bc[2u64].to_f32()
+}
+
+test "accent_controls tints controls when on and keeps grey when off" {
+    let assets = island.Assets.new()
+    assets.palette = .Some(island.core.Palette {
+        primary: island.core.Rgb { r: 235, g: 20, b: 20 }
+        secondary: island.core.Rgb { r: 20, g: 20, b: 235 }
+    })
+    let s_on = open_state(.Music)
+    s_on.media = island.core.Track { playback: .Playing, title: "Song", duration_ms: 10000 }
+    let fb_on = capture_frame(s_on, assets, OPEN_W, OPEN_H)
+    let .Some(play_on) = quad_at(fb_on, 34.0, 34.0) else { assert false; return }
+    let pon = std.simd.f16x4.to_array(play_on.fill)
+    assert pon[0u64].to_f32() > pon[2u64].to_f32()
+
+    let s_off = open_state(.Music)
+    s_off.media = island.core.Track { playback: .Playing, title: "Song", duration_ms: 10000 }
+    s_off.settings.accent_controls = false
+    let fb_off = capture_frame(s_off, assets, OPEN_W, OPEN_H)
+    let .Some(play_off) = quad_at(fb_off, 34.0, 34.0) else { assert false; return }
+    let poff = std.simd.f16x4.to_array(play_off.fill)
+    assert poff[0u64].to_f32() == poff[2u64].to_f32()
+}

@@ -38,7 +38,7 @@ priv fn screen_of(d: ui.DisplayMetrics) -> island.core.Screen {
 
 /// An overlay window: no frame, above menu bars and other windows, never taking focus.
 priv fn window_spec(s: island.State, screen: Option<island.core.Screen>) -> ui.app.WindowSpec {
-    let size = island.core.window_extent(s.settings.shape, s.notch(), s.presence.needs_room(s.now.mono_ns))
+    let size = island.core.extent_with(s.settings.shape, s.notch(), s.settings.corners, s.presence.needs_room(s.now.mono_ns))
     let origin: Option<ui.app.Point> = match screen {
         .Some(sc) => {
             let p = island.core.window_origin(s.settings.shape, sc, size)
@@ -246,6 +246,10 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
                 }
             }
             assets.show_cover(mut w, state.media)
+            if state.palette != assets.palette {
+                state.palette = assets.palette
+                redraw = true
+            }
             for thumb_path in std.mem.take(mut stale_thumbs) {
                 if assets.drop_thumb(mut w, thumb_path) { redraw = true }
             }

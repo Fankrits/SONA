@@ -65,10 +65,43 @@ pub fn opened(shape: island.core.Shape) -> island.core.Silhouette {
     }
 }
 
+/// Multiplier for the island's corner and ear radii.
+pub fn corner_scale(corners: island.core.Corners) -> f32 {
+    match corners {
+        .Sharp => 0.5
+        .Regular => 1.0
+        .Round => 1.4
+    }
+}
+
+/// Scales a silhouette's corner and ear radii while keeping top and bottom radii inside its height.
+pub fn Silhouette.with_corners(s: island.core.Silhouette, corners: island.core.Corners) -> island.core.Silhouette {
+    if corners == .Regular { return s }
+    let k = island.core.corner_scale(corners)
+    let half_h = s.h * 0.5
+    let top = std.f32.min(s.top * k, half_h)
+    let bottom = std.f32.min(s.bottom * k, if s.top > 0.0 { half_h } else { s.h - top })
+    island.core.Silhouette { w: s.w, h: s.h, ear: s.ear * k, top, bottom }
+}
+
+/// Corner radius for square artwork of side `side`, using `default_r` for the Rounded style.
+pub fn cover_radius(shape: island.core.CoverShape, side: f32, default_r: f32) -> f32 {
+    match shape {
+        .Rounded => default_r
+        .Square => 0.0
+        .Circle => side * 0.5
+    }
+}
+
 /// The body part way from closed (`t` = 0) to open (`t` = 1). `t` may overshoot 1 a little.
 pub fn morph(shape: island.core.Shape, cutout: island.core.Cutout, t: f32) -> island.core.Silhouette {
-    let a = island.core.closed(shape, cutout)
-    let b = island.core.opened(shape)
+    island.core.morph_with(shape, cutout, .Regular, t)
+}
+
+/// The body part way from closed to open with `corners` applied to both endpoints.
+pub fn morph_with(shape: island.core.Shape, cutout: island.core.Cutout, corners: island.core.Corners, t: f32) -> island.core.Silhouette {
+    let a = island.core.closed(shape, cutout).with_corners(corners)
+    let b = island.core.opened(shape).with_corners(corners)
     // A spring can dip below zero on the way closed.
     let k = std.f32.max(t, 0.0)
     island.core.Silhouette {
@@ -100,14 +133,19 @@ pub struct Extent {
 /// Size of the native window: exactly the island while closed, so it blocks no clicks around
 /// it, with shadow room while open.
 pub fn window_extent(shape: island.core.Shape, cutout: island.core.Cutout, roomy: bool) -> island.core.Extent {
+    island.core.extent_with(shape, cutout, .Regular, roomy)
+}
+
+/// Like `window_extent`, sizing for the scaled corner and ear radii.
+pub fn extent_with(shape: island.core.Shape, cutout: island.core.Cutout, corners: island.core.Corners, roomy: bool) -> island.core.Extent {
     if roomy {
-        let s = island.core.opened(shape)
+        let s = island.core.opened(shape).with_corners(corners)
         island.core.Extent {
             w: s.outer_width() + 2.0 * island.core.SHADOW_MARGIN
             h: s.h + island.core.SHADOW_MARGIN
         }
     } else {
-        let s = island.core.closed(shape, cutout)
+        let s = island.core.closed(shape, cutout).with_corners(corners)
         island.core.Extent { w: s.outer_width(), h: s.h }
     }
 }

@@ -16,7 +16,7 @@ pub struct Assets {
     /// Some players write every cover to the same file.
     pub cover_path: str
     pub cover_title: str
-    pub accent: island.core.Rgb
+    pub palette: Option<island.core.Palette>
     pub scale: f32
     /// Thumbnails of the files on the shelf, by path.
     pub thumbs: Map<str, ui.ImageId>
@@ -33,7 +33,7 @@ pub fn Assets.new() -> island.Assets {
         cover_small: ui.ImageId.none()
         cover_path: ""
         cover_title: ""
-        accent: island.core.DEFAULT_ACCENT
+        palette: .None
         scale: 1.0
         thumbs: Map.new()
         app_icon: ui.ImageId.none()
@@ -125,9 +125,9 @@ pub fn Assets.show_cover(mut a: island.Assets, mut w: ui.Window, track: island.c
     w.release_image(a.cover_small)
     a.cover = ui.ImageId.none()
     a.cover_small = ui.ImageId.none()
-    a.accent = island.core.DEFAULT_ACCENT
+    a.palette = .None
     let .Some(art) = island.load_square(track.art) else { return }
-    a.accent = island.core.accent(art.pixels.view_of())
+    a.palette = .Some(island.core.palette(art.pixels.view_of()))
     a.cover = island.upload_scaled(mut w, art, island.pixels(island.COVER_LARGE, a.scale))
     a.cover_small = island.upload_scaled(mut w, art, island.pixels(island.COVER_SMALL, a.scale))
 }

@@ -3,20 +3,22 @@ namespace island.view
 
 priv fn header(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     let current = s.shown_tab()
+    let tint = control_tint(s, assets, 35)
     v.row("header", ui.Box { h: .Fixed { pt: 30.0 }, gap: 4.0, align: .Center }) { mut v =>
-        if s.settings.music { tab(mut v, assets, "tab-music", "Music", .Music, .Music, current) }
-        if s.zones().shelf { tab(mut v, assets, "tab-shelf", "File shelf", .Tray, .Shelf, current) }
-        tab(mut v, assets, "tab-timer", "Timer", .Timer, .Timer, current)
+        if s.settings.music { tab(mut v, assets, "tab-music", "Music", .Music, .Music, current, tint) }
+        if s.zones().shelf { tab(mut v, assets, "tab-shelf", "File shelf", .Tray, .Shelf, current, tint) }
+        tab(mut v, assets, "tab-timer", "Timer", .Timer, .Timer, current, tint)
         v.space()
         let look = island.view.Button { ink: island.ICON_DIM }
         icon_button(mut v, assets, "tab-settings", "Settings", .Gear, look, .ShowSettings(.General))
     }
 }
 
-priv fn tab(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, label: str, icon: island.Icon, target: island.Tab, current: island.Tab) {
+priv fn tab(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, label: str, icon: island.Icon, target: island.Tab, current: island.Tab, tint: Option<island.core.Rgb>) {
     let selected = target == current
     let look = island.view.Button {
         fill: if selected { island.SELECTED } else { 0 }
+        tint: if selected { tint } else { .None }
         ink: if selected { 1.0 } else { island.ICON_DIM }
     }
     icon_button(mut v, assets, key, label, icon, look, .Select(target))

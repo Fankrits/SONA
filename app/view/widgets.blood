@@ -23,6 +23,8 @@ pub struct Button {
     pub glyph: f32 = 16.0
     /// Grey of the circle behind the icon at rest; 0 draws none.
     pub fill: u8 = 0
+    /// Accent tint behind the icon at rest, replacing `fill` when set.
+    pub tint: Option<island.core.Rgb> = .None
     /// Opacity of the icon.
     pub ink: f32 = 1.0
 }
@@ -38,9 +40,30 @@ priv fn pressable(fill: u8, pad: ui.Insets) -> ui.Style {
     }
 }
 
+priv fn brighten(c: island.core.Rgb, by: u64) -> island.core.Rgb {
+    island.core.Rgb {
+        r: std.num.min(c.r.to_u64() + by, 255).to_u8()
+        g: std.num.min(c.g.to_u64() + by, 255).to_u8()
+        b: std.num.min(c.b.to_u64() + by, 255).to_u8()
+    }
+}
+
+priv fn pressable_tinted(tint: Option<island.core.Rgb>, fill: u8, pad: ui.Insets) -> ui.Style {
+    match tint {
+        .Some(c) => ui.Style {
+            bg: .Some(island.rgb(c))
+            hover_bg: .Some(island.rgb(brighten(c, 0x10)))
+            pressed_bg: .Some(island.rgb(brighten(c, 0x24)))
+            corners: .Capsule
+            pad
+        }
+        .None => pressable(fill, pad)
+    }
+}
+
 /// A round button showing only an icon; `label` names it for screen readers.
 priv fn icon_button(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, label: str, icon: island.Icon, look: island.view.Button, msg: island.Msg) {
-    let style = v.style(pressable(look.fill, ui.Insets.zero()))
+    let style = v.style(pressable_tinted(look.tint, look.fill, ui.Insets.zero()))
     let size = ui.Box { w: .Fixed { pt: look.side }, h: .Fixed { pt: look.side }, align: .Center, justify: .Center, style }
     v.col(key, size) { mut v => glyph(mut v, assets, "glyph", icon, look.glyph, look.ink) }
     v.on_click(msg)
@@ -72,9 +95,31 @@ priv fn artwork(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, ima
     }
 }
 
-/// The colour for playback: the cover's, or the default.
+/// The colour for playback: the cover's or custom accent.
 priv fn accent(s: island.State, assets: island.Assets) -> ui.Color {
-    island.rgb(if s.settings.cover_accent { assets.accent } else { island.core.DEFAULT_ACCENT })
+    island.rgb(island.core.look(s.settings, assets.palette).accent)
+}
+
+priv fn is_neutral_rgb(c: island.core.Rgb) -> bool {
+    c == island.core.DEFAULT_ACCENT || (c.r == c.g && c.g == c.b)
+}
+
+/// A dimmed shade of the active accent for controls, or none with neutral grey or accent_controls off.
+priv fn control_tint(s: island.State, assets: island.Assets, percent: u64) -> Option<island.core.Rgb> {
+    let c = island.core.look(s.settings, assets.palette).accent
+    if s.settings.accent_controls && !is_neutral_rgb(c) {
+        .Some(island.core.shade(c, percent))
+    } else {
+        .None
+    }
+}
+
+/// Like `control_tint`, falling back to `fallback` grey.
+priv fn control_color(s: island.State, assets: island.Assets, fallback: u8, percent: u64) -> ui.Color {
+    match control_tint(s, assets, percent) {
+        .Some(c) => island.rgb(c)
+        .None => island.gray(fallback)
+    }
 }
 
 /// Four bars that bounce while music plays and rest low while it is paused.

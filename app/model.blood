@@ -125,6 +125,7 @@ pub struct State {
     pub media_ns: u64 = 0
     /// While the seek bar is dragged, reports must not move it.
     pub scrubbing: bool = false
+    pub palette: Option<island.core.Palette> = .None
     pub settings: island.core.Settings = island.core.Settings {}
     /// The camera notch of the display the island is on.
     pub cutout: island.core.Cutout = island.core.Cutout {}
@@ -147,7 +148,6 @@ pub struct State {
     pub focus_settings: bool = false
     pub login: island.LoginItem = island.LoginItem.Unavailable
     pub updates: island.Updates = island.Updates.Unavailable
-    pub palette: Option<island.core.Palette> = .None
     pub actions: Vec<island.Action> = []
 }
 

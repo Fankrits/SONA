@@ -26,7 +26,7 @@ priv fn countdown(s: island.State, assets: island.Assets, mut v: ui.View<island.
     let left = island.core.countdown_text(s.timer.remaining_ns(s.now.mono_ns))
     let big = type_style(mut v, 34.0, ui.FACE_TABULAR_MONO, island.BRIGHT)
     v.text("remaining", left, big)
-    progress(mut v, "progress", s.timer.fraction_left(s.now.mono_ns), 260.0, island.gray(0xee))
+    progress(mut v, "progress", s.timer.fraction_left(s.now.mono_ns), 260.0, control_color(s, assets, 0xee, 100))
     let paused = s.timer.phase is .Paused { .. }
     let toggle: island.Icon = if paused { .Play } else { .Pause }
     let name: str = if paused { "Resume" } else { "Pause" }
