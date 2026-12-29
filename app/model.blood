@@ -333,7 +333,6 @@ fn close_island(mut s: island.State) {
 priv fn reset_appearance(mut s: island.State) {
     let defaults = island.core.Settings {}
     s.settings.cover_accent = defaults.cover_accent
-    s.settings.equalizer = defaults.equalizer
     s.settings.accent_hue = defaults.accent_hue
     s.settings.accent_strength = defaults.accent_strength
     s.settings.background = defaults.background
@@ -342,10 +341,7 @@ priv fn reset_appearance(mut s: island.State) {
     s.settings.outline = defaults.outline
     s.settings.shadow = defaults.shadow
     s.settings.corners = defaults.corners
-    s.settings.cover_shape = defaults.cover_shape
     s.settings.animation = defaults.animation
-    s.settings.closed_art = defaults.closed_art
-    s.settings.closed_equalizer = defaults.closed_equalizer
 }
 
 fn show_settings(mut s: island.State, page: island.Page) {

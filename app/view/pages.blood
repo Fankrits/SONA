@@ -121,6 +121,27 @@ priv fn media_page(s: island.State, mut v: ui.View<island.Msg>) {
     }
     note(mut v, "source-note", "Automatic follows whatever is playing, browsers included.")
     if s.mac { note(mut v, "permission-note", "Picking one app asks macOS once for permission to control it.") }
+    group(mut v, "display") { mut v =>
+        line(mut v, "cover", "Cover art shape") { mut v =>
+            let choice: u64 = match s.settings.cover_shape {
+                .Rounded => 0
+                .Square => 1
+                .Circle => 2
+            }
+            ui.kit.segments(mut v, "pick", ["Rounded", "Square", "Circle"], choice, 220.0, .Dark) { i =>
+                if i == 2 {
+                    .SetCoverShape(.Circle)
+                } else if i == 1 {
+                    .SetCoverShape(.Square)
+                } else {
+                    .SetCoverShape(.Rounded)
+                }
+            }
+        }
+        option(mut v, "closed-art", "Show cover when closed", s.settings.closed_art, .ClosedArt)
+        option(mut v, "closed-equalizer", "Show equalizer when closed", s.settings.closed_equalizer, .ClosedEqualizer)
+        option(mut v, "equalizer", "Animate the equalizer", s.settings.equalizer, .Equalizer)
+    }
 }
 
 priv fn timer_page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {

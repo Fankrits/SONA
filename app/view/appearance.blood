@@ -1,5 +1,5 @@
 /// The Appearance page of the settings window: live preview, accent colour, background,
-/// corners, cover art shape, animation feel, and detail toggles.
+/// corners, animation feel, and island detail toggles.
 namespace island.view
 
 priv const PREVIEW_W: f32 = 280.0
@@ -206,22 +206,6 @@ priv fn shape_group(s: island.State, mut v: ui.View<island.Msg>) {
                 }
             }
         }
-        line(mut v, "cover", "Cover art shape") { mut v =>
-            let choice: u64 = match s.settings.cover_shape {
-                .Rounded => 0
-                .Square => 1
-                .Circle => 2
-            }
-            ui.kit.segments(mut v, "pick", ["Rounded", "Square", "Circle"], choice, 220.0, .Dark) { i =>
-                if i == 2 {
-                    .SetCoverShape(.Circle)
-                } else if i == 1 {
-                    .SetCoverShape(.Square)
-                } else {
-                    .SetCoverShape(.Rounded)
-                }
-            }
-        }
         line(mut v, "animation", "Animation") { mut v =>
             let choice: u64 = match s.settings.animation {
                 .Standard => 0
@@ -249,8 +233,5 @@ priv fn details_group(s: island.State, mut v: ui.View<island.Msg>) {
         option(mut v, "accent-controls", "Accent on controls", s.settings.accent_controls, .AccentControls)
         option(mut v, "outline", "Accent outline", s.settings.outline, .Outline)
         option(mut v, "shadow", "Shadow", s.settings.shadow, .Shadow)
-        option(mut v, "closed-art", "Show cover when closed", s.settings.closed_art, .ClosedArt)
-        option(mut v, "closed-equalizer", "Show equalizer when closed", s.settings.closed_equalizer, .ClosedEqualizer)
-        option(mut v, "equalizer", "Animate the equalizer", s.settings.equalizer, .Equalizer)
     }
 }

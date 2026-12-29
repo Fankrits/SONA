@@ -295,7 +295,7 @@ test "appearance messages update, clamp and toggle the expected fields" {
     assert !s.settings.closed_art && !s.settings.closed_equalizer
 }
 
-test "reset appearance restores only appearance fields and equalizer" {
+test "reset appearance restores only appearance fields" {
     let s = State {
         settings: island.core.Settings {
             shape: .Pill, hover: .Long, music: false, source: .Spotify
@@ -311,14 +311,15 @@ test "reset appearance restores only appearance fields and equalizer" {
     }
     update(mut s, .ResetAppearance, Now {})
     let d = island.core.Settings {}
-    assert s.settings.equalizer == d.equalizer && s.settings.cover_accent == d.cover_accent
+    assert s.settings.cover_accent == d.cover_accent
     assert s.settings.accent_hue == d.accent_hue && s.settings.accent_strength == d.accent_strength
     assert s.settings.background == d.background && s.settings.tint == d.tint
     assert s.settings.accent_controls == d.accent_controls && s.settings.outline == d.outline
     assert s.settings.shadow == d.shadow && s.settings.corners == d.corners
-    assert s.settings.cover_shape == d.cover_shape && s.settings.animation == d.animation
-    assert s.settings.closed_art == d.closed_art && s.settings.closed_equalizer == d.closed_equalizer
-    // Unrelated settings remain untouched.
+    assert s.settings.animation == d.animation
+    // Unrelated settings (including media display options) remain untouched.
+    assert !s.settings.equalizer && s.settings.cover_shape == .Square
+    assert !s.settings.closed_art && !s.settings.closed_equalizer
     assert s.settings.shape == .Pill && s.settings.hover == .Long && !s.settings.music
     assert s.settings.source == .Spotify && s.settings.presets == [2, 10, 45]
     assert !s.settings.open_when_done && s.settings.timer_sound
