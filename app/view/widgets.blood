@@ -6,12 +6,8 @@ priv fn type_style(mut v: ui.View<island.Msg>, size: f32, face: u8, shade: u8) -
     v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(island.gray(shade)) })
 }
 
-/// An icon of `side` points at `alpha`. AirDrop uses the system's full-colour icon when available.
+/// An icon of `side` points at `alpha`.
 priv fn glyph(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, icon: island.Icon, side: f32, alpha: f32) {
-    if icon == .Broadcast && !assets.airdrop_icon.is_none() {
-        v.image(key, ui.Size { w: side, h: side }, assets.airdrop_icon)
-        return
-    }
     let ink = v.style(ui.Style { opacity: alpha })
     v.image_styled(key, ui.Size { w: side, h: side }, assets.icon(icon), ink)
 }
