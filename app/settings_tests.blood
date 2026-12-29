@@ -128,8 +128,10 @@ test "the island page changes shape and hover delay" {
     assert s.settings.hover == .Long
 }
 
-test "the timer page steps presets" {
+test "the timer page steps presets and toggles the tab" {
     let s = window_state(.Timer)
+    choose_in_window(mut s, in_page("what").child("on").child("action"))
+    assert !s.settings.timer
     choose_in_window(mut s, in_page("presets").child("first").child("more"))
     assert s.settings.presets == [2, 5, 25]
     choose_in_window(mut s, in_page("presets").child("third").child("less"))

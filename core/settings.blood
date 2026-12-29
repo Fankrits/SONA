@@ -51,6 +51,8 @@ pub struct Settings {
     pub animation: island.core.Animation = island.core.Animation.Standard
     pub closed_art: bool = true
     pub closed_equalizer: bool = true
+    /// Whether the island shows the timer tab.
+    pub timer: bool = true
     /// The timer's three presets, in minutes.
     pub presets: [u64; 3] = [1, 5, 25]
     pub open_when_done: bool = true
@@ -89,6 +91,7 @@ priv struct SettingsFile {
     animation: str = "standard"
     closed_art: bool = true
     closed_equalizer: bool = true
+    timer: bool = true
     presets: Vec<u64> = [1, 5, 25]
     open_when_done: bool = true
     timer_sound: bool = false
@@ -151,6 +154,7 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         animation: animation.clone()
         closed_art: s.closed_art
         closed_equalizer: s.closed_equalizer
+        timer: s.timer
         presets: [s.presets[0], s.presets[1], s.presets[2]]
         open_when_done: s.open_when_done
         timer_sound: s.timer_sound
@@ -218,6 +222,7 @@ pub fn decode_settings(text: str) -> island.core.Settings {
         }
         closed_art: file.closed_art
         closed_equalizer: file.closed_equalizer
+        timer: file.timer
         presets: island.core.presets_from(file.presets)
         open_when_done: file.open_when_done
         timer_sound: file.timer_sound

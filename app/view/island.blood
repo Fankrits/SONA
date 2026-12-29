@@ -101,9 +101,10 @@ priv fn expanded(s: island.State, assets: island.Assets, mut v: ui.View<island.M
             } else {
                 header(s, assets, mut v)
                 match s.shown_tab() {
-                    .Music => music(s, assets, mut v)
-                    .Shelf => shelf(s, assets, mut v)
-                    .Timer => timer(s, assets, mut v)
+                    .Some(.Music) => music(s, assets, mut v)
+                    .Some(.Shelf) => shelf(s, assets, mut v)
+                    .Some(.Timer) => timer(s, assets, mut v)
+                    .None => notice(s.settings.cover_shape, mut v, assets, "No tabs enabled", "Turn a feature back on in Settings")
                 }
             }
         }

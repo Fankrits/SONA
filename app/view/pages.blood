@@ -146,6 +146,9 @@ priv fn media_page(s: island.State, mut v: ui.View<island.Msg>) {
 
 priv fn timer_page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     title(mut v, "Timer")
+    group(mut v, "what") { mut v =>
+        option(mut v, "on", "Show timer on the island", s.settings.timer, .Timer)
+    }
     group(mut v, "presets") { mut v =>
         preset(s, assets, mut v, "first", "First preset", 0)
         preset(s, assets, mut v, "second", "Second preset", 1)

@@ -11,9 +11,11 @@ priv fn with_files(mut s: island.State) {
 test "a disabled feature's tab gives way to another" {
     let s = State { mac: true, tab: .Music }
     s.settings.music = false
-    assert s.shown_tab() == .Shelf
+    assert s.shown_tab() == .Some(.Shelf)
     s.settings.shelf = false
-    assert s.shown_tab() == .Timer
+    assert s.shown_tab() == .Some(.Timer)
+    s.settings.timer = false
+    assert s.shown_tab() is .None
 }
 
 test "clicking a shelf tile opens the file and its cross removes it" {

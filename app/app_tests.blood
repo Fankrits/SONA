@@ -255,13 +255,19 @@ test "moving away closes an island that opened by itself" {
 test "switching music off leaves out its tab" {
     let s = open_state(.Music)
     s.settings.music = false
-    assert s.shown_tab() == .Timer
+    assert s.shown_tab() == .Some(.Timer)
     let assets = island.Assets.new()
     let w = ui.Scene.open<island.Msg>(256, OPEN_W, OPEN_H)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
     assert w.rect_of(in_content("header").child("tab-music")) is .None
     assert !(w.rect_of(in_content("timer-tab")) is .None)
+    s.settings.timer = false
+    assert s.shown_tab() is .None
+    let w2 = ui.Scene.open<island.Msg>(256, OPEN_W, OPEN_H)
+    let _ = w2.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    assert w2.rect_of(in_content("header").child("tab-timer")) is .None
+    assert !(w2.rect_of(in_content("notice")) is .None)
 }
 
 test "the timer tab offers the chosen presets" {

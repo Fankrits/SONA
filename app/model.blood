@@ -19,6 +19,7 @@ pub enum Flag {
     Shadow
     ClosedArt
     ClosedEqualizer
+    Timer
     OpenWhenDone
     TimerSound
     Shelf
@@ -195,13 +196,24 @@ pub fn updates_of(status: i32) -> island.Updates {
 }
 
 /// The tab to show: the chosen one, unless its feature has been switched off.
-pub fn State.shown_tab(s: island.State) -> island.Tab {
+/// `.None` when every tab is turned off.
+pub fn State.shown_tab(s: island.State) -> Option<island.Tab> {
     let music = s.settings.music
     let shelf = s.zones().shelf
+    let timer = s.settings.timer
     match s.tab {
-        .Music if !music => if shelf { .Shelf } else { .Timer }
-        .Shelf if !shelf => if music { .Music } else { .Timer }
-        other => other
+        .Music if music => .Some(.Music)
+        .Shelf if shelf => .Some(.Shelf)
+        .Timer if timer => .Some(.Timer)
+        _ => if music {
+            .Some(.Music)
+        } else if shelf {
+            .Some(.Shelf)
+        } else if timer {
+            .Some(.Timer)
+        } else {
+            .None
+        }
     }
 }
 
@@ -236,11 +248,11 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             let was_done = s.timer.phase is .Done
             s.timer.tick(now.mono_ns)
             if !was_done && s.timer.phase is .Done {
-                if s.settings.open_when_done {
+                if s.settings.timer && s.settings.open_when_done {
                     island.open_island(mut s)
                     s.tab = .Timer
                 }
-                if s.mac && s.settings.timer_sound { s.actions.push(.Chime) }
+                if s.settings.timer && s.mac && s.settings.timer_sound { s.actions.push(.Chime) }
             }
         }
         .Frame => {}
@@ -373,6 +385,7 @@ priv fn toggle(mut s: island.State, flag: island.Flag) {
         .Shadow => s.settings.shadow = !s.settings.shadow
         .ClosedArt => s.settings.closed_art = !s.settings.closed_art
         .ClosedEqualizer => s.settings.closed_equalizer = !s.settings.closed_equalizer
+        .Timer => s.settings.timer = !s.settings.timer
         .OpenWhenDone => s.settings.open_when_done = !s.settings.open_when_done
         .TimerSound => s.settings.timer_sound = !s.settings.timer_sound
         .Shelf => s.settings.shelf = !s.settings.shelf
