@@ -272,3 +272,27 @@ test "a drop lands in the zone drawn under it" {
     assert drop_zone(200.0, Zones { airdrop: false }) == .Some(.Shelf)
     assert drop_zone(0.0, Zones { shelf: false, airdrop: false }) == .None
 }
+
+test "native events parse, and anything else is ignored" {
+    assert parse_native("leave") == .Some(.DragLeave)
+    assert parse_native("over\0-12") == .Some(.DragOver(-12.0))
+    assert parse_native("dragend\01") == .Some(.DragEnd(true))
+    assert parse_native("menu\0settings") == .Some(.Menu(.Settings))
+    let .Some(.Drop(dx, paths)) = parse_native("drop\070\0/a b\0/c\nd") else {
+        assert false
+        return
+    }
+    assert dx == 70.0 && paths.len() == 2 && paths[1] == "/c\nd"
+    let .Some(.Picked(zone, picked)) = parse_native("picked\0airdrop\0/x") else {
+        assert false
+        return
+    }
+    assert zone == .AirDrop && picked.len() == 1
+    assert parse_native("drop\070") == .Some(.Drop(70.0, []))
+    assert parse_native("promised\070\0/tmp/a b") == .Some(.Promised(70.0, ["/tmp/a b"]))
+    assert parse_native("promised\070") == .None
+    assert parse_native("picked\0shelf") == .None
+    assert parse_native("over\0east") == .None
+    assert parse_native("menu\0dance") == .None
+    assert parse_native("") == .None
+}

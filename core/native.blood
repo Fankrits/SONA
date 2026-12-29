@@ -1,0 +1,92 @@
+/// What the macOS side reports (app/native/desktop_mac.m). One event is a list of fields
+/// separated by NUL bytes, because a file path may hold any other character.
+namespace island.core
+
+/// The entries of the menu bar item's menu.
+@derive(Copy, Eq, Show)
+pub enum MenuItem { Shelf, AddFiles, AirdropFiles, ClearShelf, Settings, Updates, About, Quit }
+
+@derive(Eq, Show)
+pub enum NativeEvent {
+    /// Files are being dragged over the island, this many points right of its center.
+    DragOver(f32)
+    DragLeave
+    /// Files were let go on the island. Files that do not exist yet (from Photos, say) send a
+    /// drop with no paths, and `Promised` once the source has written them.
+    Drop(f32, Vec<str>)
+    Promised(f32, Vec<str>)
+    /// A tile dragged off the shelf was let go; true when something accepted it.
+    DragEnd(bool)
+    Menu(island.core.MenuItem)
+    /// Files chosen in an open panel, for this zone.
+    Picked(island.core.DropZone, Vec<str>)
+}
+
+/// One event, or `.None` for anything that does not follow the protocol.
+pub fn parse_native(bytes: [u8]) -> Option<island.core.NativeEvent> {
+    let text = std.text.from_utf8_lossy(bytes)
+    let parts = text.split("\0")
+    if parts.len() == 0 { return .None }
+    let kind = parts[0].clone()
+    let second: str = if parts.len() > 1 { parts[1].clone() } else { "" }
+    if kind == "leave" { return .Some(.DragLeave) }
+    if kind == "over" {
+        let .Some(dx) = (try std.num.parse_f32(second)).ok() else { return .None }
+        return .Some(.DragOver(dx))
+    }
+    if kind == "drop" || kind == "promised" {
+        let .Some(dx) = (try std.num.parse_f32(second)).ok() else { return .None }
+        let paths = island.core.rest_of(parts, 2)
+        if kind == "drop" { return .Some(.Drop(dx, paths)) }
+        if paths.is_empty() { return .None }
+        return .Some(.Promised(dx, paths))
+    }
+    if kind == "dragend" { return .Some(.DragEnd(second == "1")) }
+    if kind == "menu" {
+        let .Some(item) = island.core.menu_item(second) else { return .None }
+        return .Some(.Menu(item))
+    }
+    if kind == "picked" {
+        let zone: island.core.DropZone = if second == "airdrop" {
+            .AirDrop
+        } else if second == "shelf" {
+            .Shelf
+        } else {
+            return .None
+        }
+        let paths = island.core.rest_of(parts, 2)
+        if paths.is_empty() { return .None }
+        return .Some(.Picked(zone, paths))
+    }
+    .None
+}
+
+priv fn rest_of(parts: [str], from: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in from..parts.len() {
+        if !parts[i].is_empty() { out.push(parts[i].clone()) }
+    }
+    out
+}
+
+priv fn menu_item(word: str) -> Option<island.core.MenuItem> {
+    if word == "shelf" {
+        .Some(.Shelf)
+    } else if word == "add" {
+        .Some(.AddFiles)
+    } else if word == "airdrop" {
+        .Some(.AirdropFiles)
+    } else if word == "clear" {
+        .Some(.ClearShelf)
+    } else if word == "settings" {
+        .Some(.Settings)
+    } else if word == "updates" {
+        .Some(.Updates)
+    } else if word == "about" {
+        .Some(.About)
+    } else if word == "quit" {
+        .Some(.Quit)
+    } else {
+        .None
+    }
+}
