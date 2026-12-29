@@ -495,6 +495,15 @@ test "body applies gradient only when open, matches ears to top, outlines and re
     assert std.f32.abs(o_ear[0u64].to_f32() - top[0u64].to_f32()) < 0.01
     assert std.f32.abs(o_ear[2u64].to_f32() - top[2u64].to_f32()) < 0.01
 
+    // A tinted island keeps its shadow and outline, and the notch's top corners stay square.
+    open_tint.settings.outline = true
+    let fb_both = capture_frame(open_tint, assets, OPEN_W, OPEN_H)
+    assert has_gradient_quad(fb_both) is .Some(_)
+    assert has_shadow_quad(fb_both)
+    assert has_border_quad(fb_both, 440.0, 188.0) is .Some(_)
+    let .Some(shape) = has_gradient_quad(fb_both) else { assert false; return }
+    assert std.simd.f16x4.to_array(shape.radii)[0u64].to_f32() == 0.0
+
     // Outline adds a dimmed accent border; shadow off removes shadow.
     let outlined = open_state(.Music)
     outlined.settings.outline = true

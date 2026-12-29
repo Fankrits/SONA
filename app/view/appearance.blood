@@ -57,7 +57,7 @@ priv fn preview(s: island.State, assets: island.Assets, mut v: ui.View<island.Ms
         }
         radii: .Some(ui.CornerRadii.new(top_r, top_r, bottom_r, bottom_r))
         border: if s.settings.outline {
-            .Some(accent_col)
+            .Some(island.rgb(island.core.shade(look.accent, 60)))
         } else if pill {
             .Some(island.gray(island.BORDER))
         } else {
@@ -84,7 +84,11 @@ priv fn preview(s: island.State, assets: island.Assets, mut v: ui.View<island.Ms
                 v.text("artist", "Sample Artist", sub)
                 progress(mut v, "seek", 0.58, 168.0, accent_col)
                 v.row("controls", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    let dot_ink = if s.settings.accent_controls { accent_col } else { island.gray(island.BRIGHT) }
+                    let dot_ink = if s.settings.accent_controls && !is_neutral_rgb(look.accent) {
+                        island.rgb(island.core.shade(look.accent, 35))
+                    } else {
+                        island.gray(island.HOVER)
+                    }
                     let side_dot = v.style(ui.Style { bg: .Some(island.gray(island.SELECTED)), corners: .Circle })
                     let main_dot = v.style(ui.Style { bg: .Some(dot_ink), corners: .Circle })
                     v.rect("prev", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: side_dot })
@@ -134,7 +138,9 @@ priv fn colour_group(s: island.State, mut v: ui.View<island.Msg>) {
 }
 
 priv fn swatch(s: island.State, mut v: ui.View<island.Msg>, key: str, label: str, hue: u64, strength: u64) {
-    let selected = !s.settings.cover_accent && s.settings.accent_hue == hue && s.settings.accent_strength == strength
+    // Without strength every hue is the same white.
+    let same_hue = s.settings.accent_hue == hue || strength == 0
+    let selected = !s.settings.cover_accent && s.settings.accent_strength == strength && same_hue
     let fill = island.rgb(island.core.hue_color(hue, strength))
     let style = v.style(ui.Style {
         bg: .Some(fill)

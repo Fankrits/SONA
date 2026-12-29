@@ -429,3 +429,13 @@ test "native events parse, and anything else is ignored" {
     assert parse_native("thumbnail\0/a\0/b") == .None
     assert parse_native("") == .None
 }
+
+test "tinted backgrounds stay dark enough for grey text on the brightest colours" {
+    let white = island.core.Rgb { r: 235, g: 235, b: 235 }
+    let cover = island.core.Palette { primary: white, secondary: island.core.Rgb { r: 235, g: 235, b: 0 } }
+    let s = island.core.Settings { background: .Tinted, tint: island.core.TINT_MAX }
+    let look = island.core.look(s, .Some(cover))
+    for c in [look.top, look.bottom] {
+        assert (c.r.to_u64() * 299 + c.g.to_u64() * 587 + c.b.to_u64() * 114) / 1000 <= island.core.BACKGROUND_MAX_LUMA
+    }
+}

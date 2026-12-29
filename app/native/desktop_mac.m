@@ -12,7 +12,6 @@
 
 #define SIDE 96              // a thumbnail's width and height in pixels
 #define MAX_PATHS 256        // further files in one drop or panel are left out
-#define THUMB_CACHE_LIMIT 128
 #define THUMB_FAILED_LIMIT 256
 
 static NSMutableArray<NSData *> *events; // each one a list of fields separated by NUL bytes
@@ -404,14 +403,15 @@ static CGImageRef picture_of(NSURL *url) CF_RETURNS_RETAINED {
     return image;
 }
 
-static NSCache<NSString *, NSData *> *thumb_cache;
+// Finished thumbnails waiting to be read, each handed over once. An evicting cache here could drop
+// one before it was read, which would ask QuickLook again, without end.
+static NSMutableDictionary<NSString *, NSData *> *thumb_ready;
 static NSCache<NSString *, NSNumber *> *thumb_failed;
 static NSMutableSet<NSString *> *thumb_in_flight;
 
 static void ensure_thumb_caches(void) {
-    if (thumb_cache) return;
-    thumb_cache = [NSCache new];
-    thumb_cache.countLimit = THUMB_CACHE_LIMIT;
+    if (thumb_ready) return;
+    thumb_ready = [NSMutableDictionary dictionary];
     thumb_failed = [NSCache new];
     thumb_failed.countLimit = THUMB_FAILED_LIMIT;
     thumb_in_flight = [NSMutableSet set];
@@ -441,7 +441,7 @@ static void request_quicklook(NSString *file, NSURL *url) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [thumb_in_flight removeObject:file];
             if (data) {
-                [thumb_cache setObject:data forKey:file];
+                thumb_ready[file] = data;
                 push(@[ @"thumbnail", file ]);
             } else {
                 [thumb_failed setObject:@YES forKey:file];
@@ -467,9 +467,10 @@ uint64_t blood_island_thumbnail(const uint8_t *path, uint64_t len, uint8_t *out,
                     return ok ? 1 : 0;
                 }
                 ensure_thumb_caches();
-                NSData *cached = [thumb_cache objectForKey:file];
+                NSData *cached = thumb_ready[file];
                 if (cached.length == SIDE * SIDE * 4) {
                     memcpy(out, cached.bytes, SIDE * SIDE * 4);
+                    [thumb_ready removeObjectForKey:file];
                     return 1;
                 }
                 request_quicklook(file, url);

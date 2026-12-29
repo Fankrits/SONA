@@ -271,6 +271,9 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
                 panel.load_airdrop_icon(mut w)
                 redraw = true
             }
+            let shown = panel.cover
+            panel.show_cover(mut w, state.media)
+            if panel.cover != shown { redraw = true }
             if state.focus_settings {
                 state.focus_settings = false
                 let _ = w.set_visible(true)
