@@ -1,0 +1,250 @@
+/// The Appearance page of the settings window: live preview, accent colour, background,
+/// corners, cover art shape, animation feel, and detail toggles.
+namespace island.view
+
+priv const PREVIEW_W: f32 = 280.0
+priv const PREVIEW_H: f32 = 96.0
+priv const PREVIEW_COVER: f32 = 52.0
+priv const SLIDER_W: f32 = 220.0
+
+priv fn clamp_u64(value: f32, low: u64, high: u64) -> u64 {
+    let rounded = std.f32.round(std.f32.max(value, 0.0)).to_u64()
+    std.num.clamp(rounded, low, high)
+}
+
+priv fn appearance_page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    title(mut v, "Appearance")
+    preview(s, assets, mut v)
+    colour_group(s, mut v)
+    background_group(s, mut v)
+    shape_group(s, mut v)
+    details_group(s, mut v)
+    group(mut v, "reset") { mut v =>
+        line(mut v, "appearance", "Restore appearance settings to their defaults") { mut v =>
+            button(mut v, "reset", "Reset appearance", .Danger, .ResetAppearance)
+        }
+    }
+}
+
+priv fn preview(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let look = island.core.look(s.settings, s.palette)
+    let accent_col = island.rgb(look.accent)
+    let top_col = island.rgb(look.top)
+    let bottom_col = island.rgb(look.bottom)
+    let pill = s.settings.shape == .Pill
+    let bottom_r: f32 = match s.settings.corners {
+        .Sharp => 10.0
+        .Regular => 18.0
+        .Round => 28.0
+    }
+    let top_r: f32 = if pill { bottom_r } else { 0.0 }
+    let cover_r: f32 = match s.settings.cover_shape {
+        .Square => 0.0
+        .Rounded => 10.0
+        .Circle => PREVIEW_COVER / 2.0
+    }
+    let stage = v.style(ui.Style {
+        bg: .Some(island.gray(island.TILE))
+        radius: 10.0
+        pad: ui.Insets { left: 16.0, top: if pill { 18.0 } else { 0.0 }, right: 16.0, bottom: 18.0 }
+    })
+    let body = v.style(ui.Style {
+        bg: .Some(top_col)
+        gradient: if s.settings.background == .Black {
+            .None
+        } else {
+            .Some(ui.Gradient { from: top_col, to: bottom_col, vertical: true })
+        }
+        radii: .Some(ui.CornerRadii.new(top_r, top_r, bottom_r, bottom_r))
+        border: if s.settings.outline {
+            .Some(accent_col)
+        } else if pill {
+            .Some(island.gray(island.BORDER))
+        } else {
+            .None
+        }
+        border_w: if s.settings.outline || pill { 1.0 } else { 0.0 }
+        shadow_blur: if s.settings.shadow { 16.0 } else { 0.0 }
+        shadow_dy: if s.settings.shadow { 6.0 } else { 0.0 }
+        shadow_alpha: if s.settings.shadow { 0.5 } else { 0.0 }
+        clip_children: true
+        pad: ui.Insets.xy(16.0, 12.0)
+    })
+    v.col("preview", ui.Box { h: .Fixed { pt: 132.0 }, align: .Center, justify: if pill { .Center } else { .Start }, style: stage }) { mut v =>
+        v.row("island", ui.Box { w: .Fixed { pt: PREVIEW_W }, h: .Fixed { pt: PREVIEW_H }, gap: 14.0, align: .Center, style: body }) { mut v =>
+            artwork(mut v, assets, "art", assets.cover, PREVIEW_COVER, cover_r)
+            v.col("details", ui.Box { gap: 5.0 }) { mut v =>
+                let heading = type_style(mut v, 13.0, ui.FACE_SEMIBOLD, island.BRIGHT)
+                let sub = type_style(mut v, 11.0, ui.FACE_REGULAR, island.SECONDARY)
+                v.row("top", ui.Box { align: .Center }) { mut v =>
+                    v.text("title", "Now Playing", heading)
+                    v.space()
+                    equalizer(mut v, "bars", accent_col, false)
+                }
+                v.text("artist", "Sample Artist", sub)
+                progress(mut v, "seek", 0.58, 168.0, accent_col)
+                v.row("controls", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    let dot_ink = if s.settings.accent_controls { accent_col } else { island.gray(island.BRIGHT) }
+                    let side_dot = v.style(ui.Style { bg: .Some(island.gray(island.SELECTED)), corners: .Circle })
+                    let main_dot = v.style(ui.Style { bg: .Some(dot_ink), corners: .Circle })
+                    v.rect("prev", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: side_dot })
+                    v.rect("play", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: main_dot })
+                    v.rect("next", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: side_dot })
+                }
+            }
+        }
+    }
+}
+
+priv fn colour_group(s: island.State, mut v: ui.View<island.Msg>) {
+    group(mut v, "colour") { mut v =>
+        line(mut v, "source", "Accent colour") { mut v =>
+            let choice: u64 = if s.settings.cover_accent { 0 } else { 1 }
+            ui.kit.segments(mut v, "pick", ["Album art", "Custom"], choice, 180.0, .Dark) { i =>
+                .SetAccentSource(i == 0)
+            }
+        }
+        line(mut v, "presets", "Presets") { mut v =>
+            v.row("swatches", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                swatch(s, mut v, "white", "White", 0, 0)
+                swatch(s, mut v, "red", "Red", 0, 85)
+                swatch(s, mut v, "orange", "Orange", 28, 85)
+                swatch(s, mut v, "yellow", "Yellow", 50, 85)
+                swatch(s, mut v, "green", "Green", 130, 80)
+                swatch(s, mut v, "teal", "Teal", 175, 80)
+                swatch(s, mut v, "blue", "Blue", 215, 85)
+                swatch(s, mut v, "purple", "Purple", 275, 80)
+            }
+        }
+        let hue = s.settings.accent_hue
+        let strength = s.settings.accent_strength
+        let hue_spec = ui.kit.SliderSpec { min: 0.0, max: island.core.HUE_MAX.to_f32(), step: 1.0, width: SLIDER_W }
+        let strength_spec = ui.kit.SliderSpec { min: 0.0, max: island.core.STRENGTH_MAX.to_f32(), step: 1.0, width: SLIDER_W }
+        v.row("hue", ui.Box { pad: ui.Insets.xy(16.0, 4.0) }) { mut v =>
+            ui.kit.slider(mut v, "slider", "Hue", hue.to_f32(), hue_spec, .Dark) { value =>
+                .SetAccent(clamp_u64(value, 0, island.core.HUE_MAX), strength)
+            }
+        }
+        v.row("strength", ui.Box { pad: ui.Insets.xy(16.0, 4.0) }) { mut v =>
+            ui.kit.slider(mut v, "slider", "Strength", strength.to_f32(), strength_spec, .Dark) { value =>
+                .SetAccent(hue, clamp_u64(value, 0, island.core.STRENGTH_MAX))
+            }
+        }
+    }
+}
+
+priv fn swatch(s: island.State, mut v: ui.View<island.Msg>, key: str, label: str, hue: u64, strength: u64) {
+    let selected = !s.settings.cover_accent && s.settings.accent_hue == hue && s.settings.accent_strength == strength
+    let fill = island.rgb(island.core.hue_color(hue, strength))
+    let style = v.style(ui.Style {
+        bg: .Some(fill)
+        corners: .Circle
+        border: if selected { .Some(island.gray(island.BRIGHT)) } else { .Some(island.gray(island.BORDER)) }
+        border_w: if selected { 2.0 } else { 1.0 }
+    })
+    v.rect(key, ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, style })
+    v.on_click(.SetAccent(hue, strength))
+    v.describe_click_label(label)
+}
+
+priv fn background_group(s: island.State, mut v: ui.View<island.Msg>) {
+    group(mut v, "background") { mut v =>
+        line(mut v, "mode", "Background") { mut v =>
+            let choice: u64 = match s.settings.background {
+                .Black => 0
+                .Tinted => 1
+                .Fade => 2
+            }
+            ui.kit.segments(mut v, "pick", ["Black", "Tinted", "Fade"], choice, 220.0, .Dark) { i =>
+                if i == 2 {
+                    .SetBackground(.Fade)
+                } else if i == 1 {
+                    .SetBackground(.Tinted)
+                } else {
+                    .SetBackground(.Black)
+                }
+            }
+        }
+        if s.settings.background != .Black {
+            let tint_spec = ui.kit.SliderSpec {
+                min: island.core.TINT_MIN.to_f32()
+                max: island.core.TINT_MAX.to_f32()
+                step: 1.0
+                width: SLIDER_W
+            }
+            v.row("tint", ui.Box { pad: ui.Insets.xy(16.0, 4.0) }) { mut v =>
+                ui.kit.slider(mut v, "slider", "Tint strength", s.settings.tint.to_f32(), tint_spec, .Dark) { value =>
+                    .SetTint(clamp_u64(value, island.core.TINT_MIN, island.core.TINT_MAX))
+                }
+            }
+        }
+    }
+    note(mut v, "bg-note", "Colours follow the album cover when there is one; the closed island stays black.")
+}
+
+priv fn shape_group(s: island.State, mut v: ui.View<island.Msg>) {
+    group(mut v, "shape") { mut v =>
+        line(mut v, "corners", "Corners") { mut v =>
+            let choice: u64 = match s.settings.corners {
+                .Sharp => 0
+                .Regular => 1
+                .Round => 2
+            }
+            ui.kit.segments(mut v, "pick", ["Sharp", "Regular", "Round"], choice, 220.0, .Dark) { i =>
+                if i == 2 {
+                    .SetCorners(.Round)
+                } else if i == 1 {
+                    .SetCorners(.Regular)
+                } else {
+                    .SetCorners(.Sharp)
+                }
+            }
+        }
+        line(mut v, "cover", "Cover art shape") { mut v =>
+            let choice: u64 = match s.settings.cover_shape {
+                .Rounded => 0
+                .Square => 1
+                .Circle => 2
+            }
+            ui.kit.segments(mut v, "pick", ["Rounded", "Square", "Circle"], choice, 220.0, .Dark) { i =>
+                if i == 2 {
+                    .SetCoverShape(.Circle)
+                } else if i == 1 {
+                    .SetCoverShape(.Square)
+                } else {
+                    .SetCoverShape(.Rounded)
+                }
+            }
+        }
+        line(mut v, "animation", "Animation") { mut v =>
+            let choice: u64 = match s.settings.animation {
+                .Standard => 0
+                .Calm => 1
+                .Snappy => 2
+                .Bouncy => 3
+            }
+            ui.kit.segments(mut v, "pick", ["Standard", "Calm", "Snappy", "Bouncy"], choice, 290.0, .Dark) { i =>
+                if i == 3 {
+                    .SetAnimation(.Bouncy)
+                } else if i == 2 {
+                    .SetAnimation(.Snappy)
+                } else if i == 1 {
+                    .SetAnimation(.Calm)
+                } else {
+                    .SetAnimation(.Standard)
+                }
+            }
+        }
+    }
+}
+
+priv fn details_group(s: island.State, mut v: ui.View<island.Msg>) {
+    group(mut v, "details") { mut v =>
+        option(mut v, "accent-controls", "Accent on controls", s.settings.accent_controls, .AccentControls)
+        option(mut v, "outline", "Accent outline", s.settings.outline, .Outline)
+        option(mut v, "shadow", "Shadow", s.settings.shadow, .Shadow)
+        option(mut v, "closed-art", "Show cover when closed", s.settings.closed_art, .ClosedArt)
+        option(mut v, "closed-equalizer", "Show equalizer when closed", s.settings.closed_equalizer, .ClosedEqualizer)
+        option(mut v, "equalizer", "Animate the equalizer", s.settings.equalizer, .Equalizer)
+    }
+}

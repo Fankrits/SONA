@@ -36,8 +36,80 @@ test "the media page chooses the player and what to show" {
     assert s.settings.source == .Spotify
     choose_in_window(mut s, in_page("what").child("music").child("action"))
     assert !s.settings.music
-    choose_in_window(mut s, in_page("look").child("equalizer").child("action"))
-    assert !s.settings.equalizer
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, WINDOW_W, WINDOW_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.settings_window(s, assets, mut v) })
+    assert w.rect_of(in_page("look")) is .None
+}
+
+test "the appearance page switches colour, background, shape, details and resets" {
+    let s = window_state(.General)
+    choose_in_window(mut s, ui.key("window").child("sidebar").child("appearance"))
+    assert s.page == .Appearance
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, WINDOW_W, WINDOW_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.settings_window(s, assets, mut v) })
+    assert !(w.rect_of(in_page("preview").child("island")) is .None)
+    assert !(w.rect_of(in_page("colour").child("hue").child("slider")) is .None)
+    assert !(w.rect_of(in_page("colour").child("strength").child("slider")) is .None)
+    assert w.rect_of(in_page("background").child("tint")) is .None
+    // Swatches and colour source.
+    choose_in_window(mut s, in_page("colour").child("presets").child("swatches").child("blue"))
+    assert !s.settings.cover_accent && s.settings.accent_hue == 215 && s.settings.accent_strength == 85
+    choose_in_window(mut s, in_page("colour").child("source").child("pick").child("items").child("Album art"))
+    assert s.settings.cover_accent
+    // Background reveals tint slider when not Black.
+    choose_in_window(mut s, in_page("background").child("mode").child("pick").child("items").child("Tinted"))
+    assert s.settings.background == .Tinted
+    let tall = ui.Scene.open<island.Msg>(256, WINDOW_W, 1200.0)
+    let _ = tall.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.settings_window(s, assets, mut v) })
+    assert !(tall.rect_of(in_page("background").child("tint").child("slider")) is .None)
+    // Shape, details and reset sit below the initial 520pt viewport, inside the scroll area.
+    for id in [
+        in_page("shape").child("corners").child("pick").child("items").child("Round")
+        in_page("shape").child("cover").child("pick").child("items").child("Circle")
+        in_page("shape").child("animation").child("pick").child("items").child("Bouncy")
+        in_page("details").child("accent-controls").child("action")
+        in_page("details").child("outline").child("action")
+        in_page("details").child("shadow").child("action")
+        in_page("details").child("closed-art").child("action")
+        in_page("details").child("closed-equalizer").child("action")
+        in_page("details").child("equalizer").child("action")
+    ] {
+        assert !(tall.rect_of(id) is .None)
+        tall.input_with(mut s, .Activate { id }, { s, mut v => island.view.settings_window(s, assets, mut v) }) { mut s, move msg, move cmds =>
+            island.update(mut s, msg, island.Now {})
+            move cmds
+        }
+    }
+    assert s.settings.corners == .Round && s.settings.cover_shape == .Circle && s.settings.animation == .Bouncy
+    assert !s.settings.accent_controls && s.settings.outline && !s.settings.shadow
+    assert !s.settings.closed_art && !s.settings.closed_equalizer && !s.settings.equalizer
+    // Reset restores only appearance fields.
+    s.settings.shape = .Pill
+    tall.input_with(mut s, .Activate { id: in_page("reset").child("appearance").child("reset") }, { s, mut v => island.view.settings_window(s, assets, mut v) }) { mut s, move msg, move cmds =>
+        island.update(mut s, msg, island.Now {})
+        move cmds
+    }
+    assert s.settings.shape == .Pill && s.settings.cover_accent && s.settings.background == .Black
+    assert s.settings.corners == .Regular && s.settings.cover_shape == .Rounded && s.settings.animation == .Standard
+    assert s.settings.equalizer && s.settings.shadow && !s.settings.outline
+}
+
+test "the appearance preview accepts a cover palette" {
+    let s = window_state(.Appearance)
+    s.palette = .Some(island.core.Palette {
+        primary: island.core.Rgb { r: 220, g: 80, b: 60 }
+        secondary: island.core.Rgb { r: 60, g: 40, b: 140 }
+    })
+    s.settings.background = .Fade
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, WINDOW_W, WINDOW_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.settings_window(s, assets, mut v) })
+    assert !(w.rect_of(in_page("preview").child("island")) is .None)
 }
 
 test "the island page changes shape and hover delay" {
@@ -98,6 +170,7 @@ test "off macOS the settings window leaves out what only macOS has" {
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.settings_window(s, assets, mut v) })
     let sidebar = ui.key("window").child("sidebar")
     assert w.rect_of(sidebar.child("shelf")) is .None && w.rect_of(sidebar.child("airdrop")) is .None
+    assert !(w.rect_of(sidebar.child("appearance")) is .None)
     assert w.rect_of(in_page("startup")) is .None && !(w.rect_of(in_page("data")) is .None)
 }
 

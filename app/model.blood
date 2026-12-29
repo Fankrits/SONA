@@ -6,7 +6,7 @@ pub enum Tab { Music, Shelf, Timer }
 
 /// The pages of the settings window, in sidebar order.
 @derive(Copy, Eq, Show)
-pub enum Page { General, Island, Media, Timer, Shelf, Airdrop, About }
+pub enum Page { General, Island, Appearance, Media, Timer, Shelf, Airdrop, About }
 
 /// An on or off switch, as a message names it.
 @derive(Copy, Eq, Show)
@@ -147,6 +147,7 @@ pub struct State {
     pub focus_settings: bool = false
     pub login: island.LoginItem = island.LoginItem.Unavailable
     pub updates: island.Updates = island.Updates.Unavailable
+    pub palette: Option<island.core.Palette> = .None
     pub actions: Vec<island.Action> = []
 }
 

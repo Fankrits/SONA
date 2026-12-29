@@ -24,10 +24,11 @@ pub enum Icon {
     File
     Info
     Window
+    Palette
 }
 
-pub const ALL_ICONS: [island.Icon; 20] = [
-    .Music, .Timer, .Gear, .Play, .Pause, .SkipBack, .SkipForward, .Reset, .Power, .Bell, .Note, .Tray, .Broadcast, .Close, .Plus, .Minus, .Trash, .File, .Info, .Window
+pub const ALL_ICONS: [island.Icon; 21] = [
+    .Music, .Timer, .Gear, .Play, .Pause, .SkipBack, .SkipForward, .Reset, .Power, .Bell, .Note, .Tray, .Broadcast, .Close, .Plus, .Minus, .Trash, .File, .Info, .Window, .Palette
 ]
 
 /// The SVG document for `icon`.
@@ -78,5 +79,7 @@ priv fn icon_path(icon: island.Icon) -> str {
         .Info => r"M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm-4,48a12,12,0,1,1-12,12A12,12,0,0,1,124,72Zm12,112a16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40a8,8,0,0,1,0,16Z"
         // app-window-fill
         .Window => r"M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM68,96A12,12,0,1,1,80,84,12,12,0,0,1,68,96Zm40,0a12,12,0,1,1,12-12A12,12,0,0,1,108,96Z"
+        // palette-fill
+        .Palette => r"M200.77,53.89A103.27,103.27,0,0,0,128,24h-1.07A104,104,0,0,0,24,128c0,43,26.58,79.06,69.36,94.17A32,32,0,0,0,136,192a16,16,0,0,1,16-16h46.21a31.81,31.81,0,0,0,31.2-24.88,104.43,104.43,0,0,0,2.59-24A103.28,103.28,0,0,0,200.77,53.89ZM84,168a12,12,0,1,1,12-12A12,12,0,0,1,84,168Zm0-56a12,12,0,1,1,12-12A12,12,0,0,1,84,112Zm44-24a12,12,0,1,1,12-12A12,12,0,0,1,128,88Zm44,24a12,12,0,1,1,12-12A12,12,0,0,1,172,112Z"
     }
 }
