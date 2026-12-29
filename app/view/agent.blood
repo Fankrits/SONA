@@ -11,12 +11,27 @@ priv fn agent_changed(move change: ui.FieldChange) -> island.Msg {
 priv fn agent(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     v.col("agent-tab", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
         agent_toolbar(s, assets, mut v)
-        if s.agent_model_picker_open {
-            agent_model_picker(s, mut v)
-        } else if s.agent_history_open {
-            agent_history_list(s, assets, mut v)
-        } else {
-            agent_body(s, assets, mut v)
+        let picker_t = v.spring("model-picker", if s.agent_model_picker_open { 1.0 } else { 0.0 }, island.motion_token(s.settings.animation))
+        let body_alpha = unit(1.0 - picker_t * 1.4)
+        let picker_alpha = unit(picker_t)
+        v.stack("stage", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let body_fade = v.style(ui.Style { opacity: body_alpha })
+            let picker_fade = v.style(ui.Style { opacity: picker_alpha })
+            if picker_t < 0.98 {
+                v.col("main-layer", ui.Box { w: .Fill, h: .Fill, style: body_fade }) { mut v =>
+                    if s.agent_history_open {
+                        agent_history_list(s, assets, mut v)
+                    } else {
+                        agent_body(s, assets, mut v)
+                    }
+                }
+            }
+            if picker_t > 0.02 {
+                let offset_top = (1.0 - unit(picker_t)) * 12.0
+                v.col("picker-layer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: offset_top, right: 0.0, bottom: 0.0 }, style: picker_fade }) { mut v =>
+                    agent_model_picker(s, mut v)
+                }
+            }
         }
         agent_composer(s, assets, mut v)
     }
@@ -73,6 +88,10 @@ priv fn agent_toolbar(s: island.State, assets: island.Assets, mut v: ui.View<isl
     })
     v.row("toolbar", ui.Box { h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }) { mut v =>
         v.row("status-pill", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: chip }) { mut v =>
+            let logo = assets.agent_logo(s.settings.agent_preset)
+            if !logo.is_none() {
+                v.image("logo", ui.Size { w: 13.0, h: 13.0 }, logo)
+            }
             v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot_style })
             let name = type_style(mut v, 11.5, ui.FACE_MEDIUM, island.BRIGHT)
             v.text("name", label, name)
@@ -266,6 +285,13 @@ priv fn agent_model_picker(s: island.State, mut v: ui.View<island.Msg>) {
             let h = type_style(mut v, 12.0, ui.FACE_SEMIBOLD, island.BRIGHT)
             v.text("title", "Select model", h)
         }
+        if s.agent_models.is_empty() {
+            v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                let sub = type_style(mut v, 12.0, ui.FACE_REGULAR, island.SECONDARY)
+                v.text("none", "Loading models from ${island.preset_name(s.settings.agent_preset)}…", sub)
+            }
+            return
+        }
         v.scroll("items", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
             for i in 0..s.agent_models.len() {
                 let m = s.agent_models[i].clone()
@@ -391,22 +417,19 @@ priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<is
                 }
             }
         }
-        if !s.agent_models.is_empty() {
-            let mchip = v.style(ui.Style {
-                bg: .Some(if s.agent_model_picker_open { island.gray(0x26) } else { island.gray(0x16) })
-                hover_bg: .Some(island.gray(0x22))
-                border: .Some(island.gray(0x28))
-                border_w: 1.0
-                corners: .Capsule
-                pad: ui.Insets.xy(9.0, 4.0)
-            })
-            v.row("model-pill", ui.Box { w: .Hug, gap: 4.0, align: .Center, style: mchip }) { mut v =>
-                let mlabel = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.SECONDARY)
-                v.text("m", "${island.core.ellipsize(island.active_model_label(s), 18)} ▾", mlabel)
-            }
-            v.on_click(.AgentToggleModelPicker)
-            v.describe_click_label("Select model")
+        let mchip = v.style(ui.Style {
+            bg: .Some(if s.agent_model_picker_open { island.gray(0x36) } else { island.gray(0x26) })
+            hover_bg: .Some(island.gray(0x36))
+            pressed_bg: .Some(island.gray(island.PRESSED))
+            corners: .Capsule
+            pad: ui.Insets.xy(11.0, 0.0)
+        })
+        v.row("model-pill", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 4.0, align: .Center, style: mchip }) { mut v =>
+            let mlabel = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.BRIGHT)
+            v.text("m", "${island.core.ellipsize(island.active_model_label(s), 18)} ▾", mlabel)
         }
+        v.on_click(.AgentToggleModelPicker)
+        v.describe_click_label("Select model")
         if s.agent_busy {
             let stop_btn = island.view.Button { side: 28.0, glyph: 12.0, fill: 0x26, ink: 1.0 }
             icon_button(mut v, assets, "cancel", "Stop", .Stop, stop_btn, .AgentCancel)

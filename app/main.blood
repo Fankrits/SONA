@@ -245,7 +245,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             if s.focus_search && s.is_searching() { sh.at("focus-search", s.now.mono_ns, .Tick) }
             if s.focus_agent && s.is_agent_open() { sh.at("focus-agent", s.now.mono_ns, .Tick) }
             if s.opens_ns is .Some(at) { sh.at("open", at, .Tick) }
-            if s.agent_busy { sh.every("agent-stream", std.time.millis(FRAME_MS), .Tick) }
+            if s.agent_busy || (s.is_agent_open() && !s.agent_ready && s.agent_error.is_empty()) { sh.every("agent-stream", std.time.millis(FRAME_MS), .Tick) }
             if s.media.playback == .Playing && s.settings.music && s.settings.equalizer {
                 sh.every("equalizer", std.time.millis(FRAME_MS), .Frame)
             }

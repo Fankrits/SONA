@@ -24,6 +24,8 @@ pub struct Assets {
     pub app_icon: ui.ImageId
     /// The system's full-colour AirDrop icon, uploaded for this window.
     pub airdrop_icon: ui.ImageId
+    /// Brand SVG logos for each ACP agent preset, indexed by `agent_logo_index`.
+    pub agent_logos: Vec<ui.ImageId>
 }
 
 pub fn Assets.new() -> island.Assets {
@@ -38,7 +40,15 @@ pub fn Assets.new() -> island.Assets {
         thumbs: Map.new()
         app_icon: ui.ImageId.none()
         airdrop_icon: ui.ImageId.none()
+        agent_logos: []
     }
+}
+
+/// The brand logo image for an ACP agent preset, or none for Custom / before loaded.
+pub fn Assets.agent_logo(a: island.Assets, preset: island.core.AgentPreset) -> ui.ImageId {
+    if preset == .Custom { return ui.ImageId.none() }
+    let idx = island.agent_logo_index(preset)
+    if idx < a.agent_logos.len() { a.agent_logos[idx] } else { ui.ImageId.none() }
 }
 
 /// The image for `icon`, or none before the first window is open.
@@ -60,6 +70,15 @@ pub fn Assets.load_icons(mut a: island.Assets, mut w: ui.Window, scale: f32) nee
         let document = std.bytes.of_str(island.icon_svg(icon))
         let .Some(surface) = (try svg.render(document.view_of(), side, side)).ok() else { continue }
         a.icons.insert(icon, w.upload_image(surface.pixels.view_of(), surface.width, surface.height))
+    }
+    a.agent_logos = []
+    for preset in island.ALL_AGENT_PRESETS {
+        let doc = std.bytes.of_str(island.agent_logo_svg(preset))
+        if (try svg.render(doc.view_of(), side, side)).ok() is .Some(surface) {
+            a.agent_logos.push(w.upload_image(surface.pixels.view_of(), surface.width, surface.height))
+        } else {
+            a.agent_logos.push(ui.ImageId.none())
+        }
     }
 }
 

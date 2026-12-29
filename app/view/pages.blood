@@ -144,7 +144,7 @@ priv fn media_page(s: island.State, mut v: ui.View<island.Msg>) {
     }
 }
 
-priv fn agent_preset_pill(s: island.State, mut v: ui.View<island.Msg>, key: str, label: str, preset: island.core.AgentPreset) {
+priv fn agent_preset_pill(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, key: str, label: str, preset: island.core.AgentPreset) {
     let selected = s.settings.agent_preset == preset
     let st = v.style(ui.Style {
         bg: if selected { .Some(island.gray(0x2c)) } else { .Some(island.gray(0x12)) }
@@ -154,7 +154,11 @@ priv fn agent_preset_pill(s: island.State, mut v: ui.View<island.Msg>, key: str,
         corners: .Capsule
         pad: ui.Insets.xy(10.0, 5.0)
     })
-    v.col(key, ui.Box { w: .Fill, align: .Center, justify: .Center, style: st }) { mut v =>
+    v.row(key, ui.Box { w: .Fill, gap: 6.0, align: .Center, justify: .Center, style: st }) { mut v =>
+        let logo = assets.agent_logo(preset)
+        if !logo.is_none() {
+            v.image("logo", ui.Size { w: 13.0, h: 13.0 }, logo)
+        }
         let t = type_style(mut v, 12.0, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, if selected { island.BRIGHT } else { island.SECONDARY })
         v.text("label", label, t)
     }
@@ -162,7 +166,7 @@ priv fn agent_preset_pill(s: island.State, mut v: ui.View<island.Msg>, key: str,
     v.describe_click_label(label)
 }
 
-priv fn agent_page(s: island.State, mut v: ui.View<island.Msg>) {
+priv fn agent_page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     title(mut v, "Agent")
     group(mut v, "what") { mut v =>
         option(mut v, "on", "Show Agent tab on the island", s.settings.agent, .Agent)
@@ -174,16 +178,14 @@ priv fn agent_page(s: island.State, mut v: ui.View<island.Msg>) {
             v.text("label", "Agent", words)
             v.col("grid", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                 v.row("r1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    agent_preset_pill(s, mut v, "opencode", "OpenCode", .OpenCode)
-                    agent_preset_pill(s, mut v, "gemini", "Gemini", .Gemini)
-                    agent_preset_pill(s, mut v, "agy", "AGY", .Antigravity)
-                    agent_preset_pill(s, mut v, "claude", "Claude", .Claude)
+                    agent_preset_pill(s, assets, mut v, "opencode", "OpenCode", .OpenCode)
+                    agent_preset_pill(s, assets, mut v, "agy", "AGY", .Antigravity)
+                    agent_preset_pill(s, assets, mut v, "claude", "Claude", .Claude)
                 }
                 v.row("r2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    agent_preset_pill(s, mut v, "codex", "Codex", .Codex)
-                    agent_preset_pill(s, mut v, "goose", "Goose", .Goose)
-                    agent_preset_pill(s, mut v, "cursor", "Cursor", .Cursor)
-                    agent_preset_pill(s, mut v, "custom", "Custom", .Custom)
+                    agent_preset_pill(s, assets, mut v, "codex", "Codex", .Codex)
+                    agent_preset_pill(s, assets, mut v, "cursor", "Cursor", .Cursor)
+                    agent_preset_pill(s, assets, mut v, "custom", "Custom", .Custom)
                 }
             }
         }

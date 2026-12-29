@@ -456,6 +456,9 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             }
             if tab == .Agent {
                 s.focus_agent = true
+                if !s.agent_ready && s.agent_models.is_empty() && s.agent_error.is_empty() {
+                    s.agent_outbox.push(.NewSession)
+                }
             }
         }
         .StartTimer(seconds) => s.timer.start(seconds, now.mono_ns)
@@ -509,7 +512,12 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         }
         .AgentToggleModelPicker => {
             s.agent_model_picker_open = !s.agent_model_picker_open
-            if s.agent_model_picker_open { s.agent_history_open = false }
+            if s.agent_model_picker_open {
+                s.agent_history_open = false
+                if !s.agent_ready && s.agent_models.is_empty() {
+                    s.agent_outbox.push(.NewSession)
+                }
+            }
         }
         .SetAgentShortcut(shortcut) => s.settings.agent_shortcut = shortcut
         .SetAgentSendShortcut(shortcut) => s.settings.agent_send_shortcut = shortcut

@@ -5,11 +5,9 @@ namespace island
 pub fn preset_name(preset: island.core.AgentPreset) -> str {
     match preset {
         .OpenCode => "OpenCode"
-        .Gemini => "Gemini CLI"
         .Antigravity => "Antigravity"
         .Claude => "Claude Code"
         .Codex => "Codex"
-        .Goose => "Goose"
         .Cursor => "Cursor"
         .Custom => "Custom"
     }
@@ -30,11 +28,9 @@ priv fn split_ws(text: str) -> Vec<str> {
 pub fn preset_command_args(preset: island.core.AgentPreset, custom_cmd: str, custom_args: str) -> (str, Vec<str>) {
     match preset {
         .OpenCode => ("opencode", ["acp"])
-        .Gemini => ("gemini", ["--acp"])
         .Antigravity => ("agy", ["acp"])
         .Claude => ("claude-agent-acp", [])
         .Codex => ("codex-acp", [])
-        .Goose => ("goose", ["acp"])
         .Cursor => ("cursor-agent", ["acp"])
         .Custom => {
             let cmd_parts = island.split_ws(custom_cmd)

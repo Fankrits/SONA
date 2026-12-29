@@ -39,7 +39,7 @@ pub enum SearchShortcut { Off, OptionSpace, ControlSpace, ShiftCommandK }
 
 /// Supported ACP-compatible AI agent presets.
 @derive(Copy, Eq, Show)
-pub enum AgentPreset { OpenCode, Gemini, Antigravity, Claude, Codex, Goose, Cursor, Custom }
+pub enum AgentPreset { OpenCode, Antigravity, Claude, Codex, Cursor, Custom }
 
 /// Global hotkey that toggles the Agent chat tab open/closed (macOS).
 @derive(Copy, Eq, Show)
@@ -228,11 +228,9 @@ pub fn encode_settings(s: island.core.Settings) -> str {
     }
     let agent_preset: str = match s.agent_preset {
         .OpenCode => "opencode"
-        .Gemini => "gemini"
         .Antigravity => "antigravity"
         .Claude => "claude"
         .Codex => "codex"
-        .Goose => "goose"
         .Cursor => "cursor"
         .Custom => "custom"
     }
@@ -395,16 +393,12 @@ pub fn decode_settings(text: str) -> island.core.Settings {
         search_subtitles: file.search_subtitles
         agent: file.agent
         agent_in_search: file.agent_in_search
-        agent_preset: if file.agent_preset == "gemini" {
-            .Gemini
-        } else if file.agent_preset == "antigravity" {
+        agent_preset: if file.agent_preset == "gemini" || file.agent_preset == "antigravity" {
             .Antigravity
         } else if file.agent_preset == "claude" {
             .Claude
         } else if file.agent_preset == "codex" {
             .Codex
-        } else if file.agent_preset == "goose" {
-            .Goose
         } else if file.agent_preset == "cursor" {
             .Cursor
         } else if file.agent_preset == "custom" {
