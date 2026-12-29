@@ -13,6 +13,11 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 version=$(bash "$root/packaging/ci/version.sh")
 
 if [ -z "${SPARKLE_ED_PRIVATE_KEY:-}" ]; then
+    # An app that carries a public key expects a feed: a release without one would strand it.
+    if [ -n "$(plutil -extract SUPublicEDKey raw "$root/packaging/macos/Info.plist")" ]; then
+        echo "SPARKLE_ED_PRIVATE_KEY is not set, but Info.plist has SUPublicEDKey" >&2
+        exit 1
+    fi
     # The file gives CircleCI's workspace something to carry on.
     echo "SPARKLE_ED_PRIVATE_KEY is not set: no update feed" | tee "$out/no-feed" >&2
     exit 0
@@ -26,3 +31,5 @@ printf '%s' "$SPARKLE_ED_PRIVATE_KEY" |
     "$sparkle/bin/generate_appcast" --ed-key-file - \
         --download-url-prefix "$releases/download/v$version/" --link "$releases" \
         --maximum-deltas 0 -o "$out/appcast.xml" "$work"
+# publish.sh replaces the live feed with this file, so it must be signed.
+grep -q 'sparkle:edSignature' "$out/appcast.xml" || { echo "appcast.xml is not signed" >&2; exit 1; }
