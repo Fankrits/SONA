@@ -1,0 +1,50 @@
+namespace island
+
+const SETTINGS_FILE: str = "/home/ada/.config/blood-island/settings.json"
+
+/// Writes an empty-ish file, making its folders.
+priv fn put(path: str) needs { std.sys.Fs } {
+    let made = try std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")
+    assert made.is_ok()
+    let written = try std.sys.Fs.write_atomic(path, std.bytes.of_str("x").view_of())
+    assert written.is_ok()
+}
+
+test "the shelf is kept in a file beside the settings" {
+    provide { std.sys.MemFs } {
+        assert shelf_path(SETTINGS_FILE) == std.path.join("/home/ada/.config/blood-island", "shelf.json")
+        assert load_shelf(shelf_path(SETTINGS_FILE)) == island.core.Shelf {}
+        let shelf = island.core.Shelf {}
+        shelf.add(["/tmp/a", "/tmp/b"])
+        let written = try save_shelf(shelf_path(SETTINGS_FILE), shelf)
+        assert written.is_ok()
+        assert load_shelf(shelf_path(SETTINGS_FILE)) == shelf
+    }
+}
+
+test "starting restores the shelf and clears away what nothing points at" {
+    provide { std.sys.MemFs } {
+        let photo = std.path.join(std.path.join(drops_dir(SETTINGS_FILE), "one"), "photo.jpg")
+        let stray = std.path.join(std.path.join(drops_dir(SETTINGS_FILE), "two"), "old.jpg")
+        put(photo)
+        put(stray)
+        let shelf = island.core.Shelf {}
+        shelf.add([photo.clone(), "/gone/file.txt"])
+        let written = try save_shelf(shelf_path(SETTINGS_FILE), shelf)
+        assert written.is_ok()
+
+        let s = State {}
+        let on_disk = open_shelf(mut s, SETTINGS_FILE)
+        assert on_disk.len() == 2
+        assert s.shelf.files.len() == 1 && s.shelf.files[0] == photo
+        assert std.sys.Fs.exists(photo) ?? false
+        assert !(std.sys.Fs.exists(stray) ?? true)
+
+        // With keeping switched off the shelf starts empty, and no promised copy is left.
+        let fresh = State {}
+        fresh.settings.keep_shelf = false
+        let _ = open_shelf(mut fresh, SETTINGS_FILE)
+        assert fresh.shelf.files.is_empty()
+        assert !(std.sys.Fs.exists(photo) ?? true)
+    }
+}

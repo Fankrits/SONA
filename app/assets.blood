@@ -5,6 +5,8 @@ namespace island
 priv const COVER_MAX_BYTES: u64 = 8388608
 /// Icons are rasterized once at this size in points and scaled down when drawn.
 priv const ICON_RASTER_PT: f32 = 24.0
+/// A thumbnail's side in pixels, as native/desktop_mac.m draws it.
+priv const THUMB_PX: u64 = 96
 
 pub struct Assets {
     pub icons: Map<island.Icon, ui.ImageId>
@@ -56,6 +58,40 @@ pub fn Assets.load_icons(mut a: island.Assets, mut w: ui.Window, scale: f32) nee
         let .Some(surface) = (try svg.render(document.view_of(), side, side)).ok() else { continue }
         a.icons.insert(icon, w.upload_image(surface.pixels.view_of(), surface.width, surface.height))
     }
+}
+
+pub fn Assets.load_app_icon(mut a: island.Assets, mut w: ui.Window) needs { island.Desktop, ui.WindowHost } {
+    a.app_icon = island.picture(mut w, "")
+}
+
+/// Loads a thumbnail for each new file on the shelf and releases those of files that left.
+/// True when a picture was loaded or released.
+pub fn Assets.show_thumbs(mut a: island.Assets, mut w: ui.Window, files: Vec<str>) -> bool needs { island.Desktop, ui.WindowHost } {
+    let changed = false
+    for path in a.thumbs.keys() {
+        if !files.contains(path.clone()) {
+            if a.thumbs.remove(path.clone()) is .Some(image) { w.release_image(image) }
+            changed = true
+        }
+    }
+    for i in 0..files.len() {
+        let path = files[i].clone()
+        if a.thumbs.lookup(path.clone()) is .None {
+            // A file with no picture keeps a blank entry, so it is not asked for again.
+            a.thumbs.insert(path.clone(), island.picture(mut w, path))
+            changed = true
+        }
+    }
+    changed
+}
+
+/// The system's picture of the file at `path`, or of the app for an empty path, in this window.
+priv fn picture(mut w: ui.Window, path: str) -> ui.ImageId needs { island.Desktop, ui.WindowHost } {
+    let pixels: Vec<u8> = []
+    pixels.resize_u8(THUMB_PX * THUMB_PX * 4, 0u8)
+    let name = std.bytes.of_str(path)
+    if island.Desktop.thumbnail(name.view_of(), mut pixels.view_of_mut()) == 0 { return ui.ImageId.none() }
+    w.upload_image(pixels.view_of(), THUMB_PX, THUMB_PX)
 }
 
 /// Shows `track`'s cover, or none when it has no readable one.

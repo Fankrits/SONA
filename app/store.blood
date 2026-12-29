@@ -1,4 +1,4 @@
-/// Where the settings file lives, and reading and writing it.
+/// The files the app keeps: the settings, the shelf, and the folder promised files land in.
 namespace island
 
 /// The per-user settings file, or `.None` when the environment names no home.
@@ -30,15 +30,57 @@ pub fn load_settings(path: str) -> island.core.Settings needs { std.sys.Fs } {
     island.core.decode_settings(text)
 }
 
+pub fn save_settings(path: str, settings: island.core.Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
+    island.write_file(path, island.core.encode_settings(settings))?
+}
+
 /// The folder that holds the settings file, and the rest with it.
 pub fn folder_of(settings_file: str) -> str { std.path.parent(settings_file) ?? "." }
+
+pub fn shelf_path(settings_file: str) -> str { std.path.join(island.folder_of(settings_file), "shelf.json") }
 
 /// Where files that did not exist before they were dropped (from Photos, say) are written.
 pub fn drops_dir(settings_file: str) -> str { std.path.join(island.folder_of(settings_file), "drops") }
 
-/// Writes the settings so a crash can never leave half a file.
-pub fn save_settings(path: str, settings: island.core.Settings) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// The saved shelf, or an empty one when there is no readable file.
+pub fn load_shelf(path: str) -> island.core.Shelf needs { std.sys.Fs } {
+    let .Some(text) = (try std.sys.Fs.read_text(path)).ok() else { return island.core.Shelf {} }
+    island.core.decode_shelf(text)
+}
+
+pub fn save_shelf(path: str, shelf: island.core.Shelf) needs { std.sys.Fs } fails { std.sys.IoError } {
+    island.write_file(path, island.core.encode_shelf(shelf))?
+}
+
+/// Takes off the files that have since gone. One that cannot be checked stays.
+pub fn drop_missing(mut shelf: island.core.Shelf) needs { std.sys.Fs } {
+    let files: Vec<str> = []
+    for i in 0..shelf.files.len() {
+        if std.sys.Fs.exists(shelf.files[i].clone()) ?? true { files.push(shelf.files[i].clone()) }
+    }
+    shelf.files = files
+}
+
+/// Removes the folders of promised files that the shelf no longer points into.
+pub fn prune_drops(drops: str, shelf: island.core.Shelf) needs { std.sys.Fs } {
+    let .Some(entries) = (try std.sys.Fs.list(drops)).ok() else { return }
+    for entry in entries {
+        if entry.kind != .Dir { continue }
+        let folder = std.path.join(drops, entry.name)
+        if island.points_into(shelf, "${folder}/") { continue }
+        if (try std.sys.Fs.remove_tree(folder)).is_err() { continue }
+    }
+}
+
+priv fn points_into(shelf: island.core.Shelf, prefix: str) -> bool {
+    for i in 0..shelf.files.len() {
+        if shelf.files[i].starts_with(prefix) { return true }
+    }
+    false
+}
+
+/// Writes so a crash can never leave half a file.
+priv fn write_file(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
-    let text = island.core.encode_settings(settings)
     std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of())?
 }

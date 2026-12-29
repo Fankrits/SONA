@@ -118,6 +118,19 @@ priv fn look_up(mut state: island.State) -> bool needs { island.Desktop } {
     changed
 }
 
+/// Restores the shelf and clears away promised files nothing points at. Returns what the shelf
+/// file holds.
+priv fn open_shelf(mut state: island.State, settings_file: str) -> Vec<str> needs { std.sys.Fs } {
+    let stored = island.load_shelf(island.shelf_path(settings_file))
+    let on_disk = stored.files.clone()
+    if state.settings.keep_shelf {
+        island.drop_missing(mut stored)
+        state.shelf = move stored
+    }
+    island.prune_drops(island.drops_dir(settings_file), state.shelf)
+    on_disk
+}
+
 /// Exchanges data with the media helper between two turns of the event loop.
 priv fn sync_media(mut state: island.State, mut bridge: island.media.Bridge, mut told: island.core.MediaSource) {
     // The helper starts on automatic and is told of any other choice.
@@ -143,8 +156,12 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
     let saved = settings
     let mac = std.os.target() is .MacOs
     let state = island.State { now: island.read_now(), settings, mac }
+    let kept: Vec<str> = []
     let drops: str = ""
-    if path is .Some(p) { drops = island.drops_dir(p) }
+    if path is .Some(p) {
+        kept = island.open_shelf(mut state, p)
+        drops = island.drops_dir(p)
+    }
     // A pipe that gets a byte for each event the system side has waiting, or -1.
     let wake = island.Desktop.start(std.bytes.of_str(drops).view_of())
     let buffer: Vec<u8> = []
@@ -157,6 +174,7 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
     // Blood UI starts with a Dock icon.
     let dock = true
     let looked_ns: u64 = 0
+    let was_open = false
     let quit = false
 
     while !quit && runner.next(
@@ -192,6 +210,12 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
         let redraw = island.take_events(mut state, mut buffer)
         if island.perform(mut state, path) { quit = true }
         island.sync_media(mut state, mut bridge, mut told)
+        if state.presence.open && !was_open {
+            let count = state.shelf.files.len()
+            island.drop_missing(mut state.shelf)
+            if state.shelf.files.len() != count { redraw = true }
+        }
+        was_open = state.presence.open
         let _ = runner.with_window(island.Win.Island) { mut w =>
             if screen is .None {
                 if ui.Window.window_display(w) is .Some(d) {
@@ -204,6 +228,7 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
                 }
             }
             assets.show_cover(mut w, state.media)
+            if assets.show_thumbs(mut w, state.shelf.files) { redraw = true }
             // The window exists by now, so it can be given file drops.
             let zones = state.zones()
             island.Desktop.accept_drops(if zones.shelf || zones.airdrop { 1 } else { 0 })
@@ -217,6 +242,7 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
         let showing = runner.with_window(island.Win.Settings) { mut w =>
             if panel.icons.len() == 0 {
                 panel.load_icons(mut w, assets.scale)
+                panel.load_app_icon(mut w)
                 redraw = true
             }
             if state.focus_settings {
@@ -234,11 +260,18 @@ priv fn run(mut bridge: island.media.Bridge, path: Option<str>) -> u8
         island.Desktop.menu(state.menu_flags())
         if screen is .Some(sc) { island.Pin.pin_top(island.core.top_inset(state.settings.shape, sc)) }
         if redraw { runner.invalidate_all() }
-        if state.settings != saved {
-            saved = state.settings
-            if path is .Some(p) {
+        if path is .Some(p) {
+            if state.settings != saved {
+                saved = state.settings
                 if (try island.save_settings(p, saved)).is_err() {
                     std.sys.Stdio.eprintln("blood-island: could not save the settings")
+                }
+            }
+            let shelved: Vec<str> = if state.settings.keep_shelf { state.shelf.files.clone() } else { [] }
+            if shelved != kept {
+                kept = shelved
+                if (try island.save_shelf(island.shelf_path(p), island.core.Shelf { files: kept.clone() })).is_err() {
+                    std.sys.Stdio.eprintln("blood-island: could not save the shelf")
                 }
             }
         }
