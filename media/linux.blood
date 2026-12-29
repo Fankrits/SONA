@@ -38,9 +38,15 @@ art_path() {
     esac
 }
 
+# Only the chosen player, if one is. Linux has no Apple Music, so that choice follows any.
+pctl() {
+    if [ "$source_choice" = spotify ]; then playerctl --player=spotify "$@"; else playerctl "$@"; fi
+}
+
+source_choice=auto
 format="{{lc(status)}}$sep{{title}}$sep{{artist}}$sep{{position}}$sep{{mpris:length}}$sep{{mpris:artUrl}}"
 while true; do
-    found=$(playerctl metadata --format "$format" 2>/dev/null)
+    found=$(pctl metadata --format "$format" 2>/dev/null)
     if [ -n "$found" ]; then
         found=${found//$tab/ }
         found=${found//$'\n'/ }
@@ -52,14 +58,15 @@ while true; do
     fi
     if IFS= read -r -t 1 cmd; then
         case $cmd in
-            toggle) playerctl play-pause ;;
-            next) playerctl next ;;
-            prev) playerctl previous ;;
+            toggle) pctl play-pause ;;
+            next) pctl next ;;
+            prev) pctl previous ;;
+            'source auto'|'source music'|'source spotify') source_choice=${cmd#source } ;;
             'seek '*)
                 ms=${cmd#seek }
                 case $ms in
                     ''|*[!0-9]*) ;;
-                    *) playerctl position "$((ms / 1000)).$(printf '%03d' "$((ms % 1000))")" ;;
+                    *) pctl position "$((ms / 1000)).$(printf '%03d' "$((ms % 1000))")" ;;
                 esac ;;
         esac >/dev/null 2>&1
     fi

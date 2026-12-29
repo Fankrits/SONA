@@ -50,10 +50,19 @@ function Save-Cover($thumbnail) {
     $path
 }
 
+# The session to follow: the one Windows shows, or the chosen player's.
+function Get-Session {
+    if ($follow -eq 'auto') { return $manager.GetCurrentSession() }
+    $app = '*Spotify*'
+    if ($follow -eq 'music') { $app = '*AppleMusic*' }
+    $manager.GetSessions() | Where-Object { $_.SourceAppUserModelId -like $app } | Select-Object -First 1
+}
+
+$follow = 'auto'
 $stdin = New-Object System.IO.StreamReader ([Console]::OpenStandardInput())
 $pending = $stdin.ReadLineAsync()
 while ($true) {
-    $session = $manager.GetCurrentSession()
+    $session = Get-Session
     $line = 'stopped' + $tab + $tab + $tab + '0' + $tab + '0' + $tab
     $start = 0
     if ($session) {
@@ -81,6 +90,7 @@ while ($true) {
     if ($pending.Wait(1000)) {
         $command = $pending.Result
         if ($null -eq $command) { break }
+        if ($command -like 'source *') { $follow = $command.Substring(7) }
         if ($session) {
             if ($command -eq 'toggle') { $null = Await ($session.TryTogglePlayPauseAsync()) ([bool]) }
             if ($command -eq 'next') { $null = Await ($session.TrySkipNextAsync()) ([bool]) }

@@ -4,7 +4,7 @@
 /// `<status> <title> <artist> <position_ms> <duration_ms> <art_path>`
 /// where status is `playing`, `paused`, `stopped` or `error` (then `title` holds the message)
 /// and `art_path` is a cached cover image, or empty.
-/// App to helper: `toggle`, `next`, `prev` or `seek <ms>`.
+/// App to helper: `toggle`, `next`, `prev`, `seek <ms>` or `source auto|music|spotify`.
 namespace island.core
 
 @derive(Copy, Eq, Show)
@@ -20,6 +20,10 @@ pub struct Track {
     pub art: str = ""
 }
 
+/// Which player the island follows.
+@derive(Copy, Eq, Show)
+pub enum MediaSource { Automatic, AppleMusic, Spotify }
+
 @derive(Copy, Eq, Show)
 pub enum MediaCommand {
     Toggle
@@ -27,6 +31,18 @@ pub enum MediaCommand {
     Previous
     /// Jump to this position in milliseconds.
     Seek(u64)
+    /// Follow this player from now on.
+    Source(island.core.MediaSource)
+}
+
+/// The word that names `source` to the helpers and in the settings file.
+pub fn source_word(source: island.core.MediaSource) -> str {
+    let word: str = match source {
+        .Automatic => "auto"
+        .AppleMusic => "music"
+        .Spotify => "spotify"
+    }
+    word.clone()
 }
 
 /// The protocol line, newline included, that asks a helper to run `command`.
@@ -36,6 +52,7 @@ pub fn command_line(command: island.core.MediaCommand) -> str {
         .Next => "next\n"
         .Previous => "prev\n"
         .Seek(ms) => "seek ${ms}\n"
+        .Source(source) => "source ${island.core.source_word(source)}\n"
     }
 }
 

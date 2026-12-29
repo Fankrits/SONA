@@ -196,3 +196,8 @@ test "settings survive a round trip and ignore a broken file" {
     assert decode_settings("not json") == Settings {}
     assert decode_settings("{}") == Settings {}
 }
+
+test "the media source is named to the helper" {
+    assert command_line(.Source(.AppleMusic)) == "source music\n"
+    assert command_line(.Source(.Automatic)) == "source auto\n"
+}

@@ -76,6 +76,7 @@ jobs:
             blood check
             blood lint
             blood test
+            bash packaging/ci/helpers-test.sh
       - run:
           name: Build and package
           command: |
@@ -107,6 +108,7 @@ jobs:
             blood pkg fetch
             blood check
             blood test
+            bash packaging/ci/helpers-test.sh
       - run:
           name: Build and package
           command: |

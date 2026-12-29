@@ -1,6 +1,7 @@
 /// macOS helper. The app bundle carries mediaremote-adapter, which reads and controls whatever
-/// macOS shows as Now Playing, browsers included. A program run without the bundle falls back
-/// to asking Spotify and Apple Music through AppleScript, for which macOS asks permission once.
+/// macOS shows as Now Playing, browsers included. A program run without the bundle, or one told
+/// to follow one player, asks Spotify and Apple Music through AppleScript, for which macOS asks
+/// permission once.
 namespace island.media
 
 pub const MACOS_SCRIPT: str = r#"
@@ -24,6 +25,8 @@ cover_name='.bundleIdentifier + .title + (.artist // "")'
 
 # A new cover file for the key, or nothing while there is no picture yet.
 cover_file() { printf '%s/art-%s' "$cache" "$(printf '%s' "$1" | cksum | cut -d ' ' -f 1)"; }
+# AppleScript covers have their own names, which the adapter's listener does not clear away.
+player_file() { printf '%s/player-%s' "$cache" "$(printf '%s' "$1" | cksum | cut -d ' ' -f 1)"; }
 
 # Stores the picture in the adapter's JSON, converted to PNG unless the app can read it.
 save_adapter_cover() {
@@ -122,13 +125,13 @@ APPLESCRIPT
 
 art_path() {
     [ -n "$2" ] || return 0
-    file=$(cover_file "$2")
+    file=$(player_file "$2")
     if [ -f "$file" ]; then
         printf '%s' "$file"
         return 0
     fi
     [ -f "$file.part" ] && return 0
-    mkdir -p "$cache" && rm -f "$cache"/art-* && : > "$file.part"
+    mkdir -p "$cache" && rm -f "$cache"/player-* && : > "$file.part"
     if [ "$1" = Spotify ]; then
         { curl -sfL --max-time 10 -o "$file.part" "$2" && mv "$file.part" "$file" ||
             rm -f "$file.part"; } >/dev/null 2>&1 &
@@ -140,7 +143,11 @@ art_path() {
 
 report_scripted() {
     app=
-    if running Spotify; then app=Spotify; elif running Music; then app=Music; fi
+    case $source_choice in
+        music) running Music && app=Music ;;
+        spotify) running Spotify && app=Spotify ;;
+        *) if running Spotify; then app=Spotify; elif running Music; then app=Music; fi ;;
+    esac
     local found=
     if [ -n "$app" ]; then found=$(query "$app"); fi
     if [ -z "$found" ]; then
@@ -166,18 +173,23 @@ control_scripted() {
     [ -n "$verb" ] && osascript -e "tell application \"$app\" to $verb" >/dev/null 2>&1
 }
 
+# The adapter only knows what macOS shows as Now Playing, so a chosen player is asked directly.
+use_now_playing() { [ -n "$use_adapter" ] && [ "$source_choice" = auto ]; }
+
 app=
+source_choice=auto
 [ -n "$use_adapter" ] && watch_covers $PPID >/dev/null &
 while true; do
-    if [ -n "$use_adapter" ]; then report_adapter; else report_scripted; fi
+    if use_now_playing; then report_adapter; else report_scripted; fi
     # macOS ships bash 3.2, where a timeout and a closed pipe look alike. The report
     # written each round is what notices that the app is gone.
     if IFS= read -r -t 1 cmd; then
         # Only the app writes here, but a seek position must be a plain number.
         case $cmd in
             'seek '*[!0-9]*|'seek ') continue ;;
+            'source auto'|'source music'|'source spotify') source_choice=${cmd#source }; continue ;;
         esac
-        if [ -n "$use_adapter" ]; then control_adapter "$cmd"; else control_scripted "$cmd"; fi
+        if use_now_playing; then control_adapter "$cmd"; else control_scripted "$cmd"; fi
     fi
 done
 "#
