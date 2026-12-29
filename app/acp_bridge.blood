@@ -1,0 +1,302 @@
+/// Manages a background Agent Client Protocol (ACP) subprocess over stdio JSON-RPC.
+namespace island
+
+/// Human-readable display name for an agent preset.
+pub fn preset_name(preset: island.core.AgentPreset) -> str {
+    match preset {
+        .OpenCode => "OpenCode"
+        .Gemini => "Gemini CLI"
+        .Antigravity => "Antigravity"
+        .Claude => "Claude Code"
+        .Codex => "Codex"
+        .Goose => "Goose"
+        .Cursor => "Cursor"
+        .Custom => "Custom"
+    }
+}
+
+priv fn split_ws(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.split(" ") {
+        for sub in part.split("\t") {
+            let trimmed = sub.trim()
+            if !trimmed.is_empty() { out.push(trimmed.clone()) }
+        }
+    }
+    out
+}
+
+/// Resolves the command binary name and argument list for the selected agent preset.
+pub fn preset_command_args(preset: island.core.AgentPreset, custom_cmd: str, custom_args: str) -> (str, Vec<str>) {
+    match preset {
+        .OpenCode => ("opencode", ["acp"])
+        .Gemini => ("gemini", ["--acp"])
+        .Antigravity => ("agy", ["acp"])
+        .Claude => ("claude-agent-acp", [])
+        .Codex => ("codex-acp", [])
+        .Goose => ("goose", ["acp"])
+        .Cursor => ("cursor-agent", ["acp"])
+        .Custom => {
+            let cmd_parts = island.split_ws(custom_cmd)
+            if cmd_parts.is_empty() { return ("", []) }
+            let cmd = cmd_parts[0].clone()
+            let args: Vec<str> = []
+            for i in 1..cmd_parts.len() { args.push(cmd_parts[i].clone()) }
+            for arg in island.split_ws(custom_args) { args.push(arg.clone()) }
+            (cmd, args)
+        }
+    }
+}
+
+/// Locates an executable by absolute/relative path or across common install dirs and `$PATH`.
+pub fn resolve_binary(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let trimmed = name.trim()
+    if trimmed.is_empty() { return .None }
+    if trimmed.contains("/") {
+        if std.sys.Fs.exists(trimmed) ?? false { return .Some(trimmed.clone()) }
+        return .None
+    }
+    let candidates: Vec<str> = [
+        "/opt/homebrew/bin/${trimmed}",
+        "/usr/local/bin/${trimmed}",
+    ]
+    if std.sys.Env.var_non_empty("HOME") is .Some(home) {
+        candidates.push("${home}/.local/bin/${trimmed}")
+        candidates.push("${home}/.vite-plus/bin/${trimmed}")
+        candidates.push("${home}/.cargo/bin/${trimmed}")
+        candidates.push("${home}/.npm-global/bin/${trimmed}")
+    }
+    for candidate in candidates {
+        if std.sys.Fs.exists(candidate) ?? false { return .Some(candidate.clone()) }
+    }
+    if std.sys.Env.var_non_empty("PATH") is .Some(path_env) {
+        for dir in path_env.split(":") {
+            let clean = dir.trim()
+            if clean.is_empty() { continue }
+            let candidate = std.path.join(clean, trimmed)
+            if std.sys.Fs.exists(candidate) ?? false { return .Some(candidate.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn build_preset_key(preset: island.core.AgentPreset, custom_cmd: str, custom_args: str, cwd: str) -> str {
+    "${island.preset_name(preset)}\n${custom_cmd.trim()}\n${custom_args.trim()}\n${cwd.trim()}"
+}
+
+/// Owns at most one live ACP subprocess, buffering partial stdout lines between polls.
+pub linear struct AcpBridge {
+    child: Option<std.sys.IoChild>
+    buffer: std.bytes.Bytes
+    next_id: u64
+    init_id: u64
+    new_session_id: u64
+    prompt_id: u64
+    pub session_id: str
+    pub preset_key: str
+    pub ready: bool
+}
+
+pub fn AcpBridge.new() -> island.AcpBridge {
+    island.AcpBridge {
+        child: .None
+        buffer: std.bytes.Bytes.new()
+        next_id: 1
+        init_id: 0
+        new_session_id: 0
+        prompt_id: 0
+        session_id: ""
+        preset_key: ""
+        ready: false
+    }
+}
+
+pub fn AcpBridge.is_running(b: island.AcpBridge) -> bool {
+    b.child is .Some(_)
+}
+
+priv fn write_line(mut b: island.AcpBridge, line: str) needs { std.sys.Process } {
+    let taken = std.mem.replace(mut b.child, .None)
+    match move taken {
+        .None => {}
+        .Some(child) => {
+            child.write_all(std.bytes.of_str(line)) ?? ()
+            let prev = std.mem.replace(mut b.child, .Some(move child))
+            match move prev {
+                .Some(c) => c.abort()
+                .None => {}
+            }
+        }
+    }
+}
+
+/// Starts (or restarts if preset/command/cwd changed) the ACP agent and sends `initialize`.
+pub fn AcpBridge.ensure_started(
+    mut b: island.AcpBridge,
+    preset: island.core.AgentPreset,
+    custom_cmd: str,
+    custom_args: str,
+    cwd: str,
+) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let key = island.build_preset_key(preset, custom_cmd, custom_args, cwd)
+    if b.is_running() && b.preset_key == key { return .Ok(()) }
+    b.stop()
+
+    let (raw_cmd, raw_args) = island.preset_command_args(preset, custom_cmd, custom_args)
+    if raw_cmd.is_empty() {
+        return .Err("No command configured for ${island.preset_name(preset)}")
+    }
+
+    let bin = ""
+    let args: Vec<str> = []
+    if island.resolve_binary(raw_cmd) is .Some(resolved) {
+        bin = resolved
+        args = raw_args
+    } else if preset is .Claude {
+        if island.resolve_binary("npx") is .Some(npx) {
+            bin = npx
+            args = ["-y", "@zed-industries/claude-agent-acp"]
+        } else {
+            return .Err("Could not find claude-agent-acp or npx")
+        }
+    } else if preset is .Codex {
+        if island.resolve_binary("npx") is .Some(npx) {
+            bin = npx
+            args = ["-y", "@zed-industries/codex-acp"]
+        } else {
+            return .Err("Could not find codex-acp or npx")
+        }
+    } else {
+        return .Err("Could not find '${raw_cmd}' in PATH or common install directories")
+    }
+
+    let cmd = std.sys.command(bin.clone())
+    cmd.args = args
+    let clean_cwd = cwd.trim()
+    if !clean_cwd.is_empty() { std.sys.in_dir(mut cmd, clean_cwd) }
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+
+    let spawned = try std.sys.spawn_io(cmd, options)
+    match move spawned {
+        .Err(err) => {
+            return .Err("Failed to start ${bin}: ${err}")
+        }
+        .Ok(child) => {
+            let old = std.mem.replace(mut b.child, .Some(move child))
+            match move old {
+                .Some(c) => c.abort()
+                .None => {}
+            }
+        }
+    }
+
+    b.preset_key = key
+    b.ready = false
+    b.session_id = ""
+    b.buffer.clear()
+    let id = b.next_id
+    b.next_id = b.next_id + 1
+    b.init_id = id
+    island.write_line(mut b, island.core.acp_initialize_line(id))
+    .Ok(())
+}
+
+/// Requests a fresh ACP session in `cwd`.
+pub fn AcpBridge.request_new_session(mut b: island.AcpBridge, cwd: str) needs { std.sys.Process } {
+    if !b.is_running() { return }
+    let id = b.next_id
+    b.next_id = b.next_id + 1
+    b.new_session_id = id
+    island.write_line(mut b, island.core.acp_new_session_line(id, cwd))
+}
+
+/// Sends a user prompt to the active session.
+pub fn AcpBridge.send_prompt(mut b: island.AcpBridge, text: str) needs { std.sys.Process } {
+    if !b.is_running() || b.session_id.is_empty() { return }
+    let id = b.next_id
+    b.next_id = b.next_id + 1
+    b.prompt_id = id
+    island.write_line(mut b, island.core.acp_prompt_line(id, b.session_id, text))
+}
+
+/// Switches the active model for the current ACP session.
+pub fn AcpBridge.set_model(mut b: island.AcpBridge, model_id: str) needs { std.sys.Process } {
+    if !b.is_running() || b.session_id.is_empty() || model_id.is_empty() { return }
+    let id = b.next_id
+    b.next_id = b.next_id + 1
+    island.write_line(mut b, island.core.acp_set_model_line(id, b.session_id, model_id))
+}
+
+/// Requests cancellation of the current turn in the active session.
+pub fn AcpBridge.send_cancel(mut b: island.AcpBridge) needs { std.sys.Process } {
+    if !b.is_running() || b.session_id.is_empty() { return }
+    island.write_line(mut b, island.core.acp_cancel_line(b.session_id))
+}
+
+/// Responds to a pending permission request with the chosen option id.
+pub fn AcpBridge.send_permission_reply(mut b: island.AcpBridge, request_id_json: str, option_id: str) needs { std.sys.Process } {
+    if !b.is_running() { return }
+    island.write_line(mut b, island.core.acp_permission_reply_line(request_id_json, option_id))
+}
+
+/// Non-blockingly drains available stdout lines and parses complete JSON-RPC events.
+pub fn AcpBridge.poll(mut b: island.AcpBridge) -> Vec<island.core.AcpEvent> needs { std.sys.Process } {
+    let events: Vec<island.core.AcpEvent> = []
+    let taken = std.mem.replace(mut b.child, .None)
+    match move taken {
+        .None => { return events }
+        .Some(child) => {
+            let _ = child.read_stdout_within(mut b.buffer, 0) ?? 0
+            let prev = std.mem.replace(mut b.child, .Some(move child))
+            match move prev {
+                .Some(c) => c.abort()
+                .None => {}
+            }
+        }
+    }
+    let text = std.text.from_utf8_lossy(b.buffer.view_of())
+    let lines = text.split("\n")
+    if lines.len() <= 1 { return events }
+    for i in 0..lines.len() - 1 {
+        let line = lines[i].trim()
+        if line.is_empty() { continue }
+        if island.core.parse_acp_line(line, b.init_id, b.new_session_id, b.prompt_id) is .Some(event) {
+            match event {
+                .Initialized { .. } => b.ready = true
+                .SessionReady { session_id, .. } => b.session_id = session_id.clone()
+                _ => {}
+            }
+            events.push(event)
+        }
+    }
+    let tail = lines[lines.len() - 1].clone()
+    b.buffer.clear()
+    b.buffer.push_str(tail)
+    events
+}
+
+/// Terminates the running ACP subprocess, if any, and resets bridge state.
+pub fn AcpBridge.stop(mut b: island.AcpBridge) needs { std.sys.Process } {
+    let prev = std.mem.replace(mut b.child, .None)
+    match move prev {
+        .Some(child) => child.abort()
+        .None => {}
+    }
+    b.buffer.clear()
+    b.init_id = 0
+    b.new_session_id = 0
+    b.prompt_id = 0
+    b.session_id = ""
+    b.preset_key = ""
+    b.ready = false
+}
+
+/// Consumes the bridge and terminates its subprocess, if any.
+pub fn AcpBridge.close(move b: island.AcpBridge) needs { std.sys.Process } {
+    let island.AcpBridge { child, .. } = move b
+    match move child {
+        .Some(c) => c.abort()
+        .None => {}
+    }
+}

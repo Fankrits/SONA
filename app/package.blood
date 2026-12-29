@@ -10,7 +10,7 @@ Package {
         macos: Link {
             c_sources: ["native/pin_mac.m", "native/desktop_mac.m"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "Carbon", "ImageIO", "QuickLookThumbnailing", "ServiceManagement", "UniformTypeIdentifiers"]
+            frameworks: ["AppKit", "ApplicationServices", "Carbon", "ImageIO", "QuickLookThumbnailing", "ServiceManagement", "UniformTypeIdentifiers"]
         }
         linux: Link { c_sources: ["native/pin_stub.c", "native/desktop_stub.c"] }
         windows: Link {
@@ -28,6 +28,7 @@ Package {
         Dep { name: "island.core" }
         Dep { name: "island.media", caps: [.Process] }
         Dep { name: "image", source: .Blood }
+        Dep { name: "md", source: .Blood }
         Dep { name: "motion", source: .Blood }
         Dep { name: "svg", source: .Blood }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
