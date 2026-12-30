@@ -58,7 +58,9 @@ jobs:
       - checkout
       - run:
           name: Lint the scripts
-          command: shellcheck packaging/*/*.sh
+          command: |
+            sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck >/dev/null
+            shellcheck packaging/*/*.sh
       - run:
           name: Install build dependencies
           command: bash packaging/linux/install-deps.sh
