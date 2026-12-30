@@ -1,0 +1,41 @@
+namespace island.core
+
+test "the mark's light runs along the logo only, and fades after a turn" {
+    let mask: Vec<u8> = []
+    mask.resize_u8(48 * 24, 255u8)
+    mask[0] = 0u8
+    let accent = Rgb { r: 10, g: 20, b: 30 }
+    // The red, green, blue and alpha of a pixel near each end.
+    let right: u64 = (12 * 48 + 44) * 4
+    let left: u64 = (12 * 48 + 3) * 4
+    let start = mark_frame(mask.view_of(), 48, 24, .Working, .Some(accent), 0)
+    assert start[3] == 0u8 && start[left + 3] == 255u8
+    assert start[right] == 10u8 && start[right + 2] == 30u8 && start[left + 2] < 15u8
+    // Half a turn later the light is at the other end.
+    let later = mark_frame(mask.view_of(), 48, 24, .Working, .Some(accent), 600000000)
+    assert later[left + 2] > later[right + 2]
+    // The edges of the strand on top stay with it at the crossing, though the other is nearer.
+    let above: u64 = (7 * 48 + 24) * 4 + 2
+    let below: u64 = (16 * 48 + 23) * 4 + 2
+    let crossing = mark_frame(mask.view_of(), 48, 24, .Working, .Some(accent), 420000000)
+    assert crossing[above] > 15u8 && crossing[below] > 15u8
+    let waiting = mark_frame(mask.view_of(), 48, 24, .NeedsYou, .Some(accent), 625000000)
+    assert waiting[right] == 255u8 && waiting[right + 1] == 176u8
+    let gone = mark_frame(mask.view_of(), 48, 24, .Done, .Some(accent), MOOD_END_NS)
+    assert gone[right + 3] == 0u8 && gone[left + 3] == 0u8
+}
+
+test "the mark takes the music's colour, or its own for each state" {
+    let red = Rgb { r: 200, g: 10, b: 10 }
+    let cover = Palette { primary: red, secondary: red }
+    assert mark_ink(Settings { cover_accent: false }, .Some(cover)) == .Some(red)
+    assert mark_ink(Settings {}, .None) == .Some(look(Settings {}, .None).accent)
+    assert mark_ink(Settings { mark_follows_music: false }, .Some(cover)) == .None
+    let mask: Vec<u8> = []
+    mask.resize_u8(48 * 24, 255u8)
+    let right: u64 = (12 * 48 + 44) * 4
+    let thinking = mark_frame(mask.view_of(), 48, 24, .Thinking, .None, 0)
+    assert thinking[right] == 255u8 && thinking[right + 2] == 255u8
+    let working = mark_frame(mask.view_of(), 48, 24, .Working, .None, 0)
+    assert working[right] == 77u8 && working[right + 2] == 255u8
+}

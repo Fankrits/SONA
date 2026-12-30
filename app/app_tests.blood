@@ -84,6 +84,20 @@ test "the wings beside a camera notch are slimmer until a timer runs" {
     assert s.notch().wing == island.core.WING
 }
 
+test "tabs set below the camera move down, and the island grows to match" {
+    let s = State { cutout: island.core.Cutout { w: 180.0, h: 32.0 } }
+    let plain = s.reach().h
+    s.settings.tabs_low = true
+    assert s.notch().drop == 28.0
+    assert s.reach().h == plain + 28.0
+    // A pill floats under the menu bar, and a screen without a camera has nothing to clear.
+    s.settings.shape = .Pill
+    assert s.notch().drop == 0.0
+    s.settings.shape = .Notch
+    s.cutout = island.core.Cutout {}
+    assert s.reach().h == plain
+}
+
 test "the closed and open bodies sit centered at the top of the window" {
     let closed = rect_in(State {}, 212.0, 32.0, body_id())
     assert closed.x == 6.0 && closed.y == 0.0 && closed.w == 200.0 && closed.h == 32.0
@@ -322,11 +336,10 @@ test "appearance messages update, clamp and toggle the expected fields" {
     update(mut s, .SetAnimation(.Bouncy), Now {})
     assert s.settings.corners == .Round && s.settings.cover_shape == .Circle && s.settings.animation == .Bouncy
     update(mut s, .Toggle(.AccentControls), Now {})
-    update(mut s, .Toggle(.Outline), Now {})
     update(mut s, .Toggle(.Shadow), Now {})
     update(mut s, .Toggle(.ClosedArt), Now {})
     update(mut s, .Toggle(.ClosedEqualizer), Now {})
-    assert !s.settings.accent_controls && s.settings.outline && !s.settings.shadow
+    assert !s.settings.accent_controls && !s.settings.shadow
     assert !s.settings.closed_art && !s.settings.closed_equalizer
 }
 
@@ -336,7 +349,7 @@ test "reset appearance restores only appearance fields" {
             shape: .Pill, hover: .Long, music: false, source: .Spotify
             equalizer: false, cover_accent: false
             accent_hue: 120, accent_strength: 80, background: .Fade, tint: 50
-            accent_controls: false, outline: true, shadow: false
+            accent_controls: false, shadow: false
             corners: .Sharp, cover_shape: .Square, animation: .Calm
             closed_art: false, closed_equalizer: false
             open_when_done: false, timer_sound: true
@@ -349,13 +362,14 @@ test "reset appearance restores only appearance fields" {
     assert s.settings.cover_accent == d.cover_accent
     assert s.settings.accent_hue == d.accent_hue && s.settings.accent_strength == d.accent_strength
     assert s.settings.background == d.background && s.settings.tint == d.tint
-    assert s.settings.accent_controls == d.accent_controls && s.settings.outline == d.outline
+    assert s.settings.accent_controls == d.accent_controls
     assert s.settings.shadow == d.shadow && s.settings.corners == d.corners
     assert s.settings.animation == d.animation
     // Unrelated settings (including media display options) remain untouched.
     assert !s.settings.equalizer && s.settings.cover_shape == .Square
     assert !s.settings.closed_art && !s.settings.closed_equalizer
-    assert s.settings.shape == .Pill && s.settings.hover == .Long && !s.settings.music
+    assert s.settings.shape == d.shape && s.settings.hover == d.hover
+    assert !s.settings.music
     assert s.settings.source == .Spotify
     assert !s.settings.open_when_done && s.settings.timer_sound
     assert !s.settings.shelf && !s.settings.keep_shelf && s.settings.remove_dragged
@@ -461,6 +475,29 @@ test "closed_art and closed_equalizer hide those elements on the closed island" 
     assert w3.rect_of(readout.child("bars")) is .None
 }
 
+test "the agent mark takes the equalizer's place and follows the agent" {
+    let s = State { media: island.core.Track { playback: .Playing, title: "Song", duration_ms: 10000 } }
+    assert s.mood() is .None
+    s.agent_busy = true
+    s.agent_status = "Thinking…"
+    assert s.mood() == .Some(.Thinking)
+    island.apply_acp_event(mut s, .ToolUpdated { id: "1", title: "Read", kind: "read", status: "in_progress", detail: "", files: [] })
+    assert s.mood() == .Some(.Tool)
+    island.apply_acp_event(mut s, .MessageChunk { message_id: "2", text: "Hi" })
+    assert s.mood() == .Some(.Working)
+    let readout = ui.key("island").child("silhouette").child("body").child("collapsed").child("readout")
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(256, 212.0, 32.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    assert !(w.rect_of(readout.child("mark")) is .None)
+    assert w.rect_of(readout.child("bars")) is .None
+    island.apply_acp_event(mut s, .TurnDone { stop_reason: "end_turn" })
+    assert s.mood() == .Some(.Done)
+    s.now.mono_ns = island.core.MOOD_END_NS
+    assert s.mood() is .None
+}
+
 test "corners shift the drawn notch body to match extent_with" {
     let ext_s = island.core.extent_with(.Notch, island.core.Cutout {}, .Sharp, false)
     let sharp = rect_in(State { settings: island.core.Settings { corners: .Sharp } }, ext_s.w, ext_s.h, body_id())
@@ -495,7 +532,7 @@ test "cover artwork pixels are clipped with rounded clip_children radii" {
     }
 }
 
-test "body applies gradient only when open, matches ears to top, outlines and removes shadow" {
+test "body applies gradient only when open, matches ears to top and removes shadow" {
     let assets = island.Assets.new()
     let pal = island.core.Palette {
         primary: island.core.Rgb { r: 235, g: 30, b: 30 }
@@ -531,24 +568,17 @@ test "body applies gradient only when open, matches ears to top, outlines and re
     assert std.f32.abs(o_ear[0u64].to_f32() - top[0u64].to_f32()) < 0.01
     assert std.f32.abs(o_ear[2u64].to_f32() - top[2u64].to_f32()) < 0.01
 
-    // A tinted island keeps its shadow and outline, and the notch's top corners stay square.
-    open_tint.settings.outline = true
+    // A tinted island keeps its shadow, and the notch's top corners stay square.
     let fb_both = capture_frame(open_tint, assets, OPEN_W, OPEN_H)
     assert has_gradient_quad(fb_both) is .Some(_)
     assert has_shadow_quad(fb_both)
-    assert has_border_quad(fb_both, 440.0, 188.0) is .Some(_)
     let .Some(shape) = has_gradient_quad(fb_both) else { assert false; return }
     assert std.simd.f16x4.to_array(shape.radii)[0u64].to_f32() == 0.0
 
-    // Outline adds a dimmed accent border; shadow off removes shadow.
-    let outlined = open_state(.Music)
-    outlined.settings.outline = true
-    outlined.settings.shadow = false
-    let fb_out = capture_frame(outlined, assets, OPEN_W, OPEN_H)
-    assert !has_shadow_quad(fb_out)
-    let .Some(bq) = has_border_quad(fb_out, 440.0, 188.0) else { assert false; return }
-    let bc = std.simd.f16x4.to_array(bq.second_ink)
-    assert bc[0u64].to_f32() > bc[2u64].to_f32()
+    // Shadow off removes it.
+    let flat = open_state(.Music)
+    flat.settings.shadow = false
+    assert !has_shadow_quad(capture_frame(flat, assets, OPEN_W, OPEN_H))
 }
 
 test "accent_controls tints controls when on and keeps grey when off" {

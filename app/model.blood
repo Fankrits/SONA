@@ -6,7 +6,7 @@ pub enum Tab { Music, Shelf, Timer, Search, Agent, Clipboard }
 
 /// The pages of the settings window, in sidebar order.
 @derive(Copy, Eq, Show)
-pub enum Page { General, Island, Appearance, Media, Timer, Search, Agent, Clipboard, Shelf, Airdrop, About }
+pub enum Page { General, Appearance, Media, Timer, Search, Agent, Clipboard, Shelf, Airdrop, About }
 
 /// An on or off switch, as a message names it.
 @derive(Copy, Eq, Show)
@@ -15,7 +15,6 @@ pub enum Flag {
     Equalizer
     CoverAccent
     AccentControls
-    Outline
     Shadow
     ClosedArt
     ClosedEqualizer
@@ -80,9 +79,13 @@ pub enum Msg {
     SetSource(island.core.MediaSource)
     SetAccentSource(bool)
     SetAccent(u64, u64)
+    /// Whether the agent mark takes the music's colour.
+    SetMarkFollowsMusic(bool)
     SetBackground(island.core.Background)
     SetTint(u64)
     SetCorners(island.core.Corners)
+    /// Puts the open island's tabs below the camera notch, or back at the top.
+    SetTabsLow(bool)
     SetCoverShape(island.core.CoverShape)
     SetAnimation(island.core.Animation)
     SetSearchEngine(island.core.SearchEngine)
@@ -375,6 +378,8 @@ pub struct State {
     pub agent_menu_closed: bool = false
     pub agent_available: Vec<island.core.AgentPreset> = []
     pub agent_busy: bool = false
+    /// When the latest turn finished or failed, for the mark's last flash.
+    pub agent_ended_ns: Option<u64> = .None
     pub agent_ready: bool = false
     pub command_field: ui.TextField = ui.TextField {}
     /// Whether the settings show the list of other agents to add.
@@ -468,6 +473,24 @@ pub fn State.is_clipboard_open(s: island.State) -> bool {
     s.presence.open && s.shown_tab() == .Some(.Clipboard) && s.drag is .None
 }
 
+/// What the agent mark shows, or none while the agent has nothing to tell.
+pub fn State.mood(s: island.State) -> Option<island.core.Mood> {
+    if !s.settings.agent { return .None }
+    if s.agent_permission is .Some(_) { return .Some(.NeedsYou) }
+    if s.agent_busy {
+        let n = s.agent_current.messages.len()
+        if n > 0 && s.agent_current.messages[n - 1].role == .Tool {
+            let meta = s.agent_current.messages[n - 1].meta.clone()
+            if meta != "completed" && meta != "done" && meta != "failed" && meta != "error" { return .Some(.Tool) }
+        }
+        return .Some(if s.agent_status == "Thinking…" { .Thinking } else { .Working })
+    }
+    if s.agent_ended_ns is .Some(at) && s.now.mono_ns < at + island.core.MOOD_END_NS {
+        return .Some(if s.agent_error.is_empty() { .Done } else { .Failed })
+    }
+    .None
+}
+
 /// True while the open island is at its tall size.
 pub fn State.is_tall(s: island.State) -> bool {
     s.is_searching() || s.is_clipboard_open()
@@ -476,7 +499,14 @@ pub fn State.is_tall(s: island.State) -> bool {
 /// Where the pointer has to leave for the open island to close. A tab change can shrink the
 /// island from under a still pointer, so what it shrank from counts until the pointer is back.
 pub fn State.reach(s: island.State) -> island.core.Silhouette {
-    island.core.opened_panel(s.settings.shape, s.is_tall() || s.held_tall, s.is_agent_open() || s.held_agent)
+    s.open_panel(s.is_tall() || s.held_tall, s.is_agent_open() || s.held_agent)
+}
+
+/// The open island at the asked size, with room for lowered tabs.
+pub fn State.open_panel(s: island.State, tall: bool, agent: bool) -> island.core.Silhouette {
+    let open = island.core.opened_panel(s.settings.shape, tall, agent)
+    open.h = open.h + s.notch().drop
+    open
 }
 
 /// True when the overlay panel should accept keyboard input (Search or Agent tab).
@@ -514,10 +544,13 @@ pub fn State.refresh_search(mut s: island.State) {
     }
 }
 
-/// The camera notch, with wings widened only for a countdown.
+/// The camera notch, with wings widened only for a countdown, and the tabs' drop below it.
 pub fn State.notch(s: island.State) -> island.core.Cutout {
     let cutout = s.cutout
     if s.timer.phase is .Idle { cutout.wing = island.core.SLIM_WING }
+    if s.settings.tabs_low && island.core.hides_center(s.settings.shape, cutout) {
+        cutout.drop = std.f32.max(cutout.h + 4.0 - island.core.TABS_TOP, 0.0)
+    }
     cutout
 }
 
@@ -813,6 +846,7 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .SetHover(delay) => s.settings.hover = delay
         .SetSource(source) => s.settings.source = source
         .SetAccentSource(album) => s.settings.cover_accent = album
+        .SetMarkFollowsMusic(follows) => s.settings.mark_follows_music = follows
         .SetAccent(hue, strength) => {
             s.settings.cover_accent = false
             s.settings.accent_hue = std.num.min(hue, island.core.HUE_MAX)
@@ -821,6 +855,7 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .SetBackground(bg) => s.settings.background = bg
         .SetTint(tint) => s.settings.tint = std.num.clamp(tint, island.core.TINT_MIN, island.core.TINT_MAX)
         .SetCorners(corners) => s.settings.corners = corners
+        .SetTabsLow(low) => s.settings.tabs_low = low
         .SetCoverShape(shape) => s.settings.cover_shape = shape
         .SetAnimation(anim) => s.settings.animation = anim
         .SetSearchEngine(engine) => {
@@ -1844,6 +1879,7 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
         }
         .TurnDone { .. } => {
             island.finalize_active_thought(mut s)
+            s.agent_ended_ns = .Some(s.now.mono_ns)
             s.agent_busy = false
             s.agent_thought = ""
             s.agent_status = ""
@@ -1886,6 +1922,7 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
             s.agent_busy = false
             s.agent_auth_url = url
             s.agent_error = message
+            s.agent_ended_ns = .Some(s.now.mono_ns)
             s.agent_status = "Sign in required"
             island.clear_permissions(mut s)
         }
@@ -1896,6 +1933,7 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
             s.agent_busy = false
             s.agent_error = message
             s.agent_status = "Error"
+            s.agent_ended_ns = .Some(s.now.mono_ns)
             island.clear_permissions(mut s)
             if s.settings.agent_keep_history { island.archive_current_chat(mut s) }
         }
@@ -1907,13 +1945,16 @@ priv fn reset_appearance(mut s: island.State) {
     s.settings.cover_accent = defaults.cover_accent
     s.settings.accent_hue = defaults.accent_hue
     s.settings.accent_strength = defaults.accent_strength
+    s.settings.mark_follows_music = defaults.mark_follows_music
     s.settings.background = defaults.background
     s.settings.tint = defaults.tint
     s.settings.accent_controls = defaults.accent_controls
-    s.settings.outline = defaults.outline
     s.settings.shadow = defaults.shadow
     s.settings.corners = defaults.corners
     s.settings.animation = defaults.animation
+    s.settings.tabs_low = defaults.tabs_low
+    s.settings.shape = defaults.shape
+    s.settings.hover = defaults.hover
 }
 
 fn show_settings(mut s: island.State, page: island.Page) {
@@ -1944,7 +1985,6 @@ priv fn toggle(mut s: island.State, flag: island.Flag) {
         .Equalizer => s.settings.equalizer = !s.settings.equalizer
         .CoverAccent => s.settings.cover_accent = !s.settings.cover_accent
         .AccentControls => s.settings.accent_controls = !s.settings.accent_controls
-        .Outline => s.settings.outline = !s.settings.outline
         .Shadow => s.settings.shadow = !s.settings.shadow
         .ClosedArt => s.settings.closed_art = !s.settings.closed_art
         .ClosedEqualizer => s.settings.closed_equalizer = !s.settings.closed_equalizer

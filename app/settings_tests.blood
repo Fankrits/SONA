@@ -85,10 +85,10 @@ test "the appearance page switches colour, background, shape, details and resets
     assert !(tall.rect_of(in_page("background").child("tint").child("slider")) is .None)
     // Shape, details and reset sit below the initial 520pt viewport, inside the scroll area.
     for id in [
+        in_page("mark").child("source").child("pick").child("items").child("Own colours")
         in_page("shape").child("corners").child("pick").child("items").child("Round")
         in_page("shape").child("animation").child("pick").child("items").child("Bouncy")
         in_page("details").child("accent-controls").child("action")
-        in_page("details").child("outline").child("action")
         in_page("details").child("shadow").child("action")
     ] {
         assert !(tall.rect_of(id) is .None)
@@ -97,8 +97,9 @@ test "the appearance page switches colour, background, shape, details and resets
             move cmds
         }
     }
+    assert !s.settings.mark_follows_music
     assert s.settings.corners == .Round && s.settings.animation == .Bouncy
-    assert !s.settings.accent_controls && s.settings.outline && !s.settings.shadow
+    assert !s.settings.accent_controls && !s.settings.shadow
     // Media display options stay on the Media page and are untouched by Reset appearance.
     s.settings.shape = .Pill
     s.settings.cover_shape = .Circle
@@ -107,9 +108,10 @@ test "the appearance page switches colour, background, shape, details and resets
         island.update(mut s, msg, island.Now {})
         move cmds
     }
-    assert s.settings.shape == .Pill && s.settings.cover_accent && s.settings.background == .Fade
+    assert s.settings.shape == .Notch && s.settings.cover_accent && s.settings.background == .Fade
     assert s.settings.corners == .Regular && s.settings.animation == .Standard
-    assert s.settings.shadow && !s.settings.outline
+    assert s.settings.mark_follows_music
+    assert s.settings.shadow
     assert s.settings.cover_shape == .Circle && !s.settings.equalizer
 }
 
@@ -127,8 +129,8 @@ test "the appearance preview accepts a cover palette" {
     assert !(w.rect_of(in_page("preview").child("island")) is .None)
 }
 
-test "the island page changes shape and hover delay" {
-    let s = window_state(.Island)
+test "the appearance page changes shape and hover delay" {
+    let s = window_state(.Appearance)
     choose_in_window(mut s, in_page("look").child("shape").child("pick").child("items").child("Pill"))
     assert s.settings.shape == .Pill
     choose_in_window(mut s, in_page("look").child("hover").child("pick").child("items").child("Long"))

@@ -257,8 +257,8 @@ test "settings files from older versions keep their choices and fill in the rest
 test "every setting survives a round trip" {
     let changed = Settings {
         shape: .Pill, hover: .Long, music: false, source: .Spotify, equalizer: false, cover_accent: false
-        accent_hue: 145, accent_strength: 75, background: .Fade, tint: 45
-        accent_controls: false, outline: true, shadow: false
+        accent_hue: 145, accent_strength: 75, mark_follows_music: false, background: .Fade, tint: 45
+        accent_controls: false, shadow: false, tabs_low: true
         corners: .Round, cover_shape: .Circle, animation: .Bouncy
         closed_art: false, closed_equalizer: false
         open_when_done: false, timer_sound: true, shelf: false, keep_shelf: false

@@ -78,11 +78,14 @@ pub struct Settings {
     pub cover_accent: bool = true
     pub accent_hue: u64 = 210
     pub accent_strength: u64 = 0
+    /// Whether the agent mark takes the music's colour, or uses its own for each state.
+    pub mark_follows_music: bool = true
     pub background: island.core.Background = island.core.Background.Fade
     pub tint: u64 = 30
     pub accent_controls: bool = true
-    pub outline: bool = false
     pub shadow: bool = true
+    /// Whether the open island's tabs sit below the camera notch.
+    pub tabs_low: bool = false
     pub corners: island.core.Corners = island.core.Corners.Regular
     pub cover_shape: island.core.CoverShape = island.core.CoverShape.Rounded
     pub animation: island.core.Animation = island.core.Animation.Standard
@@ -142,11 +145,12 @@ priv struct SettingsFile {
     cover_accent: bool = true
     accent_hue: u64 = 210
     accent_strength: u64 = 0
+    mark_follows_music: bool = true
     background: str = "fade"
     tint: u64 = 30
     accent_controls: bool = true
-    outline: bool = false
     shadow: bool = true
+    tabs_low: bool = false
     corners: str = "regular"
     cover_shape: str = "rounded"
     animation: str = "standard"
@@ -280,11 +284,12 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         cover_accent: s.cover_accent
         accent_hue: s.accent_hue
         accent_strength: s.accent_strength
+        mark_follows_music: s.mark_follows_music
         background: background.clone()
         tint: s.tint
         accent_controls: s.accent_controls
-        outline: s.outline
         shadow: s.shadow
+        tabs_low: s.tabs_low
         corners: corners.clone()
         cover_shape: cover_shape.clone()
         animation: animation.clone()
@@ -344,6 +349,7 @@ pub fn decode_settings(text: str) -> island.core.Settings {
         cover_accent: file.cover_accent
         accent_hue: std.num.min(file.accent_hue, island.core.HUE_MAX)
         accent_strength: std.num.min(file.accent_strength, island.core.STRENGTH_MAX)
+        mark_follows_music: file.mark_follows_music
         background: if file.background == "black" {
             .Black
         } else if file.background == "tinted" {
@@ -353,8 +359,8 @@ pub fn decode_settings(text: str) -> island.core.Settings {
         }
         tint: std.num.clamp(file.tint, island.core.TINT_MIN, island.core.TINT_MAX)
         accent_controls: file.accent_controls
-        outline: file.outline
         shadow: file.shadow
+        tabs_low: file.tabs_low
         corners: if file.corners == "sharp" {
             .Sharp
         } else if file.corners == "round" {

@@ -1,5 +1,5 @@
 /// The closed island: cover and equalizer while music plays, the countdown while a timer runs,
-/// and nothing otherwise.
+/// the agent mark in the equalizer's place while the agent works, and nothing otherwise.
 namespace island.view
 
 priv fn collapsed(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, fade: ui.StyleId) {
@@ -7,6 +7,9 @@ priv fn collapsed(s: island.State, assets: island.Assets, mut v: ui.View<island.
     let timing = !(s.timer.phase is .Idle)
     let split = island.core.hides_center(s.settings.shape, s.cutout)
     let icon: island.Icon = if s.timer.phase is .Done { .Bell } else { .Timer }
+    let mood = s.mood()
+    // A countdown keeps its place, unless the agent is waiting for an answer.
+    let mark = mood == .Some(.NeedsYou) || (!timing && !(mood is .None))
     v.col("collapsed", ui.Box { h: .Fill, justify: .Center, style: fade }) { mut v =>
         v.row("readout", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.xy(if split { 6.0 } else { 12.0 }, 0.0) }) { mut v =>
             if music && s.settings.closed_art {
@@ -16,7 +19,9 @@ priv fn collapsed(s: island.State, assets: island.Assets, mut v: ui.View<island.
                 glyph(mut v, assets, "timer-icon", icon, 15.0, 1.0)
             }
             v.space()
-            if timing {
+            if mark {
+                v.image("mark", ui.Size { w: island.MARK_W, h: island.MARK_H }, assets.mark)
+            } else if timing {
                 // A wing beside the camera notch has room for the countdown alone.
                 if music && s.settings.closed_art && !split { glyph(mut v, assets, "timer-icon", icon, 12.0, island.ICON_DIM) }
                 let face = type_style(mut v, 13.0, ui.FACE_TABULAR_MONO, island.BRIGHT)

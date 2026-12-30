@@ -1,0 +1,112 @@
+/// The agent's mark on the closed island: the logo, with light running along its ∞.
+namespace island.core
+
+/// What the agent is doing, as the mark shows it.
+@derive(Copy, Eq, Show)
+pub enum Mood { Thinking, Working, Tool, NeedsYou, Done, Failed }
+
+/// How long `Done` and `Failed` stay after a turn ends.
+pub const MOOD_END_NS: u64 = 2500000000
+
+priv const MARK_BASE: f32 = 0.25
+/// Points sampled along the ∞ to find where on it a pixel lies.
+priv const MARK_SAMPLES: u64 = 64
+priv const TURN: f32 = 6.2831853
+
+/// The music's colour for the mark, or none where it uses its own. With no cover to take it
+/// from, the app's accent stands in for the music.
+pub fn mark_ink(s: island.core.Settings, cover: Option<island.core.Palette>) -> Option<island.core.Rgb> {
+    if !s.mark_follows_music { return .None }
+    match cover {
+        .Some(p) => .Some(p.primary)
+        .None => .Some(island.core.look(s, .None).accent)
+    }
+}
+
+/// One `w` by `h` frame in straight RGBA. `mask` is the logo's coverage, a byte a pixel.
+/// `music` colours the working states; without it they are white and blue. `t_ns` is the clock
+/// while the agent works, and the time since the turn ended for `Done` and `Failed`.
+pub fn mark_frame(mask: [u8], w: u64, h: u64, mood: island.core.Mood, music: Option<island.core.Rgb>, t_ns: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.resize_u8(w * h * 4, 0u8)
+    let ink: island.core.Rgb = match mood {
+        .Thinking => music ?? island.core.Rgb { r: 255, g: 255, b: 255 }
+        .Working | .Tool => music ?? island.core.Rgb { r: 77, g: 163, b: 255 }
+        .NeedsYou => island.core.Rgb { r: 255, g: 176, b: 32 }
+        .Done => island.core.Rgb { r: 61, g: 220, b: 132 }
+        .Failed => island.core.Rgb { r: 255, g: 92, b: 92 }
+    }
+    let secs = t_ns.to_f32() / 1000000000.0
+    let fade: f32 = match mood {
+        .Done | .Failed => std.f32.min(std.f32.max((2.5 - secs) / 0.7, 0.0), 1.0)
+        _ => 1.0
+    }
+    // ponytail: every pixel searches the curve on every frame. The mark is about a thousand
+    // pixels; keep each one's place if it ever grows.
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x
+            if i >= mask.len || mask[i] == 0u8 { continue }
+            let u = island.core.place_on_mark(x.to_f32() + 0.5, y.to_f32() + 0.5, w.to_f32(), h.to_f32())
+            let level: f32 = match mood {
+                .Thinking => island.core.comet(u, island.core.phase(t_ns, 2400000000), 0.25)
+                .Working => island.core.comet(u, island.core.phase(t_ns, 1200000000), 0.45)
+                .Tool => {
+                    let head = island.core.phase(t_ns, 1300000000)
+                    std.f32.max(island.core.comet(u, head, 0.2), island.core.comet(u, head + 0.5, 0.2))
+                }
+                .NeedsYou => MARK_BASE + (1.0 - MARK_BASE) * (0.5 - 0.5 * std.f32.cos(TURN * island.core.phase(t_ns, 1250000000)))
+                .Done => if u <= secs / 0.6 { 1.0 } else { MARK_BASE }
+                .Failed => 1.0
+            }
+            // Dimmed in the colour, not the alpha: the closed island is black, and the screen
+            // blends alpha in linear light, where a quarter of white still looks half bright.
+            out[i * 4] = std.f32.round(ink.r.to_f32() * level).to_u8()
+            out[i * 4 + 1] = std.f32.round(ink.g.to_f32() * level).to_u8()
+            out[i * 4 + 2] = std.f32.round(ink.b.to_f32() * level).to_u8()
+            out[i * 4 + 3] = std.f32.round(mask[i].to_f32() * fade).to_u8()
+        }
+    }
+    out
+}
+
+/// How far through a `period` the clock is, from 0 to 1.
+priv fn phase(t_ns: u64, period: u64) -> f32 { (t_ns % period).to_f32() / period.to_f32() }
+
+/// Brightness at `u` of a light whose head is at `head` with a tail `len` long, both as
+/// fractions of the way round. The front half is full, the rest fades out.
+priv fn comet(u: f32, head: f32, len: f32) -> f32 {
+    // The head is rounded, so it reaches a little past `head`.
+    let behind = head + 0.05 - u
+    let d = behind - std.f32.floor(behind)
+    let reach = len + 0.05
+    if d >= reach { return MARK_BASE }
+    MARK_BASE + (1.0 - MARK_BASE) * std.f32.min(2.0 * (1.0 - d / reach), 1.0)
+}
+
+/// How far round the ∞ the point nearest (`x`, `y`) is, from 0 to 1, starting at its right end.
+priv fn place_on_mark(x: f32, y: f32, w: f32, h: f32) -> f32 {
+    let best: f32 = 0.0
+    let best_d: f32 = 1000000000.0
+    // Where the two strands cross, the logo draws the "\\" one on top, 176 of its 680 wide. Its
+    // pixels stay on that strand, or the light would break there.
+    let cx = x - w * 0.5
+    let over = std.f32.abs(y - h * 0.5 - cx) < w * 88.0 / 680.0 && std.f32.abs(cx) < w * 0.2
+    let first: u64 = if over { MARK_SAMPLES / 8 } else { 0 }
+    let end: u64 = if over { MARK_SAMPLES * 3 / 8 } else { MARK_SAMPLES }
+    for i in first..end {
+        let u = i.to_f32() / MARK_SAMPLES.to_f32()
+        let sin = std.f32.sin(TURN * u)
+        let cos = std.f32.cos(TURN * u)
+        let n = 1.0 + sin * sin
+        // Fitted to the middle of the logo's band.
+        let dx = x - (w * 0.5 + w * 0.42 * cos / n)
+        let dy = y - (h * 0.5 + h * 1.09 * sin * cos / n)
+        let d = dx * dx + dy * dy
+        if d < best_d {
+            best_d = d
+            best = u
+        }
+    }
+    best
+}

@@ -33,8 +33,12 @@ pub struct Cutout {
     pub h: f32 = 0.0
     /// Width of the closed island on each side of the notch.
     pub wing: f32 = island.core.WING
+    /// How much lower than usual the open island's tabs sit, to clear the camera.
+    pub drop: f32 = 0.0
 }
 
+/// Space between the open island's top edge and its tabs.
+pub const TABS_TOP: f32 = 8.0
 /// Room beside a camera notch for a countdown.
 pub const WING: f32 = 48.0
 /// The cover and the equalizer need less.
@@ -170,7 +174,7 @@ pub fn morph_panel(shape: island.core.Shape, cutout: island.core.Cutout, corners
     let h_open = island.core.lerp(h_search, island.core.AGENT_H, ak)
     island.core.Silhouette {
         w: island.core.lerp(a.w, w_open, k)
-        h: island.core.lerp(a.h, h_open, k)
+        h: island.core.lerp(a.h, h_open + cutout.drop, k)
         ear: island.core.lerp(a.ear, b.ear, k)
         top: island.core.lerp(a.top, b.top, k)
         bottom: island.core.lerp(a.bottom, b.bottom, k)
@@ -183,7 +187,7 @@ pub fn extent_panel(shape: island.core.Shape, cutout: island.core.Cutout, corner
         let s = island.core.opened_panel(shape, tall, agent).with_corners(corners)
         island.core.Extent {
             w: s.outer_width() + 2.0 * island.core.SHADOW_MARGIN
-            h: s.h + island.core.SHADOW_MARGIN
+            h: s.h + cutout.drop + island.core.SHADOW_MARGIN
         }
     } else {
         let s = island.core.closed(shape, cutout).with_corners(corners)

@@ -13,7 +13,6 @@ pub fn settings_window(s: island.State, assets: island.Assets, mut v: ui.View<is
         v.scroll("content", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad }) { mut v =>
             match s.page {
                 .General => general_page(s, mut v)
-                .Island => island_page(s, mut v)
                 .Appearance => appearance_page(s, assets, mut v)
                 .Media => media_page(s, mut v)
                 .Timer => timer_page(s, assets, mut v)
@@ -37,7 +36,6 @@ priv fn sidebar(s: island.State, assets: island.Assets, mut v: ui.View<island.Ms
     let pad = ui.Insets { left: 10.0, top: top_of(s), right: 10.0, bottom: 10.0 }
     v.col("sidebar", ui.Box { w: .Fixed { pt: SIDEBAR_W }, h: .Fill, gap: 2.0, pad, style: paint }) { mut v =>
         nav(s, assets, mut v, "general", "General", .Gear, .General)
-        nav(s, assets, mut v, "island", "Island", .Window, .Island)
         nav(s, assets, mut v, "appearance", "Appearance", .Palette, .Appearance)
         nav(s, assets, mut v, "media", "Media", .Music, .Media)
         nav(s, assets, mut v, "timer", "Timer", .Timer, .Timer)

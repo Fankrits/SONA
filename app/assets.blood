@@ -9,6 +9,9 @@ priv const LOGO_PT: f32 = 72.0
 priv const ICON_RASTER_PT: f32 = 24.0
 /// A thumbnail's side in pixels, as native/desktop_mac.m draws it.
 priv const THUMB_PX: u64 = 96
+/// The closed island's agent mark, in points.
+pub const MARK_W: f32 = 24.0
+pub const MARK_H: f32 = 12.0
 
 pub struct Assets {
     pub icons: Map<island.Icon, ui.ImageId>
@@ -30,6 +33,10 @@ pub struct Assets {
     pub agent_logos: Vec<ui.ImageId>
     /// The logos of `agent_catalog`'s agents, in its order.
     pub catalog_logos: Vec<ui.ImageId>
+    /// The agent mark's current frame, the logo's coverage it is made from, and its time.
+    pub mark: ui.ImageId
+    pub mark_mask: Vec<u8>
+    pub mark_ns: u64
 }
 
 pub fn Assets.new() -> island.Assets {
@@ -46,6 +53,9 @@ pub fn Assets.new() -> island.Assets {
         airdrop_icon: ui.ImageId.none()
         agent_logos: []
         catalog_logos: []
+        mark: ui.ImageId.none()
+        mark_mask: []
+        mark_ns: 0
     }
 }
 
@@ -103,6 +113,45 @@ pub fn Assets.load_icons(mut a: island.Assets, mut w: ui.Window, scale: f32) nee
             a.catalog_logos.push(ui.ImageId.none())
         }
     }
+    a.mark_mask = island.logo_mask(island.pixels(MARK_W, a.scale), island.pixels(MARK_H, a.scale))
+}
+
+/// The ∞ of the logo as coverage: its black path, without the white tile behind it.
+priv fn logo_mask(w: u64, h: u64) -> Vec<u8> {
+    let mask: Vec<u8> = []
+    mask.resize_u8(w * h, 0u8)
+    // The ∞ is 680 of the artwork's 1024 wide, from (172, 342).
+    let side = w * 1024 / 680
+    let document = std.bytes.of_str(island.LOGO_SVG)
+    let .Some(surface) = (try svg.render(document.view_of(), side, side)).ok() else { return mask }
+    let left = side * 172 / 1024
+    let top = side * 342 / 1024
+    for y in 0..h {
+        for x in 0..w {
+            let at = ((top + y) * side + left + x) * 4
+            if at + 3 >= surface.pixels.len() { continue }
+            let dark = 255u64 - surface.pixels[at].to_u64()
+            mask[y * w + x] = (dark * surface.pixels[at + 3].to_u64() / 255u64).to_u8()
+        }
+    }
+    mask
+}
+
+/// Draws the agent mark for this moment, while the closed island shows it. True when it has a
+/// new image to be drawn with.
+pub fn Assets.show_mark(mut a: island.Assets, mut w: ui.Window, s: island.State) -> bool needs { ui.WindowHost } {
+    if s.presence.open || a.mark_ns == s.now.mono_ns { return false }
+    let .Some(mood) = s.mood() else { return false }
+    a.mark_ns = s.now.mono_ns
+    let width = island.pixels(MARK_W, a.scale)
+    let height = island.pixels(MARK_H, a.scale)
+    let ended = s.agent_ended_ns ?? 0
+    let t = if mood == .Done || mood == .Failed { s.now.mono_ns - std.num.min(ended, s.now.mono_ns) } else { s.now.mono_ns }
+    let music = island.core.mark_ink(s.settings, a.palette)
+    let frame = island.core.mark_frame(a.mark_mask.view_of(), width, height, mood, music, t)
+    let before = a.mark.raw
+    a.mark = w.replace_image(a.mark, frame.view_of(), width, height)
+    a.mark.raw != before
 }
 
 /// Drawn from the app's own copy, not asked of the system, which has no icon for a dev run.

@@ -391,6 +391,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             if s.opens_ns is .Some(at) { sh.at("open", at, .Tick) }
             if s.swipe_progress() != 0.0 { sh.at("swipe-end", s.swipe_ns + island.SWIPE_HOLD_NS, .Tick) }
             if s.agent_busy || (s.agent_connecting && s.agent_error.is_empty()) || (s.is_agent_open() && (!s.agent_ready || s.agent_models.is_empty()) && s.agent_error.is_empty()) { sh.every("agent-stream", std.time.millis(FRAME_MS), .Tick) }
+            if s.mood() is .Some(_) { sh.every("agent-mark", std.time.millis(FRAME_MS), .Frame) }
             if s.media.playback == .Playing && s.settings.music && s.settings.equalizer {
                 sh.every("equalizer", std.time.millis(FRAME_MS), .Frame)
             }
@@ -441,6 +442,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                         .Err(err) => {
                             state.agent_busy = false
                             state.agent_error = err
+                            state.agent_ended_ns = .Some(state.now.mono_ns)
                             redraw = true
                         }
                         .Ok(()) => {
@@ -468,6 +470,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                             state.agent_broke_turn = true
                             state.agent_error = err
                             state.agent_status = "Unavailable"
+                            state.agent_ended_ns = .Some(state.now.mono_ns)
                             redraw = true
                         }
                         .Ok(()) => {
@@ -562,6 +565,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                 }
             }
             assets.show_cover(mut w, state.media)
+            if assets.show_mark(mut w, state) { redraw = true }
             if state.palette != assets.palette {
                 state.palette = assets.palette
                 redraw = true

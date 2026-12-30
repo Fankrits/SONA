@@ -150,29 +150,6 @@ priv fn general_page(s: island.State, mut v: ui.View<island.Msg>) {
     }
 }
 
-priv fn island_page(s: island.State, mut v: ui.View<island.Msg>) {
-    title(mut v, "Island")
-    group(mut v, "look") { mut v =>
-        line(mut v, "shape", "Shape") { mut v =>
-            let choice: u64 = if s.settings.shape == .Pill { 1 } else { 0 }
-            ui.kit.segments(mut v, "pick", ["Notch", "Pill"], choice, 160.0, .Dark) { i =>
-                if i == 1 { .SetShape(.Pill) } else { .SetShape(.Notch) }
-            }
-        }
-        line(mut v, "hover", "Open on hover") { mut v =>
-            let choice: u64 = match s.settings.hover {
-                .Instant => 0
-                .Short => 1
-                .Long => 2
-            }
-            ui.kit.segments(mut v, "pick", ["Instantly", "Short", "Long"], choice, 220.0, .Dark) { i =>
-                if i == 2 { .SetHover(.Long) } else if i == 1 { .SetHover(.Short) } else { .SetHover(.Instant) }
-            }
-        }
-    }
-    if s.mac { note(mut v, "hint", "Dragging files onto the island opens it at once.") }
-}
-
 priv fn media_page(s: island.State, mut v: ui.View<island.Msg>) {
     title(mut v, "Media")
     group(mut v, "what") { mut v =>
