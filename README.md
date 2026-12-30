@@ -1,68 +1,67 @@
-# SONA
+<p align="center">
+  <img src="packaging/icon/sona.svg" alt="SONA logo" width="96" height="96">
+</p>
 
-A notch / island for the desktop, written in [Blood](https://github.com/anomalyco/blood) with its native `ui` library.
-Inspired by [rustyisland](https://github.com/CHEYCKIT/rustyisland) (MIT). No code is copied from it.
+<h1 align="center">SONA</h1>
+
+<p align="center">
+  A quiet little island at the top of your screen for music, timers, quick file drops, and coding agents.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Fankrits/SONA/releases/latest"><img src="https://img.shields.io/github/v/release/Fankrits/SONA?style=flat-square&label=release&color=111111" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-111111?style=flat-square" alt="Platforms">
+  <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/built%20with-Blood-111111?style=flat-square" alt="Built with Blood"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0+-111111?style=flat-square" alt="License: GPL-3.0 or later"></a>
+</p>
+
+---
+
+SONA sits at the top center of your desktop, stays out of your way while you work, and opens with a spring when you hover over it. It is written in [Blood](https://github.com/anomalyco/blood) using its native `ui` library, and inspired by [rustyisland](https://github.com/CHEYCKIT/rustyisland) (MIT) — no code was copied from it.
 
 ## Install
 
-Download the package for your system from
-[Releases](https://github.com/Fankrits/SONA/releases): a setup program or portable zip for
-Windows, a `.dmg` for macOS, and `.deb`, `.rpm`, Arch and AppImage packages for Linux. The release
-notes say how to install each and what the system asks at first start.
+Grab the package for your system from [Releases](https://github.com/Fankrits/SONA/releases):
+
+| System | Package |
+|---|---|
+| macOS (Apple Silicon, 15+) | `.dmg` |
+| Linux | `.deb`, `.rpm`, Arch `.pkg.tar.zst`, or AppImage |
+| Windows (10/11) | Setup installer or portable `.zip` |
+
+Each release's notes explain how to install the package and what the OS asks on first launch.
 
 ## What it does
 
-- A black island at the top center of the screen, in two shapes: **Notch** (flush with the edge) or **Pill**
-  (floating just below it)
-- Point at it to open, move away to close, with a spring animation between the two
-- **Music:** cover art, title, artist, previous, play/pause, next, and a seek bar you can click or drag.
-  While closed it shows the cover and an equalizer that moves while something plays
-- **File shelf** (macOS): drag files onto the island to park them, and drag them out into any app.
-  Click one to open it; add files with a panel too
-- **AirDrop** (macOS): drop files on the island's AirDrop side, or choose them, and pick a nearby device
-- **Agent chat:** talk to OpenCode, Antigravity, Claude Code, Codex, Cursor or an agent you add.
-  Replies keep their formatting and code colours, and a change is shown as a diff before you allow
-  it (⌘↵ allows it once). ⇧↵ starts a new line, `/` lists the agent's commands, ⇧Tab changes its
-  mode, and saved chats can be searched
-- **Agent chat attachments:** send up to 10 files with a message. On macOS, drop them on the chat or
-  search tab, paste copied files or screenshots with ⌘V, or use the paperclip button. Pictures show
-  as thumbnails. In search, ⌘⇧A attaches the selected file, and Enter then asks the agent about what
-  is attached
-- **Timer:** three presets you can change, pause and reset. The island opens by itself when it ends
-- **Settings window:** a page each for general, island, media (which player to follow), timer, file
-  shelf, AirDrop and about. On macOS a menu bar item opens it, and the app can start at login
-- **Updates** (macOS): the About page checks for new versions and installs them, with
-  [Sparkle](https://sparkle-project.org)
-- Clicks next to the closed island go to the windows underneath
+- **Two shapes:** **Notch** sits flush against the top edge (on MacBooks with a camera notch, it wraps around it). **Pill** floats just below the edge. Clicks beside the closed island pass straight through to whatever is underneath.
+- **Music:** cover art, title, artist, playback controls, and a scrubbable seek bar. When closed, it shrinks down to the album cover and a live equalizer.
+- **Agent chat:** talk to OpenCode, Antigravity, Claude Code, Codex, Cursor, or any agent you add. Replies render with formatting and syntax-highlighted code. Edits show as a diff before you approve them (`⌘↵` allows once). `⇧↵` adds a newline, `/` opens the agent's commands, `⇧Tab` switches modes, and saved chats are searchable.
+- **Chat attachments:** attach up to 10 files per message. On macOS, drop files onto the chat or search tab, paste screenshots or copied files with `⌘V`, or click the paperclip. Images show as thumbnails. In search, `⌘⇧A` attaches the highlighted file and Enter asks the agent about it.
+- **Timer:** three editable presets with pause and reset. The island opens itself when the timer finishes.
+- **File shelf** *(macOS)*: drag files onto the island to keep them handy, drag them back out into any app, click to open, or add them from a file picker.
+- **AirDrop** *(macOS)*: drop files onto the AirDrop side of the island (or pick them) and send them to a nearby device.
+- **Settings & updates:** a dedicated settings window for general options, island shape, media player selection, timers, file shelf, AirDrop, and about. On macOS, a menu bar icon opens it, the app can launch at login, and [Sparkle](https://sparkle-project.org) handles in-app updates from the About page.
 
 ## Platforms
 
-Desktop only. The file shelf, AirDrop, the menu bar item, launch at login and updating inside the
-app are macOS only; the other systems have everything else.
+Desktop only. The file shelf, AirDrop, menu bar item, launch at login, and in-app updates are macOS-only right now; everything else works across platforms.
 
-| System | Music source | Tried |
+| System | Music source | Tested? |
 |---|---|---|
-| Linux (X11) | Any MPRIS player, through `playerctl` (install it) | Yes, on a virtual display with a stand-in player. The `.deb` and AppImage were installed and started on a clean Ubuntu 24.04 |
-| Linux (Wayland) | Same as X11 | No. Blood cannot yet pin the window to the top, so the compositor places it |
-| Windows 10/11 | Windows media controls, through Windows PowerShell | No. Blood's Windows support is experimental. The code compiles to LLVM IR and the helper script parses |
-| macOS 15+ (Apple Silicon) | Anything macOS shows as Now Playing, browsers included, through [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) | Yes, on a MacBook with a camera notch running macOS 27, with music in Zen Browser |
+| macOS 15+ (Apple Silicon) | Anything macOS treats as Now Playing (including browsers) via [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) | Yes — MacBook with a camera notch running macOS 27, music in Zen Browser |
+| Linux (X11) | Any MPRIS player via `playerctl` (install it separately) | Yes — virtual display with a mock player; `.deb` and AppImage installed and launched on a clean Ubuntu 24.04 |
+| Linux (Wayland) | Same as X11 | Not yet — Blood can't pin windows to the top edge yet, so the compositor chooses where it sits |
+| Windows 10/11 | Windows media controls via PowerShell | Not yet — Blood's Windows target is still experimental; the code compiles to LLVM IR and the helper script parses |
 
-Linux notes:
+**Linux notes**
+- Rounded corners and shadows need a compositor. GNOME, KDE, and most desktops have one already; on a bare window manager, run something like `picom` or you'll get a black box behind the island.
+- Album art hosted on the web is fetched with `curl`.
+- Packages require glibc 2.35+ (Ubuntu 22.04, Debian 12, Fedora 36) and a Vulkan driver.
+- On Ubuntu 22.04 without a GPU driver (common in VMs), the island renders black because that version's software renderer can't draw onto a transparent window. Newer releases work fine.
 
-- Rounded corners and the shadow need a **compositor**. GNOME, KDE and most desktops have one. On a bare window
-  manager run one such as `picom`, or the island sits in a black box.
-- Covers that a player keeps on a web server are downloaded with `curl`.
-- The packages need glibc 2.35 or later (Ubuntu 22.04, Debian 12, Fedora 36) and a Vulkan driver.
-- On Ubuntu 22.04 without a GPU driver, as in some virtual machines, the island stays black: the
-  software renderer there cannot draw into a transparent window. Newer releases are fine.
-
-macOS notes:
-
-- On a Mac with a camera notch the closed island is wider than the notch, with the cover on one side and the
-  equalizer on the other.
-- Apple offers no public way to read Now Playing, so a later macOS could close the door the adapter uses.
-  A program built from source, without the app bundle, asks Spotify and Apple Music through AppleScript
-  instead, for which macOS asks permission once.
+**macOS notes**
+- Apple doesn't expose a public API for Now Playing, so a future macOS update could break `mediaremote-adapter`.
+- Running from source without the app bundle talks to Spotify and Apple Music via AppleScript instead (macOS will ask permission once).
 
 ## Build from source
 
@@ -74,10 +73,9 @@ sh install.sh --version 0.0.26
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
-On Windows, use `tools/install/install.ps1` from the same repository and follow its
-[Windows guide](https://github.com/anomalyco/blood/blob/main/docs/windows-bootstrap.md).
+On Windows, use `tools/install/install.ps1` from the same repository and follow the [Windows bootstrap guide](https://github.com/anomalyco/blood/blob/main/docs/windows-bootstrap.md).
 
-Then, in this folder:
+Then, from the repository root:
 
 ```sh
 blood pkg fetch
@@ -85,56 +83,43 @@ blood test
 blood run island.main
 ```
 
-On macOS, a run from source controls only Spotify and Apple Music. To control any player, browsers
-included, build the adapter (needs CMake) and point the app at it:
+On macOS, a source run only controls Spotify and Apple Music. To control any player (including browsers), build the adapter first (requires CMake):
 
 ```sh
 bash packaging/macos/build-adapter.sh dist/adapter
 blood run island.main
 ```
 
-A run from source has no login item and no updater: those need the app bundle.
-`bash packaging/macos/selftest.sh` checks the macOS file drag and drop code without showing a window,
-and `bash packaging/ci/helpers-test.sh` the media helpers.
+Login items and Sparkle updates only work inside the packaged `.app`. To run quick checks without launching the UI:
 
-Linux also needs Clang 18 or later (the UI is C23), a Vulkan driver, `wgpu-native` v29 in
-`/usr/local`, and the development packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and
-Fontconfig. [`packaging/linux/install-deps.sh`](packaging/linux/install-deps.sh) installs them on
-Ubuntu 22.04.
+```sh
+bash packaging/macos/selftest.sh     # macOS drag-and-drop checks
+bash packaging/ci/helpers-test.sh    # media helper script checks
+```
+
+Linux builds also need Clang 18+ (the UI uses C23), a Vulkan driver, `wgpu-native` v29 in `/usr/local`, and dev headers for Wayland, XCB, xkbcommon, FreeType, HarfBuzz, and Fontconfig. [`packaging/linux/install-deps.sh`](packaging/linux/install-deps.sh) installs them on Ubuntu 22.04.
 
 ## Releasing
 
-CircleCI builds releases, as set out in [`.circleci/config.yml`](.circleci/config.yml).
+CircleCI handles builds and publishing via [`.circleci/config.yml`](.circleci/config.yml).
 
-Set up once:
+One-time setup:
 
-1. In CircleCI, add this repository as a project.
-2. On GitHub, create a fine-grained token for this repository only, with **Contents: Read and write**.
-3. In CircleCI, under **Organization Settings** > **Contexts**, create the context
-   `sona-release` and add the variable `GH_TOKEN` holding that token.
-4. Make the key that signs updates, once, on a Mac of yours (done: `Info.plist` has the public one). `bash packaging/macos/build-sparkle.sh dist/sparkle`,
-   then `dist/sparkle/bin/generate_keys` keeps the private key in your Keychain and prints the public
-   one: put that in `SUPublicEDKey` in [`packaging/macos/Info.plist`](packaging/macos/Info.plist).
-5. Create a second context, `sona-sparkle`, with the variable `SPARKLE_ED_PRIVATE_KEY`
-   holding the private key: `dist/sparkle/bin/generate_keys -x key.txt` writes it to a file.
-   Paste it, then delete the file. Keep the key: without it installed apps refuse new versions.
+1. Add this repository as a project in CircleCI.
+2. Create a fine-grained GitHub token scoped to this repo with **Contents: Read and write**.
+3. In CircleCI under **Organization Settings > Contexts**, create `sona-release` with `GH_TOKEN` set to that token.
+4. Generate the Sparkle signing key on a Mac (already done; the public key is in [`packaging/macos/Info.plist`](packaging/macos/Info.plist)): run `bash packaging/macos/build-sparkle.sh dist/sparkle`, then `dist/sparkle/bin/generate_keys`. Keep the private key safe — installed apps reject updates signed with a different key.
+5. Create a second context, `sona-sparkle`, with `SPARKLE_ED_PRIVATE_KEY` set to the output of `dist/sparkle/bin/generate_keys -x key.txt`. Delete `key.txt` once it's pasted.
 
-Then, for each release, on an up-to-date `main`:
+For each new version, on an up-to-date `main`:
 
 ```sh
-bash packaging/ci/release.sh 0.2.3   # the new version
+bash packaging/ci/release.sh 0.2.3
 ```
 
-It writes the number into `app/package.blood` and `app/version.blood`, commits, tags `v0.2.3` and
-pushes. A tag alone cannot change those files, so do not tag by hand.
+That script updates `app/package.blood` and `app/version.blood`, commits, tags `v0.2.3`, and pushes. Don't tag by hand — a bare tag won't bump those two files.
 
-The pipeline builds on Ubuntu 22.04, macOS 15 and Windows Server 2025, installs and starts every
-package, and publishes them as a GitHub release. It signs the macOS update feed and puts it on the
-release named `updates`, which installed apps read. They read it without signing in, so it works only
-while the repository is public. Other branch pushes only check, lint and test (on `main`, on macOS
-too). To build and test without
-publishing, trigger a pipeline by hand with the parameter `package` set to `true`. macOS minutes
-cost the most credits.
+The pipeline builds on Ubuntu 22.04, macOS 15, and Windows Server 2025, installs and smoke-tests each package, and publishes them as a GitHub release. You can set or toggle **Latest** / **Pre-release** from GitHub at any time. The signed macOS update feed lives on its own `updates` release so installed apps can fetch it without signing in (which requires a public repo). Regular branch pushes only check, lint, and test (including macOS on `main`). To test packaging without publishing, trigger the pipeline manually with `package` set to `true`.
 
 ## Files it writes
 
@@ -142,79 +127,35 @@ cost the most credits.
 |---|---|---|---|
 | Settings | `~/.config/sona/settings.json` | `%APPDATA%\sona\settings.json` | `~/Library/Application Support/sona/settings.json` |
 | Cover cache | `~/.cache/sona/` | `%LOCALAPPDATA%\sona\` | `~/Library/Caches/sona/` |
-| File shelf | | | `shelf.json` beside the settings |
-| Promised files (from Photos, Mail) and pasted images | | | `drops/` beside the settings |
+| File shelf | — | — | `shelf.json` beside `settings.json` |
+| Promised files & pasted images | — | — | `drops/` beside `settings.json` |
 
-The settings file is JSON; anything missing or unreadable gets its default. The shelf file only lists
-paths, so removing a file from the shelf never touches the file itself. The `drops/` folder holds
-copies only of files that did not exist before they were dropped or pasted, and when the app starts it
-is emptied of those that neither the shelf nor a saved chat points at.
+`settings.json` falls back to defaults for any missing or unreadable field. `shelf.json` only stores file paths, so removing an item from the shelf never deletes the original file. `drops/` holds copies of files that didn't already exist on disk (like images pasted or dragged from Photos and Mail); on startup, anything not referenced by the shelf or a saved chat is cleaned up.
 
-## Layout
+## Project layout
 
+```text
+workspace.blood        workspace members and pinned Blood version
+core/                  pure logic, no UI or OS access (timer, shelf, layout,
+                       settings, media protocol, ACP chat, diff, search, wrap)
+media/                 now-playing helper scripts (macOS, Linux, Windows) and bridge
+app/                   desktop app, state/update model, native macOS/stub bridges,
+                       store, theme, icons, logo, and views (app/view/)
+packaging/             app icons, platform installers, Sparkle/adapter scripts, CI
+.circleci/config.yml   release pipeline
+tools/                 icon generators (gen_icons.py, render_icon.py)
+.claude/skills/blood   Blood language skill (MIT, from toolchain 0.0.25)
 ```
-workspace.blood        members and pinned compiler version
-core/                  pure logic, no UI or OS access
-  timer.blood          countdown state machine
-  shelf.blood          the file shelf and its drop zones
-  native.blood         events from the macOS side
-  format.blood         timer and track text
-  layout.blood         shapes, sizes, morph and window placement
-  visual.blood         equalizer levels, cover cropping, accent colour
-  media.blood          track data, media source and the helper line protocol
-  settings.blood       settings and their JSON
-media/                 now-playing helpers
-  bridge.blood         starts the helper, reads reports, sends commands
-  linux.blood          playerctl script
-  macos.blood          Now Playing script
-  windows.blood        PowerShell script
-app/                   the desktop program
-  res/                 Windows icon
-  main.blood           window, clocks, event loop
-  model.blood          state, messages, update
-  native_events.blood  applies what the macOS side reports
-  pin.blood            keeps the window centred on macOS
-  desktop.blood        drag and drop, AirDrop, menu bar, login item, updates
-  version.blood        the version the About page shows
-  native/              the C and Objective-C behind them
-  store.blood          the settings, shelf and drops files
-  assets.blood         icon, cover and thumbnail textures
-  icons.blood          icon outlines
-  theme.blood          colours and sizes
-  view/                drawing
-    island.blood       the shape, the morph and hover
-    window.blood       the settings window and its sidebar
-    pages.blood        its pages
-    shelf.blood        the file shelf and the drop zones
-    collapsed.blood    the closed island
-    header.blood       tabs
-    music.blood        \
-    timer.blood         | one file per tab
-    settings.blood     /
-    widgets.blood      buttons, seek bar, equalizer, artwork
-packaging/             release packages
-  icon/                app icon (SVG, and a PNG for macOS)
-  linux/               build dependencies, .deb/.rpm/Arch/AppImage, smoke test
-  macos/               Info.plist, media adapter, Sparkle, .dmg, update feed, tests
-  windows/             toolchain setup, build, installer, portable zip, smoke test
-  ci/                  toolchain download, version, licence notices, publishing, helper test
-.circleci/config.yml   the release pipeline
-tools/gen_icons.py     writes app/icons.blood from the Phosphor SVGs
-tools/render_icon.py   writes the app icon files from packaging/icon
-.claude/skills/blood   official Blood agent skill (MIT), copied from the 0.0.25 toolchain
-```
-
-## License
-
-SONA is Copyright (C) 2026 Fankrits, and free software under the
-[GNU General Public License, version 3](LICENSE) or later: you may use, change and share it, and
-whoever you pass it to gets the same rights, with the source. It comes with no warranty.
-
-Third-party material keeps its own licences, listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Not built yet
 
-- Battery status, a volume slider and an accent colour of your choice
-- The file shelf and AirDrop on Linux and Windows
+- Battery status, volume slider, and user-selectable accent colors
+- File shelf and AirDrop on Linux and Windows
 - Clipboard history
-- Notifications and calendar, which need separate work on each system
+- Notifications and calendar integration
+
+## License
+
+SONA is Copyright (C) 2026 Fankrits and licensed under the [GNU General Public License v3.0](LICENSE) or later. You're free to use, modify, and share it under the same terms, with source included. No warranty.
+
+Third-party licenses are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
