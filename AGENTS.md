@@ -26,6 +26,9 @@ bash packaging/ci/helpers-test.sh  # after changing media/
 bash packaging/macos/selftest.sh   # after changing app/native/ (macOS)
 ```
 
+Linux builds need Clang 19 or later (set `BLOOD_CC`); `packaging/linux/install-deps.sh` sets one up
+on Ubuntu.
+
 A dev run on macOS controls any player only after
 `bash packaging/macos/build-adapter.sh dist/adapter`; without it, only Spotify and Apple Music.
 The login item and the updater work only in the packaged `.app`.
@@ -36,13 +39,15 @@ The login item and the updater work only in the packaged `.app`.
 |---|---|---|
 | `core/` | pure logic | No UI or OS access (`caps: []`), so it is all testable headless |
 | `media/` | now-playing helpers | Scripts embedded as raw strings, run as a child process |
-| `app/` | window, state, views, native code | `model.blood` is state and update, `view/` only draws |
+| `app/` | window, state, views, native code | `model.blood` is state and update, `view/` only draws, `native/` has one layer per system |
 | `packaging/` | release packages and CI scripts | |
 
 ## Things that break if missed
 
-- Each `sona_*` function added to `app/native/desktop_mac.m` or `pin_mac.m` also needs a stub in
-  `desktop_stub.c` or `pin_stub.c`, or Linux and Windows fail to link.
+- Each `sona_*` function declared in `app/native/sona.h` needs an implementation on every system,
+  or that system fails to link: macOS in `desktop_mac.m`, `pin_mac.m` or `shim_mac.c`, Linux in
+  `linux/` and Windows in `windows/` (what both share is in `common/`).
+- A new source file under `app/native/` is listed in `app/package.blood` for its system.
 - A new framework in `app/package.blood` also goes in `packaging/macos/selftest.sh`.
 - `media/macos.blood` must run on bash 3.2. `helpers-test.sh` finds each script by its
   `pub const NAME_SCRIPT: str = r#"` line.
