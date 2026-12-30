@@ -78,8 +78,8 @@ test "sent user message with files renders chips, omits empty text, and tapping 
     let assets = island.Assets.new()
     assets.thumbs.insert("/tmp/photo.png", ui.ImageId { raw: 42 })
     let w = chat_scene(s, assets)
-    let msgs = in_content("agent-tab").child("stage").child("main-layer").child("body-card").child("messages-2-2")
-    let bubble2 = msgs.child("msg-2").child("bubble")
+    let msgs = in_content("agent-tab").child("stage").child("main-layer").child("body-card").child("messages-area").child("messages")
+    let bubble2 = msgs.child("row-2").child("msg-2").child("bubble")
     let chip2 = bubble2.child("files").index(0).child("f-0")
     assert !(w.rect_of(chip2.child("thumb-wrap").child("thumb")) is .None)
     assert !(w.rect_of(bubble2.child("text")) is .None)
@@ -90,8 +90,8 @@ test "sent user message with files renders chips, omits empty text, and tapping 
     // With earlier shown, the attachment-only message has chips, no empty text node, and fits the 320pt bubble cap.
     update(mut s, .AgentShowEarlier, Now {})
     let w_all = chat_scene(s, assets)
-    let msgs_all = in_content("agent-tab").child("stage").child("main-layer").child("body-card").child("messages-0-2")
-    let bubble0 = msgs_all.child("msg-0").child("bubble")
+    let msgs_all = in_content("agent-tab").child("stage").child("main-layer").child("body-card").child("messages-area").child("messages")
+    let bubble0 = msgs_all.child("row-0").child("msg-0").child("bubble")
     let chip0 = bubble0.child("files").index(0).child("f-0")
     let chip1 = bubble0.child("files").index(0).child("f-1")
     assert w_all.rect_of(bubble0.child("text")) is .None

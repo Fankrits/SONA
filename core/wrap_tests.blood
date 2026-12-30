@@ -1,0 +1,19 @@
+namespace island.core
+
+test "code wraps at its columns, after a space when one is near the end" {
+    assert code_breaks("short", 10).is_empty()
+    assert code_breaks("abcdefghij", 4) == [4, 8]
+    // The row breaks after "const " and not inside "value".
+    assert code_breaks("const value", 8) == [6]
+    // Wide characters take two columns, and é one though it is two bytes.
+    assert code_breaks("中文中文", 4) == [6]
+    assert code_breaks("éééé", 4).is_empty()
+}
+
+test "prose breaks between words, and between unspaced characters but not before marks" {
+    assert wrap_words("one two  three") == ["one ", "two  ", "three"]
+    assert wrap_words("see 中文。ok") == ["see ", "中", "文。", "ok"]
+    // Thai vowels and tone marks stay with their consonant, and a leading vowel with what follows.
+    assert wrap_words("ไม่ใช่") == ["ไม่", "ใช่"]
+    assert wrap_words("").is_empty()
+}

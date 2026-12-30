@@ -145,7 +145,7 @@ priv fn trace_code_box(
         let c_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MONO), color: .Some(body_col) })
         v.text("out", text, c_st)
     }
-    v.on_input { move _ => .Pass }
+    v.on_input_masked(ui.InputMask.pointer(), { move _ => .Pass })
 }
 
 /// Renders one Reasoning step (`Thinking…` with live elapsed seconds, or `Thought for Ns`).
@@ -191,12 +191,13 @@ priv fn reasoning_trace(s: island.State, assets: island.Assets, mut v: ui.View<i
 
 /// Renders one Tool, Terminal, or Stack Trace step using the unified Trace rail layout.
 priv fn tool_trace(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, index: u64, msg: island.core.ChatMessage) {
-    let key = "tool-${index}"
     let st = tool_status(msg.meta)
     let is_exec = msg.kind == "execute"
     let is_err = st is .Error
+    // A failed step opens itself, so what went wrong is there to read; closing it is kept apart.
+    let key = if is_err { "failed-tool-${index}" } else { "tool-${index}" }
     let has_body = !msg.detail.is_empty() || !msg.files.is_empty()
-    let expanded = has_body && panel_is_open(s, key)
+    let expanded = has_body && panel_is_open(s, key) != is_err
     let text = msg.text.replace("\n", " ")
     let title: str = if is_err && !text.starts_with("Failed") {
         "Failed: ${island.core.ellipsize(text, 34)}"
@@ -256,14 +257,18 @@ priv fn tool_trace(s: island.State, assets: island.Assets, mut v: ui.View<island
                 island.gray(0x28)
             }
             trace_rail_body(mut v, "body", rail_col) { mut v =>
-                if !msg.files.is_empty() {
+                let changed = island.core.is_diff(msg.detail)
+                // A diff names its files itself.
+                if !msg.files.is_empty() && !changed {
                     v.row("files", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
                         glyph(mut v, assets, "ficon", .File, 10.0, 0.52)
                         let fs = type_style(mut v, 10.0, ui.FACE_MONO, island.SECONDARY)
                         v.text("fp", island.core.ellipsize(msg.files[0], 46), fs)
                     }
                 }
-                if !msg.detail.is_empty() {
+                if changed {
+                    diff_view(mut v, "detail", msg.detail, 0.0)
+                } else if !msg.detail.is_empty() {
                     let hdr_label: str = if is_err {
                         "error"
                     } else if is_exec {
@@ -276,6 +281,16 @@ priv fn tool_trace(s: island.State, assets: island.Assets, mut v: ui.View<island
             }
         }
     }
+}
+
+/// The diffs of the changes made across the given message index range.
+priv fn change_diffs_in_range(s: island.State, start: u64, end: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in start..end {
+        let m = s.agent_current.messages[i].clone()
+        if m.role == .Tool && island.core.is_diff(m.detail) { out.push(m.detail.clone()) }
+    }
+    out
 }
 
 /// Collects unique file paths modified across the given message index range.
@@ -299,7 +314,7 @@ priv fn changed_files_in_range(s: island.State, start: u64, end: u64) -> Vec<str
 }
 
 /// Renders a compact collapsible File Tree trace line for changed files in a turn.
-priv fn files_changed_trace(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, key: str, files: [str]) {
+priv fn files_changed_trace(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, key: str, files: [str], diffs: [str]) {
     if files.is_empty() { return }
     let expanded = panel_is_open(s, key)
     let count = files.len()
@@ -332,7 +347,21 @@ priv fn files_changed_trace(s: island.State, assets: island.Assets, mut v: ui.Vi
                     v.row("f-${i}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: row_f }) { mut v =>
                         glyph(mut v, assets, "icon", .File, 10.5, 0.56)
                         let f_st = type_style(mut v, 10.5, ui.FACE_MONO, 0xc8)
-                        v.text("p", island.core.ellipsize(path, 48), f_st)
+                        v.text("p", island.core.ellipsize(path, 40), f_st)
+                        let added: u64 = 0
+                        let removed: u64 = 0
+                        for d in 0..diffs.len {
+                            let (a, r) = island.core.diff_counts(diffs[d], path)
+                            added += a
+                            removed += r
+                        }
+                        if added + removed > 0 {
+                            v.space()
+                            let plus = diff_text(mut v, island.core.Rgb { r: 110, g: 214, b: 140 }, ui.FACE_TABULAR_MONO)
+                            let minus = diff_text(mut v, island.core.Rgb { r: 240, g: 130, b: 130 }, ui.FACE_TABULAR_MONO)
+                            v.text("added", "+${added}", plus)
+                            v.text("removed", "−${removed}", minus)
+                        }
                     }
                     v.on_click(.AgentOpenAuth(path))
                 }
@@ -373,8 +402,9 @@ priv fn chain_of_thought_group(
             if st is .Error { has_error = true }
         }
     }
-    // Keep the group expanded while actively running, or whenever toggled open by the user.
-    let expanded = (turn_running && has_running) || panel_is_open(s, key)
+    // Open while running or when toggled open; a group with a failure is open until closed.
+    let toggle = if has_error { "failed-${key}" } else { key.clone() }
+    let expanded = (turn_running && has_running) || panel_is_open(s, toggle) != has_error
     let group_status: island.view.TraceStatus = if has_error {
         .Error
     } else if turn_running && has_running {
@@ -412,7 +442,7 @@ priv fn chain_of_thought_group(
             let caret: island.Icon = if expanded { .CaretDown } else { .CaretRight }
             glyph(mut v, assets, "caret", caret, 10.0, 0.5)
         }
-        v.on_click(.AgentTogglePanel(key.clone()))
+        v.on_click(.AgentTogglePanel(toggle.clone()))
         v.describe_click_label("Toggle chain of thought")
         if expanded {
             trace_rail_body(mut v, "steps", island.gray(0x28)) { mut v =>
@@ -429,6 +459,16 @@ priv fn chain_of_thought_group(
             }
         }
     }
+}
+
+/// The step under way, or else the next one; empty when all are done.
+priv fn current_step(entries: [island.core.PlanEntry]) -> str {
+    for wanted in ["in_progress", "pending"] {
+        for i in 0..entries.len() {
+            if entries[i].status == wanted { return entries[i].content.clone() }
+        }
+    }
+    ""
 }
 
 /// Renders the Plan / Queue trace card when the ACP agent emits `plan` updates.
@@ -463,7 +503,15 @@ priv fn plan_trace(s: island.State, assets: island.Assets, mut v: ui.View<island
             let t_st = type_style(mut v, 11.5, ui.FACE_SEMIBOLD, island.BRIGHT)
             v.text("title", "Plan", t_st)
             let count_st = type_style(mut v, 10.5, ui.FACE_TABULAR_MONO, island.SECONDARY)
-            v.text("count", "${done} of ${total} done", count_st)
+            v.text("count", "${done} of ${total}", count_st)
+            // Closed, the card is one line that names the step being worked on.
+            if !s.agent_plan_open {
+                let now = current_step(entries)
+                if !now.is_empty() {
+                    let now_st = type_style(mut v, 11.0, ui.FACE_REGULAR, 0xc8)
+                    v.text("now", fit_line(mut v, now, ui.Font.sized(11.0, ui.FACE_REGULAR), 190.0), now_st)
+                }
+            }
             v.space()
             let bar_col = if done == total {
                 island.rgb(island.core.Rgb { r: 74, g: 210, b: 128 })
@@ -636,13 +684,14 @@ priv fn suggestion_chips(mut v: ui.View<island.Msg>) {
                 let t = type_style(mut v, 11.5, ui.FACE_MEDIUM, 0xd8)
                 v.text("label", p.clone(), t)
             }
-            v.on_click(.AgentSendPrompt(p))
+            v.on_click(.AgentFillPrompt(p.clone()))
+            v.describe_click_label("Write: ${p}")
         }
     }
 }
 
 /// Confirmation card for `session/request_permission`, matching shadcn AI Elements Confirmation.
-priv fn confirmation_card(assets: island.Assets, mut v: ui.View<island.Msg>, perm: island.PendingPermission) {
+priv fn confirmation_card(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, perm: island.PendingPermission) {
     let box_st = v.style(ui.Style {
         bg: .Some(island.rgb(island.core.Rgb { r: 34, g: 26, b: 14 }))
         border: .Some(island.rgb(island.core.Rgb { r: 176, g: 124, b: 42 }))
@@ -669,18 +718,36 @@ priv fn confirmation_card(assets: island.Assets, mut v: ui.View<island.Msg>, per
             }
         }
         // All of it is shown: nobody can judge a command they see only the start of.
-        v.scroll("detail", ui.Box { w: .Fill, max_h: 84.0 }) { mut v =>
+        let changes = !perm.diff.is_empty()
+        v.scroll("detail", ui.Box { w: .Fill, max_h: if changes { 36.0 } else { 84.0 } }) { mut v =>
             let body = type_style(mut v, 11.0, ui.FACE_MONO, 0xe4)
             v.text("text", island.core.ellipsize(perm.title, 4000), body)
         }
+        if changes { diff_view(mut v, "diff", perm.diff, 132.0) }
         // Long answers, as some agents word them, go one to a line.
         let stacked = perm.options.len() > 3 || option_chars(perm.options) > 40
         if stacked {
-            v.col("options", ui.Box { w: .Fill, gap: 4.0 }) { mut v => permission_buttons(mut v, perm) }
+            v.col("options", ui.Box { w: .Fill, gap: 4.0 }) { mut v => permission_buttons(mut v, perm, s.mac) }
         } else {
-            v.row("options", ui.Box { w: .Fill, gap: 6.0 }) { mut v => permission_buttons(mut v, perm) }
+            v.row("options", ui.Box { w: .Fill, gap: 6.0 }) { mut v => permission_buttons(mut v, perm, s.mac) }
         }
     }
+}
+
+/// The expected answer: a light button, so it stands out without reading as a warning.
+priv fn approve_button(mut v: ui.View<island.Msg>, key: str, label: str, move msg: island.Msg) {
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(11.5, ui.FACE_SEMIBOLD, .Center)
+        bg: .Some(island.gray(0xe6))
+        hover_bg: .Some(island.gray(0xff))
+        pressed_bg: .Some(island.gray(0xc4))
+        color: .Some(island.gray(0x12))
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 4.0)
+        focus_for: id
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 26.0 }, st, move msg)
 }
 
 priv fn option_chars(options: [island.core.PermissionOpt]) -> u64 {
@@ -689,11 +756,25 @@ priv fn option_chars(options: [island.core.PermissionOpt]) -> u64 {
     out
 }
 
-priv fn permission_buttons(mut v: ui.View<island.Msg>, perm: island.PendingPermission) {
+/// The answer ⌘↵ gives: allow this once, never anything more lasting.
+priv fn allow_once(perm: island.PendingPermission) -> Option<u64> {
+    for i in 0..perm.options.len() {
+        if perm.options[i].kind == "allow_once" { return .Some(i) }
+    }
+    .None
+}
+
+priv fn permission_buttons(mut v: ui.View<island.Msg>, perm: island.PendingPermission, mac: bool) {
+    let once = allow_once(perm)
     for i in 0..perm.options.len() {
         let opt = perm.options[i].clone()
-        let kind: ui.kit.ButtonKind = if opt.kind.starts_with("allow") { .Primary } else { .Secondary }
-        button(mut v, "opt-${i}", opt.name, kind, .AgentPermission { request_id: perm.request_id.clone(), option_id: opt.option_id })
+        let msg: island.Msg = .AgentPermission { request_id: perm.request_id.clone(), option_id: opt.option_id.clone() }
+        if once == .Some(i) {
+            let keys = if mac { "⌘↵" } else { "Ctrl ↵" }
+            approve_button(mut v, "opt-${i}", "${opt.name}  ${keys}", move msg)
+        } else {
+            button(mut v, "opt-${i}", opt.name, .Secondary, move msg)
+        }
     }
     if perm.options.is_empty() {
         button(mut v, "cancel", "Cancel", .Secondary, .AgentPermission { request_id: perm.request_id.clone(), option_id: "" })

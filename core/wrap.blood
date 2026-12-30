@@ -1,0 +1,86 @@
+/// Where text may break when the app lays it out itself: code by columns, prose by words.
+namespace island.core
+
+/// The byte offsets where each later row of a line of monospace starts, at `cols` columns per row.
+/// A space near the end of a row is preferred to cutting a word.
+pub fn code_breaks(line: str, cols: u64) -> Vec<u64> {
+    let breaks: Vec<u64> = []
+    let start_col: u64 = 0
+    let col: u64 = 0
+    let at: u64 = 0
+    // The newest place after a space in this row, and its column.
+    let space_at: u64 = 0
+    let space_col: u64 = 0
+    for c in line.chars() {
+        let wide = columns(c)
+        if col + wide - start_col > cols && col > start_col {
+            if space_col > start_col + cols / 2 {
+                breaks.push(space_at)
+                start_col = space_col
+            } else {
+                breaks.push(at)
+                start_col = col
+            }
+        }
+        col += wide
+        at += utf8_len(c)
+        if c == ' ' {
+            space_at = at
+            space_col = col
+        }
+    }
+    breaks
+}
+
+/// `text` cut into the pieces a line may break between: a word with the spaces after it, or one
+/// character of a script written without spaces. A mark stays with the letter it sits on.
+pub fn wrap_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let current = ""
+    let prev: u32 = 0
+    for c in text.chars() {
+        let after_space = prev == ' ' && c != ' '
+        // Thai writes some vowels before their consonant.
+        let leading_vowel = prev >= 0x0E40 && prev <= 0x0E44
+        let unspaced = (is_unspaced(c) || is_unspaced(prev)) && c != ' ' && !is_mark(c) && !is_closing(c) && !leading_vowel
+        if !current.is_empty() && (after_space || unspaced) {
+            out.push(current.clone())
+            current = ""
+        }
+        current.push_char(c)
+        // `+ 0` makes the character a plain code point.
+        prev = c + 0
+    }
+    if !current.is_empty() { out.push(current.clone()) }
+    out
+}
+
+/// The columns a character takes in a monospace row.
+priv fn columns(c: u32) -> u64 {
+    if is_mark(c) { 0 } else if is_wide(c) { 2 } else { 1 }
+}
+
+/// Drawn over or under the character before it.
+priv fn is_mark(c: u32) -> bool {
+    (c >= 0x0300 && c <= 0x036F) || c == 0x0E31 || (c >= 0x0E34 && c <= 0x0E3A) || (c >= 0x0E47 && c <= 0x0E4E)
+        || (c >= 0x200B && c <= 0x200F) || (c >= 0x20D0 && c <= 0x20FF) || (c >= 0x3099 && c <= 0x309A)
+        || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0x1F3FB && c <= 0x1F3FF)
+}
+
+priv fn is_wide(c: u32) -> bool {
+    (c >= 0x1100 && c <= 0x115F) || (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7A3)
+        || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFE30 && c <= 0xFE4F) || (c >= 0xFF00 && c <= 0xFF60)
+        || (c >= 0xFFE0 && c <= 0xFFE6) || (c >= 0x1F300 && c <= 0x1F64F) || (c >= 0x1F900 && c <= 0x1F9FF)
+        || (c >= 0x20000 && c <= 0x3FFFD)
+}
+
+/// Chinese, Japanese, Thai, Lao and Khmer break between characters, not at spaces.
+priv fn is_unspaced(c: u32) -> bool {
+    (c >= 0x0E01 && c <= 0x0EFF) || (c >= 0x1780 && c <= 0x17FF) || (c >= 0x2E80 && c <= 0x9FFF)
+        || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFF60)
+}
+
+/// Punctuation that may not start a row.
+priv fn is_closing(c: u32) -> bool {
+    c == 0x3001 || c == 0x3002 || c == 0x300D || c == 0x300F || c == 0x3015 || c == 0xFF09 || c == 0xFF0C || c == 0xFF0E
+}

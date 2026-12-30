@@ -153,6 +153,39 @@ pub fn claude_effort_line(request_id: str, model_id: str) -> str {
     out.into_str_lossy()
 }
 
+/// Changes what Claude Code may do unasked: `default`, `acceptEdits` or `plan`.
+pub fn claude_set_mode_line(request_id: str, mode: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(160)
+    out.push_str("{\"type\":\"control_request\",\"request_id\":")
+    std.json.push_str(mut out, request_id)
+    out.push_str(",\"request\":{\"subtype\":\"set_permission_mode\",\"mode\":")
+    std.json.push_str(mut out, mode)
+    out.push_str("}}\n")
+    out.into_str_lossy()
+}
+
+priv fn claude_modes() -> Vec<island.core.AgentMode> {
+    [
+        island.core.AgentMode { id: "default", name: "Ask first", description: "Ask before edits and commands" }
+        island.core.AgentMode { id: "acceptEdits", name: "Accept edits", description: "Change files without asking" }
+        island.core.AgentMode { id: "plan", name: "Plan", description: "Look and plan, change nothing" }
+    ]
+}
+
+priv fn claude_parse_commands(resp: std.json.Cursor) -> Vec<island.core.AgentCommand> {
+    let commands: Vec<island.core.AgentCommand> = []
+    let .Some(list) = (try resp.opt_field("commands")).ok() ?? .None else { return commands }
+    let cur = list
+    while commands.len() < COMMANDS_MAX {
+        let .Some(item) = (try cur.next_elem()).ok() ?? .None else { break }
+        let name = (try item.str_or("name", "")).ok() ?? ""
+        let description = (try item.str_or("description", "")).ok() ?? ""
+        let hint = (try item.str_or("argumentHint", "")).ok() ?? ""
+        if island.core.agent_command_of(name, description, hint) is .Some(command) { commands.push(command) }
+    }
+    commands
+}
+
 pub fn claude_interrupt_line(request_id: str) -> str {
     let out = std.bytes.Bytes.with_capacity(128)
     out.push_str("{\"type\":\"control_request\",\"request_id\":")
@@ -197,6 +230,17 @@ priv fn claude_tool_kind(name: str) -> str {
     } else {
         "other"
     }
+}
+
+/// One of Codex's file changes: a unified diff, or the whole file for one added or removed.
+priv fn codex_change_diff(change: std.json.Cursor, path: str) -> str {
+    let text = (try change.str_or("diff", "")).ok() ?? ""
+    let kind = ""
+    if ((try change.opt_field("kind")).ok() ?? .None) is .Some(found) {
+        // A string, or an object with a `type`.
+        kind = (try found.as_str()).ok() ?? ((try found.str_or("type", "")).ok() ?? "")
+    }
+    island.core.diff_from_unified(path, text, if kind == "delete" { "-" } else { "+" })
 }
 
 priv fn claude_parse_models(resp: std.json.Cursor) -> Vec<island.core.AcpModel> {
@@ -256,13 +300,19 @@ pub fn parse_claude_line(line: str, init_req_id: str) -> Vec<island.core.AcpEven
         }
         if req_id == init_req_id {
             let models: Vec<island.core.AcpModel> = []
+            let commands: Vec<island.core.AgentCommand> = []
+            let mode: str = "default"
             let opt_inner = (try resp_wrap.opt_field("response")).ok() ?? .None
             if opt_inner is .Some(inner) {
                 models = island.core.claude_parse_models(inner)
+                commands = island.core.claude_parse_commands(inner)
+                mode = (try inner.str_or("current_permission_mode", mode)).ok() ?? mode
             }
             events.push(.Initialized { protocol: 1, can_load_session: false, agent_name: "Claude Code" })
             let current = if models.is_empty() { "" } else { models[0].id.clone() }
             events.push(.SessionReady { session_id: "claude", models, current_model: current })
+            events.push(.CommandsUpdated { commands })
+            events.push(.ModesUpdated { modes: island.core.claude_modes(), current: mode })
         }
         return events
     }
@@ -288,7 +338,23 @@ pub fn parse_claude_line(line: str, init_req_id: str) -> Vec<island.core.AcpEven
                 "${name} ${island.core.json_text(input)}"
             }
         }
-        events.push(.PermissionAsked { request_id, title, kind: island.core.claude_tool_kind(name), options: island.core.allow_deny() })
+        // The plan is read, not its JSON.
+        if name == "ExitPlanMode" && opt_input is .Some(input) {
+            let plan = (try input.str_or("plan", "")).ok() ?? ""
+            if !plan.is_empty() { title = "Start on this plan?\n${plan}" }
+        }
+        let kind = island.core.claude_tool_kind(name)
+        let diff = ""
+        if opt_input is .Some(input) { diff = island.core.input_diff(input, kind == "edit") }
+        let tool_id = (try request.str_or("tool_use_id", "")).ok() ?? ""
+        events.push(.PermissionAsked { request_id, tool_id, title, kind, diff, options: island.core.allow_deny() })
+        return events
+    }
+
+    // Says the mode in use: at a turn's start, and when it changes, as on leaving plan mode.
+    if msg_type == "system" {
+        let mode = (try root.str_or("permissionMode", "")).ok() ?? ""
+        if !mode.is_empty() { events.push(.ModeChanged { mode }) }
         return events
     }
 
@@ -347,6 +413,10 @@ pub fn parse_claude_line(line: str, init_req_id: str) -> Vec<island.core.AcpEven
                         detail = query
                     }
                 }
+                let change = ""
+                if ((try item.opt_field("input")).ok() ?? .None) is .Some(inp) {
+                    change = island.core.input_diff(inp, tkind == "edit")
+                }
                 // The result replaces the detail, so the title says what ran.
                 let title: str = if detail.is_empty() {
                     name.clone()
@@ -355,6 +425,7 @@ pub fn parse_claude_line(line: str, init_req_id: str) -> Vec<island.core.AcpEven
                 } else {
                     "${name} ${island.core.first_line(detail)}"
                 }
+                if !change.is_empty() { detail = change }
                 events.push(.ToolUpdated { id, title, kind: tkind, status: "in_progress", detail, files })
             }
         }
@@ -591,7 +662,8 @@ pub fn parse_codex_line(line: str, init_id: u64, models_id: u64, thread_id: u64)
             } else {
                 "${command}\n(${reason})"
             }
-            return .Acp(.PermissionAsked { request_id, title, kind, options: island.core.allow_deny() })
+            let tool_id = (try params.str_or("itemId", "")).ok() ?? ""
+            return .Acp(.PermissionAsked { request_id, tool_id, title, kind, diff: "", options: island.core.allow_deny() })
         }
         if method == "error" {
             if (try params.bool_or("willRetry", false)).ok() ?? false { return .None }
@@ -649,16 +721,21 @@ pub fn parse_codex_line(line: str, init_id: u64, models_id: u64, thread_id: u64)
             }
             if itype == "fileChange" {
                 let files: Vec<str> = []
+                let blocks: Vec<str> = []
                 let opt_ch = (try item.opt_field("changes")).ok() ?? .None
                 if opt_ch is .Some(ch) {
                     let c = ch
                     while files.len() < 16 {
                         let .Some(e) = (try c.next_elem()).ok() ?? .None else { break }
                         let p = (try e.str_or("path", "")).ok() ?? ""
-                        if !p.is_empty() { files.push(p) }
+                        if p.is_empty() { continue }
+                        let block = island.core.codex_change_diff(e, p)
+                        if !block.is_empty() { blocks.push(block) }
+                        files.push(p)
                     }
                 }
-                return .Acp(.ToolUpdated { id, title: "File change", kind: "edit", status, detail: "", files })
+                let detail = std.text.join(blocks, "\n")
+                return .Acp(.ToolUpdated { id, title: "File change", kind: "edit", status, detail, files })
             }
             if itype == "webSearch" {
                 let q = (try item.str_or("query", "Search")).ok() ?? "Search"

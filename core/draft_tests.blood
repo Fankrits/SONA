@@ -1,0 +1,44 @@
+namespace island.core
+
+test "pasted lines go in at the caret, and a break splits the line" {
+    let d = Draft {}
+    let line = draft_insert(mut d, "say ", 4, 4, "fn main() {\r\n\tgo()\n}")
+    assert draft_text(d, line.text) == "say fn main() {\n    go()\n}"
+    assert line.text == "}" && line.caret == 1
+    let split = draft_insert(mut d, line.text, 0, 0, "\n")
+    assert split.text == "}" && split.caret == 0
+    assert draft_text(d, split.text) == "say fn main() {\n    go()\n\n}"
+}
+
+test "a selection is replaced and text after the caret moves to the last pasted line" {
+    let d = Draft {}
+    let line = draft_insert(mut d, "ab-cd", 2, 3, "1\n2")
+    assert draft_text(d, line.text) == "ab1\n2cd"
+    assert line.text == "2cd" && line.caret == 1
+}
+
+test "the caret moves between lines by character, and lines join at their ends" {
+    let d = Draft {}
+    let start = draft_set(mut d, "héllo\nhi\nworld")
+    assert start.text == "world" && start.caret == 5 && draft_rows(d) == 3
+    // Column 5 is past the end of "hi".
+    let up = draft_goto(mut d, start.text, start.caret, 1)
+    assert up.text == "hi" && up.caret == 2
+    let top = draft_goto(mut d, up.text, up.caret, 0)
+    // Column 2 of "héllo" is after the two bytes of é.
+    assert top.text == "héllo" && top.caret == 3
+    assert draft_row(d, top.text, 2) == "world"
+    let .Some(joined) = draft_join_below(mut d, top.text) else {
+        assert false
+        return
+    }
+    assert joined.text == "héllohi" && joined.caret == 6 && draft_rows(d) == 2
+    let down = draft_goto(mut d, joined.text, joined.caret, 1)
+    let .Some(back) = draft_join_above(mut d, down.text) else {
+        assert false
+        return
+    }
+    assert back.text == "héllohiworld" && draft_rows(d) == 1
+    assert draft_join_above(mut d, back.text) is .None
+    assert draft_join_below(mut d, back.text) is .None
+}

@@ -3,6 +3,11 @@
 namespace island.view
 
 priv const AGENT_COMPOSER_H: f32 = 42.0
+// The most lines of a message the composer shows at once, and each one's height.
+priv const DRAFT_ROWS: u64 = 5
+priv const DRAFT_ROW_H: f32 = 19.0
+// The most `/` commands listed at once.
+priv const MENU_ROWS: u64 = 5
 // The user bubble's 320pt cap less its padding.
 priv const CHAT_FILES_W: f32 = 300.0
 priv const CHAT_FILE_TILE: f32 = 48.0
@@ -43,42 +48,54 @@ priv fn agent(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>
             }
         }
         attachment_chips(s, assets, mut v)
+        command_menu(s, mut v)
+        mode_menu(s, mut v)
         agent_composer(s, assets, mut v)
     }
-    v.on_input { move ev =>
-        match ev.kind {
-            .Key { key, .. } => {
-                if key == .Enter {
-                    .Send(.AgentSend)
-                } else if key == .Escape {
-                    if s.agent_busy {
-                        .Send(.AgentCancel)
-                    } else if !s.agent_field.value.is_empty() {
-                        .Send(.AgentClear)
-                    } else {
-                        .Send(.Hover(false))
-                    }
-                } else if ev.mods.cmd && key == .Char('n') {
-                    .Send(.AgentNewChat)
-                } else if ev.mods.cmd && ev.mods.shift && key == .Char('c') {
-                    .Send(.AgentCopyLast)
-                } else {
-                    .Pass
+    v.on_input { move ev => agent_key(s, ev) }
+}
+
+/// The Agent tab's keys, wherever in it they are typed.
+priv fn agent_key(s: island.State, ev: ui.InputEvent) -> ui.Reply<island.Msg> {
+    match ev.kind {
+        .Key { key, .. } => {
+            if ev.mods.cmd && key == .Enter && s.agent_permission is .Some(perm) {
+                match allow_once(perm) {
+                    .Some(i) => .Send(.AgentPermission { request_id: perm.request_id.clone(), option_id: perm.options[i].option_id.clone() })
+                    .None => .Take
                 }
+            } else if key == .Enter {
+                .Send(.AgentSend)
+            } else if key == .Escape {
+                if s.agent_mode_menu {
+                    .Send(.AgentToggleModeMenu)
+                } else if s.agent_history_open {
+                    .Send(.AgentToggleHistory)
+                } else if s.agent_model_picker_open {
+                    .Send(.AgentToggleModelPicker)
+                } else if s.agent_busy {
+                    .Send(.AgentCancel)
+                } else if !island.draft_is_empty(s) {
+                    .Send(.AgentClear)
+                } else {
+                    .Send(.Hover(false))
+                }
+            } else if ev.mods.cmd && key == .Char('n') {
+                .Send(.AgentNewChat)
+            } else if ev.mods.cmd && ev.mods.shift && key == .Char('c') {
+                .Send(.AgentCopyLast)
+            } else {
+                .Pass
             }
-            _ => .Pass
         }
+        _ => .Pass
     }
 }
 
-/// What the agent is doing, when it is doing something, and the chat's two actions. Which agent
-/// it is shows on the model button, Stop takes Send's place, and each reply has its own Copy.
+/// The chat's two actions and how full it is. Which agent it is shows on the model button, Stop
+/// takes Send's place, what it is doing shows under the last message, and each reply has Copy.
 priv fn agent_toolbar(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     v.row("toolbar", ui.Box { h: .Fixed { pt: 24.0 }, gap: 6.0, align: .Center, pad: ui.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        if !s.agent_status.is_empty() {
-            let st = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.SECONDARY)
-            v.text("status", s.agent_status, st)
-        }
         v.space()
         context_pill(s, mut v)
         let act = island.view.Button { side: 24.0, glyph: 13.0, fill: 0x1a, ink: island.ICON_DIM }
@@ -108,53 +125,142 @@ priv fn agent_body(s: island.State, assets: island.Assets, mut v: ui.View<island
             return
         }
         plan_trace(s, assets, mut v)
-        // Only the current turn is listed, so a new reply starts in view: a list cannot be
-        // scrolled from here, and it opens at its top.
-        let turn = current_turn(s.agent_current)
-        let from: u64 = if s.agent_show_earlier { 0 } else { turn }
-        v.scroll("messages-${from}-${turn}", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-            if from > 0 { button(mut v, "earlier", "Earlier messages (${from})", .Secondary, .AgentShowEarlier) }
-            let i: u64 = from
-            let n = s.agent_current.messages.len()
-            while i < n {
-                let role = s.agent_current.messages[i].role
-                if role == .Thought || role == .Tool {
-                    let start = i
-                    let group_indices: Vec<u64> = []
-                    while i < n && (s.agent_current.messages[i].role == .Thought || s.agent_current.messages[i].role == .Tool) {
-                        let r = s.agent_current.messages[i].role
-                        if (r == .Thought && s.settings.agent_show_thoughts) || (r == .Tool && s.settings.agent_show_tools) {
-                            group_indices.push(i)
-                        }
-                        i += 1
-                    }
-                    let files = changed_files_in_range(s, start, i)
-                    let group_running = s.agent_busy && i == n
-                    chain_of_thought_group(s, assets, mut v, group_indices, group_running)
-                    files_changed_trace(s, assets, mut v, "files-${start}", files)
-                } else {
-                    chat_row(s, assets, mut v, i, i == n - 1)
-                    i += 1
-                }
-            }
-        }
+        message_list(s, assets, mut v)
         if s.agent_permission is .Some(perm) {
-            confirmation_card(assets, mut v, perm)
+            confirmation_card(s, assets, mut v, perm)
         }
         if !s.agent_error.is_empty() {
-            error_banner(mut v, s.agent_error, s.agent_auth_url)
+            error_banner(mut v, s.agent_error, s.agent_auth_url, !s.agent_busy)
         }
     }
 }
 
-/// The index of the newest prompt, where the current turn begins.
-priv fn current_turn(conv: island.core.Conversation) -> u64 {
-    let i = conv.messages.len()
-    while i > 0 {
-        i -= 1
-        if conv.messages[i].role == .User { return i }
+/// One row of the message list: each declares exactly one node.
+@derive(Copy)
+priv enum MsgRow {
+    Earlier(u64)
+    /// The thoughts and tool calls of messages `start..end`.
+    Steps { start: u64, end: u64 }
+    /// The files those changed.
+    Files { start: u64, end: u64 }
+    Message(u64)
+    /// What the agent is doing, after everything it has said.
+    Status
+}
+
+priv fn is_step(role: island.core.ChatRole) -> bool { role == .Thought || role == .Tool }
+
+priv fn message_rows(s: island.State, from: u64) -> Vec<MsgRow> {
+    let rows: Vec<MsgRow> = []
+    if from > 0 { rows.push(.Earlier(from)) }
+    let i = from
+    let n = s.agent_current.messages.len()
+    while i < n {
+        if !is_step(s.agent_current.messages[i].role) {
+            rows.push(.Message(i))
+            i += 1
+            continue
+        }
+        let start = i
+        let shown = false
+        while i < n && is_step(s.agent_current.messages[i].role) {
+            let role = s.agent_current.messages[i].role
+            if (role == .Thought && s.settings.agent_show_thoughts) || (role == .Tool && s.settings.agent_show_tools) { shown = true }
+            i += 1
+        }
+        if shown { rows.push(.Steps { start, end: i }) }
+        if !changed_files_in_range(s, start, i).is_empty() { rows.push(.Files { start, end: i }) }
     }
-    0
+    // The approval card says when it is the user who is awaited.
+    if s.agent_busy && s.agent_permission is .None { rows.push(.Status) }
+    rows
+}
+
+priv fn message_row(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, row: MsgRow) {
+    let n = s.agent_current.messages.len()
+    let key: str = match row {
+        .Earlier(_) => "earlier-row"
+        .Steps { start, .. } => "steps-${start}"
+        .Files { start, .. } => "files-row-${start}"
+        .Message(i) => "row-${i}"
+        .Status => "status-row"
+    }
+    // A list places its rows with no gap between them.
+    v.col(key, ui.Box { w: .Fill, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 8.0 } }) { mut v =>
+        match row {
+            .Earlier(count) => button(mut v, "earlier", "Earlier messages (${count})", .Secondary, .AgentShowEarlier)
+            .Steps { start, end } => {
+                let shown: Vec<u64> = []
+                for i in start..end {
+                    let role = s.agent_current.messages[i].role
+                    if (role == .Thought && s.settings.agent_show_thoughts) || (role == .Tool && s.settings.agent_show_tools) { shown.push(i) }
+                }
+                chain_of_thought_group(s, assets, mut v, shown, s.agent_busy && end == n)
+            }
+            .Files { start, end } => files_changed_trace(s, assets, mut v, "files-${start}", changed_files_in_range(s, start, end), change_diffs_in_range(s, start, end))
+            .Message(i) => chat_row(s, assets, mut v, i, i == n - 1)
+            .Status => v.row("status", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                trace_marker(s, assets, mut v, .Running, .Agent)
+                let st = type_style(mut v, 11.5, ui.FACE_MEDIUM, island.SECONDARY)
+                v.text("label", if s.agent_status.is_empty() { "Working…" } else { s.agent_status.clone() }, st)
+            }
+        }
+    }
+}
+
+/// The messages, kept at the newest while it grows unless scrolled up. A virtual list is placed
+/// from one row: its end, when the messages are taller than the list.
+priv fn message_list(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let from: u64 = if s.agent_show_earlier { 0 } else { island.current_turn(s.agent_current) }
+    let rows = message_rows(s, from)
+    // The rows between a marker at each end, which the list's height is measured by.
+    let count = rows.len() + 2
+    let view_h = s.agent_view_h
+    let long = view_h > 0.0 && s.agent_content_h > view_h + 0.5
+    let up = std.f32.min(s.agent_scrolled, std.f32.max(s.agent_content_h - view_h, 0.0))
+    let at = ui.ListAt {
+        first: 0
+        end: count
+        anchor: if long { count - 1 } else { 0 }
+        top: if long { view_h + up } else { 0.0 }
+        sticky: .None
+        count
+    }
+    v.stack("messages-area", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.list("messages", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
+            v.col("begin", ui.Box { w: .Fill, h: .Fixed { pt: 0.0 } }) { mut _v => }
+            for k in 0..rows.len() { message_row(s, assets, mut v, rows[k]) }
+            v.col("end", ui.Box { w: .Fill, h: .Fixed { pt: 0.0 } }) { mut _v => }
+        }
+        if long {
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Wheel { dy, .. } => .Send(.AgentScroll(dy))
+                    _ => .Pass
+                }
+            }
+        }
+        if long && up > 24.0 {
+            v.col("latest", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+                let pill = v.style(ui.Style {
+                    bg: .Some(island.gray(0x2a))
+                    hover_bg: .Some(island.gray(0x36))
+                    pressed_bg: .Some(island.gray(island.PRESSED))
+                    border: .Some(island.gray(0x44))
+                    border_w: 1.0
+                    corners: .Capsule
+                    pad: ui.Insets.xy(10.0, 0.0)
+                })
+                v.row("jump", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, gap: 5.0, align: .Center, style: pill }) { mut v =>
+                    glyph(mut v, assets, "down", .CaretDown, 9.0, 0.85)
+                    let t = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.BRIGHT)
+                    v.text("label", "Jump to latest", t)
+                }
+                v.on_click(.AgentJumpToLatest)
+                v.describe_click_label("Jump to latest")
+            }
+        }
+    }
 }
 
 priv fn chat_row(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, index: u64, is_last: bool) {
@@ -190,7 +296,7 @@ priv fn chat_row(s: island.State, assets: island.Assets, mut v: ui.View<island.M
                     }
                 }
             }
-            v.on_input { move _ => .Pass }
+            v.on_input_masked(ui.InputMask.pointer(), { move _ => .Pass })
         }
         .Assistant => markdown_message(s, assets, mut v, index, msg.text, is_last)
         .Thought => reasoning_trace(s, assets, mut v, index, msg, s.agent_busy && is_last)
@@ -198,7 +304,7 @@ priv fn chat_row(s: island.State, assets: island.Assets, mut v: ui.View<island.M
     }
 }
 
-priv fn error_banner(mut v: ui.View<island.Msg>, message: str, auth_url: str) {
+priv fn error_banner(mut v: ui.View<island.Msg>, message: str, auth_url: str, can_retry: bool) {
     let box_st = v.style(ui.Style {
         bg: .Some(island.rgb(island.core.Rgb { r: 42, g: 18, b: 18 }))
         border: .Some(island.rgb(island.core.Rgb { r: 160, g: 62, b: 62 }))
@@ -209,8 +315,11 @@ priv fn error_banner(mut v: ui.View<island.Msg>, message: str, auth_url: str) {
     v.col("error", ui.Box { w: .Fill, gap: 6.0, style: box_st }) { mut v =>
         let txt = type_style(mut v, 11.5, ui.FACE_REGULAR, island.BRIGHT)
         v.text("msg", island.core.ellipsize(message, 300), txt)
-        if !auth_url.is_empty() {
-            button(mut v, "signin", "Sign in", .Primary, .AgentOpenAuth(auth_url.clone()))
+        v.row("actions", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            if !auth_url.is_empty() {
+                button(mut v, "signin", "Sign in", .Primary, .AgentOpenAuth(auth_url.clone()))
+            }
+            if can_retry { button(mut v, "retry", "Retry", .Secondary, .AgentRetry) }
         }
     }
 }
@@ -313,6 +422,18 @@ priv fn agent_model_picker(s: island.State, assets: island.Assets, mut v: ui.Vie
             v.describe_click_label("Configure ACP agents")
         }
         v.rect("div-top", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: divider })
+        // A long list is searched rather than scrolled through.
+        let searching = groups.len() > 6
+        let hits: Vec<u64> = []
+        for i in 0..groups.len() {
+            if !searching || s.filter_field.value.trim().is_empty() || island.core.fuzzy_score(s.filter_field.value, groups[i].base) > 0 { hits.push(i) }
+        }
+        if searching {
+            let first: Option<island.Msg> = if hits.is_empty() { .None } else {
+                .Some(.SetAgentModel(island.core.pick_variant_for_level(groups[hits[0]].clone(), current_level)))
+            }
+            filter_field(s, mut v, "Search models", first, .AgentToggleModelPicker)
+        }
         if groups.is_empty() {
             v.col("empty", ui.Box { h: .Fill, gap: 4.0, align: .Center, justify: .Center }) { mut v =>
                 let sub = type_style(mut v, 12.0, ui.FACE_REGULAR, island.SECONDARY)
@@ -327,7 +448,12 @@ priv fn agent_model_picker(s: island.State, assets: island.Assets, mut v: ui.Vie
             return
         }
         v.scroll("items", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
-            for i in 0..groups.len() {
+            if hits.is_empty() {
+                let sub = type_style(mut v, 12.0, ui.FACE_REGULAR, island.SECONDARY)
+                v.text("nomatch", "No model matches", sub)
+            }
+            for k in 0..hits.len() {
+                let i = hits[k]
                 let g = groups[i].clone()
                 let chosen = g.base == current_base
                 let target_id = island.core.pick_variant_for_level(g.clone(), current_level)
@@ -389,6 +515,43 @@ priv fn agent_model_picker(s: island.State, assets: island.Assets, mut v: ui.Vie
     }
 }
 
+priv fn filter_changed(move change: ui.FieldChange) -> island.Msg {
+    .FilterEdit { change: move change }
+}
+
+/// The search box over a list: Enter takes the first match, Escape clears it, then closes the list.
+priv fn filter_field(s: island.State, mut v: ui.View<island.Msg>, placeholder: str, first: Option<island.Msg>, close: island.Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(island.gray(0x14))
+        border: .Some(island.gray(0x26))
+        border_w: 1.0
+        radius: 8.0
+        color: .Some(island.gray(island.BRIGHT))
+        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+        pad: ui.Insets.xy(8.0, 4.0)
+    })
+    v.text_field("find", placeholder, s.filter_field, ui.FieldSpec { h: .Fixed { pt: 26.0 }, style: st }, filter_changed)
+    let typed = !s.filter_field.value.is_empty()
+    v.on_input { move ev =>
+        match ev.kind {
+            .Key { key, .. } => {
+                // ⌘↵ is the approval's, not the search's.
+                if key == .Enter && !ev.mods.cmd {
+                    match first.clone() {
+                        .Some(msg) => .Send(msg)
+                        .None => .Take
+                    }
+                } else if key == .Escape {
+                    .Send(if typed { .FilterClear } else { close.clone() })
+                } else {
+                    .Pass
+                }
+            }
+            _ => .Pass
+        }
+    }
+}
+
 priv fn agent_history_list(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     let card = v.style(ui.Style {
         bg: .Some(island.gray(0x0b))
@@ -403,7 +566,8 @@ priv fn agent_history_list(s: island.State, assets: island.Assets, mut v: ui.Vie
             v.text("title", "Recent chats", h)
             v.space()
             if !s.agent_history.is_empty() {
-                button(mut v, "clear", "Clear", .Secondary, .AgentClearHistory)
+                let armed = s.agent_clear_armed
+                button(mut v, "clear", if armed { "Clear all?" } else { "Clear" }, if armed { .Danger } else { .Secondary }, .AgentClearHistory)
             }
         }
         if s.agent_history.is_empty() {
@@ -413,8 +577,16 @@ priv fn agent_history_list(s: island.State, assets: island.Assets, mut v: ui.Vie
             }
             return
         }
+        let hits = island.core.history_matches(s.agent_history, s.filter_field.value)
+        let first: Option<island.Msg> = if hits.is_empty() { .None } else { .Some(.AgentSelectHistory(hits[0])) }
+        filter_field(s, mut v, "Search chats", first, .AgentToggleHistory)
         v.scroll("items", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
-            for i in 0..s.agent_history.len() {
+            if hits.is_empty() {
+                let sub = type_style(mut v, 12.0, ui.FACE_REGULAR, island.SECONDARY)
+                v.text("nomatch", "No chat matches", sub)
+            }
+            for k in 0..hits.len() {
+                let i = hits[k]
                 let conv = s.agent_history[i].clone()
                 let title: str = if conv.title.is_empty() { "Untitled chat" } else { conv.title }
                 let row_st = v.style(ui.Style {
@@ -429,6 +601,8 @@ priv fn agent_history_list(s: island.State, assets: island.Assets, mut v: ui.Vie
                     v.space()
                     let count = type_style(mut v, 10.5, ui.FACE_TABULAR_MONO, island.SECONDARY)
                     v.text("count", "${conv.messages.len()}", count)
+                    let del = island.view.Button { side: 22.0, glyph: 11.0, ink: 0.62 }
+                    hover_icon_button(mut v, assets, "delete", "Delete chat", .Trash, del, v.hover_within(v.scope_id()), .AgentDeleteHistory(i))
                 }
                 v.on_click(.AgentSelectHistory(i))
             }
@@ -497,14 +671,222 @@ priv fn chat_file_chip(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64
     v.describe_click_label("Show ${name} in Finder")
 }
 
-priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
-    let bar_fill = island.gray(0x0b)
-    let bar = v.style(ui.Style {
-        bg: .Some(bar_fill)
+/// The message field's keys: those that work across its lines, then the tab's.
+priv fn composer_key(s: island.State, ev: ui.InputEvent) -> ui.Reply<island.Msg> {
+    match ev.kind {
+        .Key { key, .. } => {
+            let selection = s.agent_caret
+            let end = s.agent_field.value.len()
+            let at_start = selection.anchor == 0 && selection.caret == 0
+            let at_end = selection.anchor == end && selection.caret == end
+            let mods = ev.mods
+            let plain = !mods.shift && !mods.cmd
+            let above = !s.agent_draft.above.is_empty()
+            let below = !s.agent_draft.below.is_empty()
+            if menu_key(s, key, mods) is .Some(msg) {
+                .Send(msg)
+            } else if key == .Tab && mods.shift && s.agent_modes.len() > 1 {
+                .Send(.AgentCycleMode)
+            } else if key == .Enter && (mods.shift || mods.opt) {
+                .Send(.AgentLine(.Break))
+            } else if mods.cmd && key == .Char('v') {
+                .Send(.AgentPaste)
+            } else if key == .Up && plain && above {
+                .Send(.AgentLine(.Up))
+            } else if key == .Down && plain && below {
+                .Send(.AgentLine(.Down))
+            } else if key == .Backspace && at_start && above {
+                .Send(.AgentLine(.JoinAbove))
+            } else if key == .Delete && at_end && below {
+                .Send(.AgentLine(.JoinBelow))
+            } else if key == .Left && plain && at_start && above {
+                .Send(.AgentLine(.Prev))
+            } else if key == .Right && plain && at_end && below {
+                .Send(.AgentLine(.Next))
+            } else {
+                agent_key(s, ev)
+            }
+        }
+        _ => agent_key(s, ev)
+    }
+}
+
+/// What a key does while the menu of `/` commands is open, if anything.
+priv fn menu_key(s: island.State, key: ui.KeyIn, mods: ui.Mods) -> Option<island.Msg> {
+    let hits = island.slash_menu(s)
+    if hits.is_empty() || mods.cmd || mods.shift || mods.opt { return .None }
+    let pick = hits[std.num.min(s.agent_menu_pick, hits.len() - 1)]
+    if key == .Up {
+        .Some(.AgentMenuMove(false))
+    } else if key == .Down {
+        .Some(.AgentMenuMove(true))
+    } else if key == .Escape {
+        .Some(.AgentCloseMenu)
+    } else if key == .Tab || (key == .Enter && s.agent_field.value != "/${s.agent_commands[pick].name}") {
+        // Enter on a name typed in full sends it.
+        .Some(.AgentPickCommand(pick))
+    } else {
+        .None
+    }
+}
+
+/// The agent's `/` commands, while a message is being started with one.
+priv fn command_menu(s: island.State, mut v: ui.View<island.Msg>) {
+    let hits = island.slash_menu(s)
+    if hits.is_empty() { return }
+    let pick = std.num.min(s.agent_menu_pick, hits.len() - 1)
+    let first = if pick < MENU_ROWS { 0u64 } else { pick + 1 - MENU_ROWS }
+    let box_st = menu_box(mut v)
+    v.col("commands", ui.Box { w: .Fill, style: box_st }) { mut v =>
+        for k in first..std.num.min(first + MENU_ROWS, hits.len()) {
+            let index = hits[k]
+            let name = "/${s.agent_commands[index].name}"
+            menu_row(mut v, "cmd-${k}", name, s.agent_commands[index].description, k == pick, .AgentPickCommand(index))
+        }
+    }
+}
+
+/// The ways the agent can work, each with what it says it allows.
+priv fn mode_menu(s: island.State, mut v: ui.View<island.Msg>) {
+    if !s.agent_mode_menu || s.agent_modes.len() < 2 { return }
+    let box_st = menu_box(mut v)
+    v.col("modes", ui.Box { w: .Fill, style: box_st }) { mut v =>
+        for i in 0..s.agent_modes.len() {
+            let mode = s.agent_modes[i].clone()
+            let current = mode.id == s.agent_mode
+            if !current && island.core.is_unsafe_mode(mode.id) { continue }
+            menu_row(mut v, "mode-${i}", mode.name, mode.description, current, .AgentSetMode(mode.id.clone()))
+        }
+    }
+}
+
+priv fn menu_box(mut v: ui.View<island.Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(island.gray(0x0b))
         border: .Some(island.gray(0x2c))
         border_w: 1.0
+        radius: 12.0
+        pad: ui.Insets.xy(4.0, 4.0)
+    })
+}
+
+/// A choice in a menu above the composer: its name and, as far as it fits, what it does.
+priv fn menu_row(mut v: ui.View<island.Msg>, key: str, name: str, about: str, marked: bool, move msg: island.Msg) {
+    let st = v.style(ui.Style {
+        bg: if marked { .Some(island.gray(0x22)) } else { .None }
+        hover_bg: .Some(island.gray(0x1c))
+        pressed_bg: .Some(island.gray(island.PRESSED))
+        radius: 8.0
+        pad: ui.Insets.xy(8.0, 0.0)
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, gap: 8.0, align: .Center, style: st }) { mut v =>
+        let nt = type_style(mut v, 11.5, ui.FACE_SEMIBOLD, island.BRIGHT)
+        v.text("name", name, nt)
+        let dt = type_style(mut v, 11.0, ui.FACE_REGULAR, island.SECONDARY)
+        let used = v.measure_text(name, ui.Font.sized(11.5, ui.FACE_SEMIBOLD))
+        let room = island.core.AGENT_W - 2.0 * island.core.CONTENT_INSET - 36.0 - used
+        v.text("about", fit_line(mut v, about, ui.Font.sized(11.0, ui.FACE_REGULAR), std.f32.max(room, 0.0)), dt)
+    }
+    v.on_click(move msg)
+    v.describe_click_label("${name}: ${about}")
+}
+
+/// How the agent works, as a button that lists the other ways. Only shown for a choice.
+priv fn mode_pill(s: island.State, mut v: ui.View<island.Msg>, label: str) {
+    let st = v.style(ui.Style {
+        bg: .Some(island.gray(0x1a))
+        hover_bg: .Some(island.gray(0x30))
+        pressed_bg: .Some(island.gray(island.PRESSED))
         corners: .Capsule
-        pad: ui.Insets { left: if s.mac { 6.0 } else { 14.0 }, top: 0.0, right: 6.0, bottom: 0.0 }
+        pad: ui.Insets.xy(9.0, 0.0)
+    })
+    v.row("mode-pill", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, style: st }) { mut v =>
+        // A way of working other than the usual first one stands out.
+        let usual = s.agent_modes[0].id == s.agent_mode
+        let t = type_style(mut v, 11.0, ui.FACE_MEDIUM, if usual { island.SECONDARY } else { island.BRIGHT })
+        v.text("name", label, t)
+    }
+    v.on_click(.AgentToggleModeMenu)
+    v.describe_click_label("Mode: ${label}. Click to change, or ⇧Tab for the next")
+}
+
+priv fn mode_label(s: island.State) -> str {
+    for i in 0..s.agent_modes.len() {
+        if s.agent_modes[i].id == s.agent_mode { return island.core.ellipsize(s.agent_modes[i].name, 14) }
+    }
+    island.core.ellipsize(s.agent_mode, 14)
+}
+
+/// `text` cut to fit `width`, as one line.
+priv fn fit_line(mut v: ui.View<island.Msg>, text: str, font: ui.Font, width: f32) -> str {
+    // No more than this can show, so a long pasted line is not measured whole.
+    let line = island.core.ellipsize(text, 120)
+    let w = v.measure_text(line, font)
+    if w <= width { return line }
+    let keep = (island.core.char_count(line).to_f32() * width / w).to_u64()
+    island.core.ellipsize(line, std.num.max(keep, 3) - 1)
+}
+
+/// A line of the message other than the caret's; clicking it moves the caret there.
+priv fn draft_row_view(mut v: ui.View<island.Msg>, k: u64, text: str, width: f32) {
+    let font = ui.Font.sized(14.0, ui.FACE_REGULAR)
+    let row = v.style(ui.Style { hover_bg: .Some(island.gray(0x1a)), radius: 4.0 })
+    v.row("line-${k}", ui.Box { w: .Fill, h: .Fixed { pt: DRAFT_ROW_H }, align: .Center, style: row }) { mut v =>
+        let st = v.style(ui.Style { font, color: .Some(island.gray(island.BRIGHT)) })
+        v.text("text", fit_line(mut v, text, font, width), st)
+    }
+    v.on_click(.AgentGotoLine(k))
+    v.describe_click_label("Edit line ${k + 1}: ${island.core.ellipsize(text, 60)}")
+}
+
+/// Stands for the `count` lines out of sight; clicking moves the caret to the nearest, `k`.
+priv fn hidden_rows(mut v: ui.View<island.Msg>, key: str, count: u64, k: u64) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 14.0 }, align: .Center }) { mut v =>
+        let st = type_style(mut v, 10.5, ui.FACE_MEDIUM, 0x80)
+        v.text("n", if count == 1 { "⋯ 1 more line" } else { "⋯ ${count} more lines" }, st)
+    }
+    v.on_click(.AgentGotoLine(k))
+    v.describe_click_label("Show more lines")
+}
+
+/// A white circle with a dark square, so it is not taken for an agent's square logo beside it.
+priv fn stop_button(mut v: ui.View<island.Msg>) {
+    let st = v.style(ui.Style {
+        bg: .Some(island.gray(0xe6))
+        hover_bg: .Some(island.gray(0xff))
+        pressed_bg: .Some(island.gray(0xc4))
+        corners: .Circle
+    })
+    v.col("cancel", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        let square = v.style(ui.Style { bg: .Some(island.gray(0x12)), radius: 2.0 })
+        v.rect("square", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: square })
+    }
+    v.on_click(.AgentCancel)
+    v.describe_click_label("Stop")
+}
+
+priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let bar_fill = island.gray(0x0b)
+    let lines = island.core.draft_rows(s.agent_draft)
+    // Several lines make a box that grows, with the buttons along its bottom.
+    let tall = lines > 1
+    let left: f32 = if s.mac { 6.0 } else { 14.0 }
+    let bar = v.style(if tall {
+        ui.Style {
+            bg: .Some(bar_fill)
+            border: .Some(island.gray(0x2c))
+            border_w: 1.0
+            radius: 18.0
+            pad: ui.Insets { left, top: 7.0, right: 6.0, bottom: 7.0 }
+        }
+    } else {
+        ui.Style {
+            bg: .Some(bar_fill)
+            border: .Some(island.gray(0x2c))
+            border_w: 1.0
+            corners: .Capsule
+            pad: ui.Insets { left, top: 0.0, right: 6.0, bottom: 0.0 }
+        }
     })
     let input_style = v.style(ui.Style {
         bg: .Some(bar_fill)
@@ -513,46 +895,36 @@ priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<is
         border_w: 0.0
         color: .Some(island.gray(island.BRIGHT))
         font: ui.Font.sized(14.0, ui.FACE_REGULAR)
-        pad: ui.Insets.xy(0.0, 6.0)
+        pad: ui.Insets.xy(0.0, if tall { 1.0 } else { 6.0 })
     })
-    v.row("composer", ui.Box { h: .Fixed { pt: AGENT_COMPOSER_H }, gap: 8.0, align: .Center, style: bar }) { mut v =>
+    let mode = if s.agent_modes.len() > 1 { mode_label(s) } else { "" }
+    let mode_w: f32 = if mode.is_empty() { 0.0 } else { v.measure_text(mode, ui.Font.sized(11.0, ui.FACE_MEDIUM)) + 26.0 }
+    // What the lines have for width: the box less its insets and buttons.
+    let text_w = island.core.AGENT_W - 2.0 * island.core.CONTENT_INSET - (if s.mac { 122.0 } else { 94.0 }) - mode_w
+    v.row("composer", ui.Box { h: if tall { .Hug } else { .Fixed { pt: AGENT_COMPOSER_H } }, gap: 8.0, align: if tall { .End } else { .Center }, style: bar }) { mut v =>
         if s.mac {
             let attach_btn = island.view.Button { side: 28.0, glyph: 13.0, fill: 0x1a, ink: island.ICON_DIM }
             icon_button(mut v, assets, "attach", "Attach files", .Paperclip, attach_btn, .Pick(.Agent))
         }
-        v.row("input-wrap", ui.Box { w: .Fill, align: .Center }) { mut v =>
+        v.col("input-wrap", ui.Box { w: .Fill, justify: .Center }) { mut v =>
+            let here = s.agent_draft.above.len()
+            // A window of lines around the caret's.
+            let first = if lines <= DRAFT_ROWS { 0u64 } else { std.num.min(if here > 2 { here - 2 } else { 0u64 }, lines - DRAFT_ROWS) }
+            let last = std.num.min(first + DRAFT_ROWS, lines)
+            if first > 0 { hidden_rows(mut v, "more-above", first, first - 1) }
+            for k in first..here { draft_row_view(mut v, k, island.core.draft_row(s.agent_draft, "", k), text_w) }
             v.text_field(
                 "prompt",
-                "Message agent…",
+                if tall { "" } else { "Message agent…" },
                 s.agent_field,
-                ui.FieldSpec { style: input_style },
+                ui.FieldSpec { h: .Fixed { pt: if tall { DRAFT_ROW_H } else { 34.0 } }, style: input_style },
                 agent_changed,
             )
-            v.on_input { move ev =>
-                match ev.kind {
-                    .Key { key, .. } => {
-                        if key == .Enter {
-                            .Send(.AgentSend)
-                        } else if key == .Escape {
-                            if s.agent_busy {
-                                .Send(.AgentCancel)
-                            } else if !s.agent_field.value.is_empty() {
-                                .Send(.AgentClear)
-                            } else {
-                                .Send(.Hover(false))
-                            }
-                        } else if ev.mods.cmd && key == .Char('n') {
-                            .Send(.AgentNewChat)
-                        } else if ev.mods.cmd && ev.mods.shift && key == .Char('c') {
-                            .Send(.AgentCopyLast)
-                        } else {
-                            .Pass
-                        }
-                    }
-                    _ => .Pass
-                }
-            }
+            v.on_input { move ev => composer_key(s, ev) }
+            for k in here + 1..last { draft_row_view(mut v, k, island.core.draft_row(s.agent_draft, "", k), text_w) }
+            if last < lines { hidden_rows(mut v, "more-below", lines - last, last) }
         }
+        if !mode.is_empty() { mode_pill(s, mut v, mode) }
         let mchip = v.style(ui.Style {
             bg: .Some(if s.agent_model_picker_open { island.gray(0x36) } else { island.gray(0x26) })
             hover_bg: .Some(island.gray(0x36))
@@ -571,8 +943,7 @@ priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<is
         v.on_click(.AgentToggleModelPicker)
         v.describe_click_label("Select model")
         if s.agent_busy {
-            let stop_btn = island.view.Button { side: 28.0, glyph: 12.0, fill: 0x26, ink: 1.0 }
-            icon_button(mut v, assets, "cancel", "Stop", .Stop, stop_btn, .AgentCancel)
+            stop_button(mut v)
         } else {
             let send_btn = island.view.Button { side: 28.0, glyph: 13.0, fill: 0x26, ink: 1.0 }
             icon_button(mut v, assets, "send", "Send message", .Send, send_btn, .AgentSend)

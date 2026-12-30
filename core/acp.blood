@@ -55,6 +55,99 @@ pub struct AcpModel {
     pub name: str
 }
 
+/// A `/` command the agent offers; `hint` says what may follow it.
+@derive(Eq, Show)
+pub struct AgentCommand {
+    pub name: str
+    pub description: str = ""
+    pub hint: str = ""
+}
+
+/// One way the agent can work, such as planning before it changes anything.
+@derive(Eq, Show)
+pub struct AgentMode {
+    pub id: str
+    pub name: str
+    /// What the agent says the mode allows.
+    pub description: str = ""
+}
+
+// Claude Code alone lists several hundred with its skills and plugins.
+pub const COMMANDS_MAX: u64 = 1000
+pub const MODES_MAX: u64 = 12
+
+/// The agent's words for a command, or `.None` when it could not be typed as one.
+pub fn agent_command_of(name: str, description: str, hint: str) -> Option<island.core.AgentCommand> {
+    let trimmed = name.trim()
+    let bare = if trimmed.starts_with("/") { trimmed[1..trimmed.len()] } else { trimmed[0..trimmed.len()] }
+    if bare.is_empty() || bare.len() > 64 { return .None }
+    for b in std.bytes.of_str(bare) {
+        if b <= 32 || b == 127 { return .None }
+    }
+    .Some(island.core.AgentCommand {
+        name: bare.clone()
+        description: island.core.ellipsize(description.replace("\n", " ").trim(), 160)
+        hint: island.core.ellipsize(hint.replace("\n", " ").trim(), 80)
+    })
+}
+
+/// A mode that runs tools without asking is not offered here: the app's own approval setting
+/// is where that is chosen.
+pub fn is_unsafe_mode(id: str) -> bool {
+    let lower = std.text.lower(id)
+    for word in ["bypass", "yolo", "full-access", "full_access", "fullaccess", "danger"] {
+        if lower.contains(word) { return true }
+    }
+    false
+}
+
+/// The mode after `current` that is safe to switch to, going round; `.None` when there is none.
+pub fn next_mode(modes: [island.core.AgentMode], current: str) -> Option<str> {
+    let at = modes.len()
+    for i in 0..modes.len() {
+        if modes[i].id == current { at = i }
+    }
+    for k in 1..=modes.len() {
+        let i = (at + k) % modes.len()
+        if modes[i].id != current && !island.core.is_unsafe_mode(modes[i].id) { return .Some(modes[i].id.clone()) }
+    }
+    .None
+}
+
+/// Which commands a message could mean while it is being started: "/" and part of a name.
+/// Those starting with what was typed come first, then by how well they match.
+pub fn command_matches(commands: [island.core.AgentCommand], draft: str) -> Vec<u64> {
+    if !draft.starts_with("/") || draft.contains(" ") { return [] }
+    let query = std.text.lower(draft[1..draft.len()])
+    let hits: Vec<u64> = []
+    let ranks: Vec<u64> = []
+    for i in 0..commands.len() {
+        let name = std.text.lower(commands[i].name)
+        let rank: u64 = if query.is_empty() {
+            1
+        } else {
+            let score = island.core.fuzzy_score(query, name)
+            if score == 0 { continue }
+            // A name typed in full is the one meant, then the ones it begins.
+            if name == query { score + 2000000 } else if name.starts_with(query) { score + 1000000 } else { score }
+        }
+        let at = hits.len()
+        while at > 0 && ranks[at - 1] < rank { at -= 1 }
+        hits.insert(at, i) ?? ()
+        ranks.insert(at, rank) ?? ()
+    }
+    hits
+}
+
+/// True when `text` starts with one of the agent's commands, which must lead the message.
+pub fn is_command(text: str, commands: [island.core.AgentCommand]) -> bool {
+    for i in 0..commands.len() {
+        let call = "/${commands[i].name}"
+        if text == call || text.starts_with("${call} ") || text.starts_with("${call}\n") { return true }
+    }
+    false
+}
+
 @derive(Eq, Show)
 pub struct ModelVariant {
     pub id: str
@@ -112,6 +205,21 @@ priv fn sort_variants_ascending(mut variants: Vec<island.core.ModelVariant>) {
             j -= 1
         }
     }
+}
+
+/// The saved chats a search finds: the title matches loosely, or a message says `query`.
+pub fn history_matches(history: [island.core.Conversation], query: str) -> Vec<u64> {
+    let wanted = std.text.lower(query.trim())
+    let hits: Vec<u64> = []
+    for i in 0..history.len() {
+        let found = wanted.is_empty() || island.core.fuzzy_score(wanted, history[i].title) > 0
+        for j in 0..history[i].messages.len() {
+            if found { break }
+            found = std.text.lower(history[i].messages[j].text).contains(wanted)
+        }
+        if found { hits.push(i) }
+    }
+    hits
 }
 
 /// Groups models that share the same base name (e.g. thinking-level variants) in order,
@@ -180,10 +288,13 @@ pub enum AcpEvent {
     ThoughtChunk { text: str }
     ToolUpdated { id: str, title: str, kind: str, status: str, detail: str, files: Vec<str> }
     PlanUpdated { entries: Vec<island.core.PlanEntry> }
+    CommandsUpdated { commands: Vec<island.core.AgentCommand> }
+    ModesUpdated { modes: Vec<island.core.AgentMode>, current: str }
+    ModeChanged { mode: str }
     UsageUpdated { used: u64, size: u64 }
     SessionTitle { title: str }
     TurnDone { stop_reason: str }
-    PermissionAsked { request_id: str, title: str, kind: str, options: Vec<island.core.PermissionOpt> }
+    PermissionAsked { request_id: str, tool_id: str, title: str, kind: str, diff: str, options: Vec<island.core.PermissionOpt> }
     AuthRequired { url: str, message: str }
     RpcError { message: str }
 }
@@ -342,6 +453,70 @@ pub fn acp_model_option(line: str) -> Option<(str, Vec<island.core.AcpModel>, st
     .None
 }
 
+/// Encodes an ACP `session/set_mode` request terminated with `\n`.
+pub fn acp_set_mode_line(id: u64, session_id: str, mode_id: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(128 + session_id.len() + mode_id.len())
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_u64(id)
+    out.push_str(",\"method\":\"session/set_mode\",\"params\":{\"sessionId\":")
+    std.json.push_str(mut out, session_id)
+    out.push_str(",\"modeId\":")
+    std.json.push_str(mut out, mode_id)
+    out.push_str("}}\n")
+    out.into_str_lossy()
+}
+
+priv fn mode_list(holder: std.json.Cursor, key: str, id_key: str) -> Vec<island.core.AgentMode> {
+    let modes: Vec<island.core.AgentMode> = []
+    let .Some(list) = (try holder.opt_field(key)).ok() ?? .None else { return modes }
+    let cur = list
+    while modes.len() < MODES_MAX {
+        let .Some(item) = (try cur.next_elem()).ok() ?? .None else { break }
+        let id = (try item.str_or(id_key, "")).ok() ?? ""
+        let name = (try item.str_or("name", id)).ok() ?? id
+        let about = (try item.str_or("description", "")).ok() ?? ""
+        if !id.is_empty() {
+            modes.push(island.core.AgentMode {
+                id
+                name: island.core.ellipsize(name, 24)
+                description: island.core.ellipsize(about.replace("\n", " ").trim(), 160)
+            })
+        }
+    }
+    modes
+}
+
+/// Where a line lists a session's choices: a response's result, or a change to them.
+priv fn options_holder(root: std.json.Cursor) -> Option<std.json.Cursor> {
+    if ((try root.opt_field("result")).ok() ?? .None) is .Some(result) { return .Some(result) }
+    let .Some(params) = (try root.opt_field("params")).ok() ?? .None else { return .None }
+    let .Some(update) = (try params.opt_field("update")).ok() ?? .None else { return .None }
+    if ((try update.str_or("sessionUpdate", "")).ok() ?? "") != "config_option_update" { return .None }
+    .Some(update)
+}
+
+/// The modes a new session, or a change to its config options, offers: the config option's id
+/// (empty when the agent lists `modes` instead), the modes and the one in use.
+pub fn acp_modes(line: str) -> Option<(str, Vec<island.core.AgentMode>, str)> {
+    let root = std.json.Cursor.new(std.bytes.of_str(line.trim()))
+    let .Some(holder) = island.core.options_holder(root) else { return .None }
+    if ((try holder.opt_field("configOptions")).ok() ?? .None) is .Some(options) {
+        let cur = options
+        while true {
+            let .Some(option) = (try cur.next_elem()).ok() ?? .None else { break }
+            if ((try option.str_or("category", "")).ok() ?? "") != "mode" { continue }
+            let id = (try option.str_or("id", "")).ok() ?? ""
+            let current = (try option.str_or("currentValue", "")).ok() ?? ""
+            let modes = island.core.mode_list(option, "options", "value")
+            if !id.is_empty() && !modes.is_empty() { return .Some((id, modes, current)) }
+        }
+    }
+    let .Some(listed) = (try holder.opt_field("modes")).ok() ?? .None else { return .None }
+    let modes = island.core.mode_list(listed, "availableModes", "id")
+    if modes.is_empty() { return .None }
+    .Some(("", modes, (try listed.str_or("currentModeId", "")).ok() ?? ""))
+}
+
 /// Encodes an ACP `session/cancel` notification (no `id`) terminated with `\n`.
 pub fn acp_cancel_line(session_id: str) -> str {
     let out = std.bytes.Bytes.with_capacity(96 + session_id.len())
@@ -470,12 +645,8 @@ priv fn extract_tool_content_text(update: std.json.Cursor) -> str {
                 }
             }
         } else if ctype == "diff" {
-            let path = (try item.str_or("path", "")).ok() ?? ""
-            if !path.is_empty() {
-                if buf.len() > 0 { buf.push_str("\n") }
-                buf.push_str("Modified ")
-                buf.push_str(path)
-            }
+            // Shown as a diff of its own, by `content_diff`.
+            continue
         } else if ctype == "terminal" {
             let tid = (try item.str_or("terminalId", "")).ok() ?? ""
             if !tid.is_empty() {
@@ -488,7 +659,39 @@ priv fn extract_tool_content_text(update: std.json.Cursor) -> str {
     buf.into_str_lossy()
 }
 
+/// The `diff` items of a tool call's content, as diff text.
+priv fn content_diff(update: std.json.Cursor) -> str {
+    let opt_arr = (try update.opt_field("content")).ok() ?? .None
+    let .Some(arr) = opt_arr else { return "" }
+    let .Ok(kind) = try arr.kind() else { return "" }
+    if !(kind is .Array) { return "" }
+    let blocks: Vec<str> = []
+    let cur = arr
+    while blocks.len() < 16 {
+        let .Some(item) = (try cur.next_elem()).ok() ?? .None else { break }
+        if ((try item.str_or("type", "")).ok() ?? "") != "diff" { continue }
+        let path = (try item.str_or("path", "")).ok() ?? ""
+        let old = (try item.str_or("oldText", "")).ok() ?? ""
+        let new = (try item.str_or("newText", "")).ok() ?? ""
+        let block = island.core.diff_block(path, old, new)
+        if !block.is_empty() { blocks.push(block) }
+    }
+    std.text.join(blocks, "\n")
+}
+
+/// The change a tool call makes: from its diff content, else from its input.
+priv fn tool_diff(update: std.json.Cursor, tool_kind: str) -> str {
+    let shown = island.core.content_diff(update)
+    if !shown.is_empty() { return shown }
+    let .Some(input) = (try update.opt_field("rawInput")).ok() ?? .None else { return "" }
+    let .Ok(kind) = try input.kind() else { return "" }
+    if !(kind is .Object) { return "" }
+    island.core.input_diff(input, tool_kind == "edit" || tool_kind == "write")
+}
+
 priv fn extract_tool_detail(update: std.json.Cursor) -> str {
+    let change = island.core.tool_diff(update, (try update.str_or("kind", "")).ok() ?? "")
+    if !change.is_empty() { return change }
     let parts: Vec<str> = []
     let opt_in = (try update.opt_field("rawInput")).ok() ?? .None
     if opt_in is .Some(inp) {
@@ -637,6 +840,28 @@ priv fn parse_session_update(params: std.json.Cursor) -> Option<island.core.AcpE
         let files = island.core.extract_tool_files(update, tool_kind)
         return .Some(.ToolUpdated { id, title, kind: tool_kind, status, detail, files })
     }
+    if kind == "available_commands_update" {
+        let commands: Vec<island.core.AgentCommand> = []
+        if ((try update.opt_field("availableCommands")).ok() ?? .None) is .Some(list) {
+            let cur = list
+            while commands.len() < COMMANDS_MAX {
+                let .Some(item) = (try cur.next_elem()).ok() ?? .None else { break }
+                let name = (try item.str_or("name", "")).ok() ?? ""
+                let description = (try item.str_or("description", "")).ok() ?? ""
+                let hint = ""
+                if ((try item.opt_field("input")).ok() ?? .None) is .Some(input) {
+                    hint = (try input.str_or("hint", "")).ok() ?? ""
+                }
+                if island.core.agent_command_of(name, description, hint) is .Some(command) { commands.push(command) }
+            }
+        }
+        return .Some(.CommandsUpdated { commands })
+    }
+    if kind == "current_mode_update" {
+        let mode = (try update.str_or("currentModeId", "")).ok() ?? ""
+        if mode.is_empty() { return .None }
+        return .Some(.ModeChanged { mode })
+    }
     if kind == "plan" {
         let entries = island.core.parse_plan_entries(update)
         return .Some(.PlanUpdated { entries })
@@ -667,11 +892,15 @@ priv fn parse_permission_request(root: std.json.Cursor, params: std.json.Cursor)
     }
     let title = ""
     let kind = ""
+    let tool_id = ""
+    let diff = ""
     let opt_tc = (try params.opt_field("toolCall")).ok() ?? .None
     match opt_tc {
         .Some(tc) => {
             title = (try tc.str_or("title", "")).ok() ?? ""
             kind = (try tc.str_or("kind", "")).ok() ?? ""
+            tool_id = (try tc.str_or("toolCallId", "")).ok() ?? ""
+            diff = island.core.tool_diff(tc, kind)
         }
         .None => ()
     }
@@ -692,7 +921,7 @@ priv fn parse_permission_request(root: std.json.Cursor, params: std.json.Cursor)
         }
         .None => ()
     }
-    .Some(.PermissionAsked { request_id, title, kind, options })
+    .Some(.PermissionAsked { request_id, tool_id, title, kind, diff, options })
 }
 
 /// Parses one line of ACP stdout (or stderr/auth output) into an `AcpEvent`.

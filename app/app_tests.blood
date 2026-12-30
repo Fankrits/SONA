@@ -111,6 +111,18 @@ priv fn feed(mut w: ui.Scene<island.Msg>, mut s: island.State, assets: island.As
     }
 }
 
+/// Presses and releases the primary button on the middle of `id`.
+priv fn click(mut w: ui.Scene<island.Msg>, mut s: island.State, assets: island.Assets, id: ui.Id) {
+    let .Some(r) = w.rect_of(id) else {
+        assert false
+        return
+    }
+    let x = r.x + r.w / 2.0
+    let y = r.y + r.h / 2.0
+    feed(mut w, mut s, assets, .Down { x, y })
+    feed(mut w, mut s, assets, .Up { x, y })
+}
+
 test "the island stays open when its window grows under a still pointer" {
     let s = State {}
     let assets = island.Assets.new()
@@ -550,7 +562,7 @@ test "agent AI elements track reasoning duration, tool merges, plans, usage, and
     let s = open_state(.Agent)
     let now = Now { mono_ns: 10000000000 }
     s.now = now
-    update(mut s, .AgentSendPrompt("Build feature"), now)
+    send_agent_prompt(mut s, "Build feature", false)
     assert s.agent_current.messages.len() == 1 && s.agent_busy
 
     apply_acp_event(mut s, .ThoughtChunk { text: "Planning steps" })
@@ -638,27 +650,27 @@ test "agent tab renders AI elements: plan, context strip, chain of thought, term
     assert !(w.rect_of(body.child("ctx-strip")) is .None)
     let card = body.child("stage").child("main-layer").child("body-card")
     assert !(w.rect_of(card.child("plan")) is .None)
-    let msgs = card.child("messages-0-0")
-    assert !(w.rect_of(msgs.child("cot-1")) is .None)
-    assert !(w.rect_of(msgs.child("files-1")) is .None)
-    assert !(w.rect_of(msgs.child("msg-4").child("body").child("sources-4")) is .None)
-    assert !(w.rect_of(msgs.child("msg-4").child("actions")) is .None)
+    let msgs = card.child("messages-area").child("messages")
+    assert !(w.rect_of(msgs.child("steps-1").child("cot-1")) is .None)
+    assert !(w.rect_of(msgs.child("files-row-1").child("files-1")) is .None)
+    assert !(w.rect_of(msgs.child("row-4").child("msg-4").child("body").child("sources-4")) is .None)
+    assert !(w.rect_of(msgs.child("row-4").child("msg-4").child("actions")) is .None)
     // Undo checkpoint stays hidden and non-interactive until the user message is hovered.
-    let ckpt_id = msgs.child("msg-0").child("ckpt")
+    let ckpt_id = msgs.child("row-0").child("msg-0").child("ckpt")
     assert !(w.rect_of(ckpt_id) is .None)
     w.input_with(mut s, .Activate { id: ckpt_id }, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
         island.update(mut s, msg, island.Now {})
         move cmds
     }
     assert s.agent_current.messages.len() == 5
-    let bubble_r = w.rect_of(msgs.child("msg-0").child("bubble")) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let bubble_r = w.rect_of(msgs.child("row-0").child("msg-0").child("bubble")) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     w.input_with(mut s, .Move { x: bubble_r.x + bubble_r.w / 2.0, y: bubble_r.y + bubble_r.h / 2.0 }, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
         island.update(mut s, msg, island.Now {})
         move cmds
     }
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
     let h = w.hovered()
-    assert h == msgs.child("msg-0")
+    assert h == msgs.child("row-0").child("msg-0")
     w.input_with(mut s, .Activate { id: ckpt_id }, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
         island.update(mut s, msg, island.Now {})
         move cmds
@@ -713,8 +725,8 @@ test "questions from the agent wait their turn, and a new chat drops them" {
     let now = island.Now {}
     let s = open_state(.Agent)
     let options: Vec<island.core.PermissionOpt> = [island.core.PermissionOpt { option_id: "allow", name: "Allow", kind: "allow_once" }]
-    apply_acp_event(mut s, .PermissionAsked { request_id: "1", title: "first", kind: "execute", options: options.clone() })
-    apply_acp_event(mut s, .PermissionAsked { request_id: "2", title: "second", kind: "execute", options })
+    apply_acp_event(mut s, .PermissionAsked { request_id: "1", tool_id: "", title: "first", kind: "execute", diff: "", options: options.clone() })
+    apply_acp_event(mut s, .PermissionAsked { request_id: "2", tool_id: "", title: "second", kind: "execute", diff: "", options })
     let .Some(first) = s.agent_permission.clone() else { assert false; return }
     assert first.title == "first"
     update(mut s, .AgentPermission { request_id: "1", option_id: "allow" }, now)
@@ -723,6 +735,319 @@ test "questions from the agent wait their turn, and a new chat drops them" {
     update(mut s, .AgentNewChat, now)
     assert s.agent_permission is .None && !s.agent_busy
     assert s.agent_outbox[s.agent_outbox.len() - 2] is .Reset
+}
+
+test "the approval shortcut allows once and nothing more lasting" {
+    let s = open_state(.Agent)
+    let options: Vec<island.core.PermissionOpt> = [
+        island.core.PermissionOpt { option_id: "always", name: "Always allow", kind: "allow_always" }
+        island.core.PermissionOpt { option_id: "once", name: "Allow", kind: "allow_once" }
+    ]
+    apply_acp_event(mut s, .PermissionAsked { request_id: "1", tool_id: "", title: "rm x", kind: "execute", diff: "", options })
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    click(mut w, mut s, assets, island.agent_input_id())
+    assert w.focused() == island.agent_input_id()
+    feed(mut w, mut s, assets, .Key { key: .Enter, mods: ui.Mods { cmd: true } })
+    assert s.agent_permission is .None
+    match s.agent_outbox[s.agent_outbox.len() - 1] {
+        .Permission { option_id, .. } => { assert option_id == "once" }
+        _ => { assert false }
+    }
+}
+
+/// Feeds one event, then draws and reads the caret back, as the app's loop does.
+priv fn seen(mut w: ui.Scene<island.Msg>, mut s: island.State, mut sh: ui.FakeShell, assets: island.Assets, event: ui.Input) {
+    feed(mut w, mut s, assets, event)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    island.read_caret(mut s, w)
+}
+
+test "⇧↵ starts a new line, the arrows cross lines, and Enter sends them together" {
+    let s = open_state(.Agent)
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    seen(mut w, mut s, mut sh, assets, .Focus { id: island.agent_input_id() })
+    seen(mut w, mut s, mut sh, assets, .Commit { text: "one" })
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Enter, mods: ui.Mods { shift: true } })
+    seen(mut w, mut s, mut sh, assets, .Commit { text: "two" })
+    assert s.agent_field.value == "two" && s.agent_draft.above == ["one"]
+    assert !(w.rect_of(in_content("agent-tab").child("composer").child("input-wrap").child("line-0")) is .None)
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Up })
+    assert s.agent_field.value == "one"
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Down })
+    assert s.agent_field.value == "two" && s.agent_caret.caret == 3
+    // Arrows move the caret inside the toolkit; a line break goes where they left it.
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Left })
+    assert s.agent_caret.caret == 2
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Enter, mods: ui.Mods { shift: true } })
+    assert s.agent_field.value == "o" && s.agent_draft.above == ["one", "tw"]
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Backspace })
+    assert s.agent_field.value == "two" && s.agent_caret.caret == 2
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Left, mods: ui.Mods { cmd: true } })
+    assert s.agent_caret.caret == 0
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Backspace })
+    assert s.agent_field.value == "onetwo" && s.agent_draft.above.is_empty()
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Enter, mods: ui.Mods { shift: true } })
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Char('v'), mods: ui.Mods { cmd: true } })
+    assert s.agent_paste
+    // Clicking a line moves the caret to it, and typing goes there.
+    click(mut w, mut s, assets, in_content("agent-tab").child("composer").child("input-wrap").child("line-0"))
+    assert s.agent_field.value == "one" && s.focus_agent
+    seen(mut w, mut s, mut sh, assets, .Focus { id: island.agent_input_id() })
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Enter })
+    assert island.draft_is_empty(s)
+    assert s.agent_current.messages[0].text == "one\ntwo"
+    // Escape clears every line.
+    island.set_draft(mut s, "a\nb")
+    s.agent_busy = false
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Escape })
+    assert island.draft_is_empty(s)
+}
+
+test "pasted lines keep their breaks in the composer" {
+    let s = open_state(.Agent)
+    island.set_draft(mut s, "look: ")
+    island.paste_draft(mut s, "a\nb\n")
+    assert s.agent_field.value == "b" && s.agent_draft.above == ["look: a"]
+    island.paste_draft(mut s, " and c\n")
+    assert s.agent_field.value == "b and c"
+    island.set_draft(mut s, "")
+    assert island.draft_is_empty(s)
+}
+
+test "typing / lists the agent's commands, and ⇧Tab changes its mode" {
+    let s = open_state(.Agent)
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    island.apply_acp_event(mut s, .CommandsUpdated { commands: [island.core.AgentCommand { name: "review" }, island.core.AgentCommand { name: "compact" }] })
+    island.apply_acp_event(mut s, .ModesUpdated { modes: [island.core.AgentMode { id: "default", name: "Ask first" }, island.core.AgentMode { id: "plan", name: "Plan" }], current: "default" })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    assert !(w.rect_of(in_content("agent-tab").child("composer").child("mode-pill")) is .None)
+    seen(mut w, mut s, mut sh, assets, .Focus { id: island.agent_input_id() })
+    seen(mut w, mut s, mut sh, assets, .Commit { text: "/" })
+    assert !(w.rect_of(in_content("agent-tab").child("commands").child("cmd-1")) is .None)
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Down })
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Enter })
+    assert s.agent_field.value == "/compact " && s.agent_current.messages.is_empty()
+    assert w.rect_of(in_content("agent-tab").child("commands")) is .None
+    // Escape closes the list and keeps what was typed.
+    island.set_draft(mut s, "/re")
+    w.invalidate()
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Escape })
+    assert s.agent_field.value == "/re" && island.slash_menu(s).is_empty()
+    // A name typed in full is sent by Enter.
+    island.set_draft(mut s, "/review")
+    w.invalidate()
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Enter })
+    assert s.agent_current.messages.len() == 1 && s.agent_current.messages[0].text == "/review"
+    s.agent_outbox.clear()
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert s.agent_mode == "plan"
+    assert s.agent_outbox == [.SetMode("plan")]
+    // The button lists the modes, so one is picked without passing through the others.
+    click(mut w, mut s, assets, in_content("agent-tab").child("composer").child("mode-pill"))
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    assert s.agent_mode == "plan" && !(w.rect_of(in_content("agent-tab").child("modes")) is .None)
+    click(mut w, mut s, assets, in_content("agent-tab").child("modes").child("mode-0"))
+    assert s.agent_mode == "default" && !s.agent_mode_menu
+}
+
+test "retry asks an interrupted message once more, and otherwise only reconnects" {
+    let s = open_state(.Agent)
+    island.send_agent_prompt(mut s, "hello", false)
+    s.agent_outbox.clear()
+    s.agent_attachments = ["/tmp/next.txt"]
+    island.apply_acp_event(mut s, .RpcError { message: "boom" })
+    island.update(mut s, .AgentRetry, island.Now {})
+    assert s.agent_current.messages.len() == 1 && s.agent_error.is_empty()
+    assert s.agent_outbox == [.Prompt { text: "hello", files: [] }]
+    // What waits for the next message stays with it.
+    assert s.agent_attachments == ["/tmp/next.txt"]
+    island.apply_acp_event(mut s, .TurnDone { stop_reason: "end_turn" })
+    island.apply_acp_event(mut s, .RpcError { message: "no such model" })
+    s.agent_outbox.clear()
+    island.update(mut s, .AgentRetry, island.Now {})
+    assert s.agent_outbox == [.NewSession]
+}
+
+test "a failed tool step shows its message without being asked" {
+    let s = open_state(.Agent)
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    island.send_agent_prompt(mut s, "run it", false)
+    island.apply_acp_event(mut s, .ToolUpdated { id: "t", title: "make", kind: "execute", status: "failed", detail: "no rule to make target", files: [] })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let step = in_content("agent-tab").child("stage").child("main-layer").child("body-card").child("messages-area").child("messages").child("steps-1").child("msg-1")
+    assert !(w.rect_of(step.child("body")) is .None)
+    // Closing it sticks.
+    click(mut w, mut s, assets, step.child("hdr"))
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    assert w.rect_of(step.child("body")) is .None
+}
+
+priv fn chat(id: str, title: str) -> island.core.Conversation {
+    island.core.Conversation { id: id.clone(), title: title.clone(), messages: [island.core.ChatMessage { role: .User, text: "${title} question" }] }
+}
+
+test "chat history is searched, opens the chat picked, and forgets one or, on a second press, all" {
+    let s = open_state(.Agent)
+    s.agent_history = [chat("a", "Alpha"), chat("b", "Beta"), chat("c", "Gamma")]
+    s.agent_current = chat("new", "Unsaved")
+    // Saving the chat on screen moves the list: the one picked must still be the one opened.
+    island.update(mut s, .AgentToggleHistory, island.Now {})
+    island.update(mut s, .AgentSelectHistory(1), island.Now {})
+    assert s.agent_current.title == "Beta"
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    island.update(mut s, .AgentToggleHistory, island.Now {})
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let list = in_content("agent-tab").child("stage").child("main-layer").child("history")
+    click(mut w, mut s, assets, list.child("find"))
+    seen(mut w, mut s, mut sh, assets, .Commit { text: "gamma quest" })
+    assert island.core.history_matches(s.agent_history, s.filter_field.value).len() == 1
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Enter })
+    assert s.agent_current.title == "Gamma" && !s.agent_history_open
+    // Deleting the chat on screen starts a new one, so it is not saved again.
+    let at: u64 = 0
+    for i in 0..s.agent_history.len() {
+        if s.agent_history[i].id == "c" { at = i }
+    }
+    let kept = s.agent_history.len()
+    island.update(mut s, .AgentDeleteHistory(at), island.Now {})
+    assert s.agent_history.len() == kept - 1 && s.agent_current.messages.is_empty()
+    island.update(mut s, .AgentClearHistory, island.Now {})
+    assert !s.agent_history.is_empty() && s.agent_clear_armed
+    island.update(mut s, .AgentClearHistory, island.Now {})
+    assert s.agent_history.is_empty()
+}
+
+test "a long model list is searched, and Enter takes the first match" {
+    let s = open_state(.Agent)
+    for i in 0..8u64 { s.agent_models.push(island.core.AcpModel { id: "m${i}", name: "Model ${i}" }) }
+    s.agent_models.push(island.core.AcpModel { id: "kimi", name: "Kimi K3" })
+    s.agent_connected = true
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    island.update(mut s, .AgentToggleModelPicker, island.Now {})
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let picker = in_content("agent-tab").child("stage").child("picker-layer").child("models")
+    click(mut w, mut s, assets, picker.child("find"))
+    seen(mut w, mut s, mut sh, assets, .Commit { text: "kimi" })
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Enter })
+    assert s.settings.agent_model == "kimi" && !s.agent_model_picker_open
+}
+
+test "a tool's output loses its terminal color codes and overwritten progress" {
+    assert island.plain_terminal("\u{1b}[31mfailed\u{1b}[0m") == "failed"
+    assert island.plain_terminal("10%\r90%\r100%\r\ndone") == "100%\ndone"
+    assert island.plain_terminal("a\tb\n") == "a\tb\n"
+}
+
+test "a saved chat's trash button forgets it without opening it" {
+    let s = open_state(.Agent)
+    s.agent_history = [chat("a", "Alpha"), chat("b", "Beta")]
+    s.agent_current = chat("z", "Now")
+    s.agent_history_open = true
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let row = in_content("agent-tab").child("stage").child("main-layer").child("history").child("items").child("chat-1")
+    let .Some(r) = w.rect_of(row) else { assert false; return }
+    seen(mut w, mut s, mut sh, assets, .Move { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0 })
+    click(mut w, mut s, assets, row.child("delete"))
+    assert s.agent_history.len() == 1 && s.agent_history[0].id == "a"
+    assert s.agent_current.id == "z" && s.agent_history_open
+}
+
+/// Draws, then takes the message list's heights, as the app's loop does.
+priv fn laid(mut w: ui.Scene<island.Msg>, mut s: island.State, mut sh: ui.FakeShell, assets: island.Assets) {
+    for _ in 0..3u64 {
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+        if !island.read_extent(mut s, w) { break }
+    }
+}
+
+test "a long reply stays at its end, holds still when scrolled up, and jumps back" {
+    let s = open_state(.Agent)
+    let paragraphs: Vec<str> = []
+    for i in 0..30u64 { paragraphs.push("paragraph ${i}") }
+    s.agent_current = island.core.Conversation {
+        id: "c"
+        title: "t"
+        messages: [
+            island.core.ChatMessage { role: .User, text: "go" }
+            island.core.ChatMessage { role: .Assistant, text: std.text.join(paragraphs, "\n\n") }
+        ]
+    }
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    laid(mut w, mut s, mut sh, assets)
+    let list = island.messages_id()
+    let .Some(view) = w.rect_of(list) else { assert false; return }
+    let .Some(end) = w.rect_of(list.child("end")) else { assert false; return }
+    let bottom = view.y + view.h
+    assert s.agent_content_h > view.h && std.f32.abs(end.y - bottom) < 1.0
+
+    let x = view.x + view.w / 2.0
+    let y = view.y + view.h / 2.0
+    feed(mut w, mut s, assets, .Move { x, y })
+    feed(mut w, mut s, assets, .Wheel { x, y, dy: -90.0 })
+    assert s.agent_scrolled == 90.0
+    laid(mut w, mut s, mut sh, assets)
+    let .Some(before) = w.rect_of(list.child("row-0")) else { assert false; return }
+
+    // The reply grows below what is being read, which does not move.
+    paragraphs.push("and more")
+    let grown = s.agent_current.messages[1].clone()
+    grown.text = std.text.join(paragraphs, "\n\n")
+    s.agent_current.messages[1] = grown
+    laid(mut w, mut s, mut sh, assets)
+    let .Some(after) = w.rect_of(list.child("row-0")) else { assert false; return }
+    assert std.f32.abs(after.y - before.y) < 1.0 && s.agent_scrolled > 90.0
+
+    click(mut w, mut s, assets, in_content("agent-tab").child("stage").child("main-layer").child("body-card").child("messages-area").child("latest").child("jump"))
+    laid(mut w, mut s, mut sh, assets)
+    let .Some(last) = w.rect_of(list.child("end")) else { assert false; return }
+    assert s.agent_scrolled == 0.0 && std.f32.abs(last.y - bottom) < 1.0
+}
+
+test "bold and code stay in the paragraph, which wraps inside the reply" {
+    let s = open_state(.Agent)
+    let text = "Call **set_draft** with `a very long inline command that cannot fit on one row of the card at all` now."
+    s.agent_current = island.core.Conversation { id: "c", title: "t", messages: [island.core.ChatMessage { role: .Assistant, text }] }
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let list = island.messages_id()
+    let body = list.child("row-0").child("msg-0").child("body").child("md-0").child("t")
+    let .Some(card) = w.rect_of(list) else { assert false; return }
+    let .Some(first) = w.rect_of(body.child("row-0")) else { assert false; return }
+    let .Some(second) = w.rect_of(body.child("row-1")) else { assert false; return }
+    let .Some(code) = w.rect_of(body.child("row-1").child("code-0")) else { assert false; return }
+    assert second.y >= first.y + first.h - 0.5
+    assert code.x + code.w <= card.x + card.w + 0.5
 }
 
 test "a wide table, a long link and a long command stay inside the reply card" {
@@ -746,13 +1071,13 @@ test "a wide table, a long link and a long command stay inside the reply card" {
     let card = in_content("agent-tab").child("stage").child("main-layer").child("body-card")
     let .Some(outer) = w.rect_of(card) else { assert false; return }
     // Only the current turn is listed.
-    let msgs = card.child("messages-2-2")
-    assert w.rect_of(msgs.child("msg-0")) is .None
-    assert !(w.rect_of(msgs.child("earlier")) is .None)
+    let msgs = card.child("messages-area").child("messages")
+    assert w.rect_of(msgs.child("row-0").child("msg-0")) is .None
+    assert !(w.rect_of(msgs.child("earlier-row").child("earlier")) is .None)
     // The prompt's bubble is capped: wider, a path with no spaces is drawn past its edge and cut.
-    let .Some(bubble) = w.rect_of(msgs.child("msg-2").child("bubble")) else { assert false; return }
+    let .Some(bubble) = w.rect_of(msgs.child("row-2").child("msg-2").child("bubble")) else { assert false; return }
     assert bubble.x >= outer.x && bubble.w <= 320.5
-    let table = msgs.child("msg-3").child("body").child("md-0")
+    let table = msgs.child("row-3").child("msg-3").child("body").child("md-0")
     for name in ["head", "row-0", "row-1"] {
         let .Some(row) = w.rect_of(table.child(name)) else { assert false; return }
         for c in 0..3u64 {
@@ -766,7 +1091,7 @@ test "a wide table, a long link and a long command stay inside the reply card" {
 
     // The older ones are a press away.
     update(mut s, .AgentShowEarlier, island.Now {})
-    let older = rect_in(s, 512.0, 480.0, card.child("messages-0-2").child("msg-0"))
+    let older = rect_in(s, 512.0, 480.0, card.child("messages-area").child("messages").child("row-0").child("msg-0"))
     assert older.h > 0.0
 }
 

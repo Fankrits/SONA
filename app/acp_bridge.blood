@@ -153,6 +153,8 @@ pub linear struct AcpBridge {
     active_model: str
     /// The ACP config option that picks the model, or "" for `session/set_model`.
     model_option: str
+    /// The same for the mode, or "" for `session/set_mode`.
+    mode_option: str
     /// Claude Code's unanswered permission requests: the id and the input to send back.
     asks: Vec<(str, str)>
     cwd: str
@@ -176,6 +178,7 @@ pub fn AcpBridge.new() -> island.AcpBridge {
         codex_models: []
         active_model: ""
         model_option: ""
+        mode_option: ""
         asks: []
         cwd: ""
         session_id: ""
@@ -361,6 +364,25 @@ pub fn AcpBridge.set_model(mut b: island.AcpBridge, model_id: str) needs { std.s
     }
 }
 
+/// Switches what the agent may do, such as planning only. Codex has no such modes.
+pub fn AcpBridge.set_mode(mut b: island.AcpBridge, mode_id: str) needs { std.sys.Process } {
+    if mode_id.is_empty() || !b.is_running() || b.session_id.is_empty() { return }
+    let id = b.next_id
+    b.next_id = b.next_id + 1
+    match b.proto {
+        .Acp => {
+            let line = if b.mode_option.is_empty() {
+                island.core.acp_set_mode_line(id, b.session_id, mode_id)
+            } else {
+                island.core.acp_set_option_line(id, b.session_id, b.mode_option, mode_id)
+            }
+            island.write_line(mut b, line)
+        }
+        .ClaudeStream => island.write_line(mut b, island.core.claude_set_mode_line("mode-${id}", mode_id))
+        .CodexAppServer => {}
+    }
+}
+
 /// Requests cancellation of the current turn in the active session.
 pub fn AcpBridge.send_cancel(mut b: island.AcpBridge) needs { std.sys.Process } {
     if !b.is_running() || b.session_id.is_empty() { return }
@@ -469,6 +491,11 @@ pub fn AcpBridge.poll(mut b: island.AcpBridge) -> Vec<island.core.AcpEvent> need
                     }
                     events.push(event)
                 }
+                // Read after the line's own event, which may announce the session they are for.
+                if island.core.acp_modes(line) is .Some((option, modes, current)) {
+                    b.mode_option = option
+                    events.push(.ModesUpdated { modes, current })
+                }
             }
             .ClaudeStream => {
                 if island.core.claude_control_request(line) is .Some((id, subtype, input)) {
@@ -561,6 +588,7 @@ pub fn AcpBridge.stop(mut b: island.AcpBridge) needs { std.sys.Process } {
     b.codex_models = []
     b.active_model = ""
     b.model_option = ""
+    b.mode_option = ""
     b.asks = []
     b.session_id = ""
     b.preset_key = ""

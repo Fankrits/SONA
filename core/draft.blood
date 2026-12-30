@@ -1,0 +1,125 @@
+/// A message being written over more than one line. The toolkit's text field holds one line, so
+/// the lines above and below the caret's are kept here.
+namespace island.core
+
+pub struct Draft {
+    pub above: Vec<str> = []
+    /// The line just below the caret's is last.
+    pub below: Vec<str> = []
+}
+
+/// The line being edited, and the caret's byte offset in it.
+pub struct DraftLine {
+    pub text: str = ""
+    pub caret: u64 = 0
+}
+
+/// `text` split into lines. Tabs become four spaces, since the field would make each one space.
+pub fn draft_lines(text: str) -> Vec<str> {
+    let unified = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
+    let out: Vec<str> = []
+    for line in unified.split("\n") { out.push(line.clone()) }
+    if out.is_empty() { out.push("") }
+    out
+}
+
+/// The whole message, `active` being the caret's line.
+pub fn draft_text(d: Draft, active: str) -> str {
+    let out = ""
+    for i in 0..d.above.len() {
+        out.push(d.above[i])
+        out.push("\n")
+    }
+    out.push(active)
+    let i = d.below.len()
+    while i > 0 {
+        i -= 1
+        out.push("\n")
+        out.push(d.below[i])
+    }
+    out
+}
+
+pub fn draft_rows(d: Draft) -> u64 { d.above.len() + 1 + d.below.len() }
+
+/// Line `k` of the whole message.
+pub fn draft_row(d: Draft, active: str, k: u64) -> str {
+    let here = d.above.len()
+    if k < here { return d.above[k].clone() }
+    if k == here { return active.clone() }
+    if k - here > d.below.len() { return "" }
+    d.below[d.below.len() - (k - here)].clone()
+}
+
+/// Replaces the message with `text`, leaving the caret at its end.
+pub fn draft_set(mut d: Draft, text: str) -> DraftLine {
+    let lines = draft_lines(text)
+    let last = lines.pop() ?? ""
+    d.above = move lines
+    d.below = []
+    let caret = last.len()
+    DraftLine { text: last, caret }
+}
+
+/// Replaces the caret line's bytes from `start` to `end` with `text`, which may bring new lines:
+/// a single "\n" breaks the line in two.
+pub fn draft_insert(mut d: Draft, line: str, start: u64, end: u64, text: str) -> DraftLine {
+    let lines = draft_lines(text)
+    let current = line[0..start].clone()
+    current.push(lines[0])
+    for i in 1..lines.len() {
+        d.above.push(current.clone())
+        current = lines[i].clone()
+    }
+    let caret = current.len()
+    current.push(line[end..line.len()])
+    DraftLine { text: current, caret }
+}
+
+/// Joins the caret line onto the one above it, when there is one.
+pub fn draft_join_above(mut d: Draft, line: str) -> Option<DraftLine> {
+    if d.above.is_empty() { return .None }
+    let joined = d.above.pop() ?? ""
+    let caret = joined.len()
+    joined.push(line)
+    .Some(DraftLine { text: joined, caret })
+}
+
+/// Joins the line below onto the caret line, when there is one.
+pub fn draft_join_below(mut d: Draft, line: str) -> Option<DraftLine> {
+    if d.below.is_empty() { return .None }
+    let caret = line.len()
+    let joined = line.clone()
+    let next = d.below.pop() ?? ""
+    joined.push(next)
+    .Some(DraftLine { text: joined, caret })
+}
+
+/// Makes line `index` of the message the caret's line, keeping the caret's column in characters.
+pub fn draft_goto(mut d: Draft, line: str, caret: u64, index: u64) -> DraftLine {
+    let column = island.core.char_count(line[0..caret])
+    let to = std.num.min(index, draft_rows(d) - 1)
+    let current = line.clone()
+    while d.above.len() > to {
+        d.below.push(current.clone())
+        current = d.above.pop() ?? ""
+    }
+    while d.above.len() < to {
+        d.above.push(current.clone())
+        current = d.below.pop() ?? ""
+    }
+    let at = byte_at(current, column)
+    DraftLine { text: current, caret: at }
+}
+
+/// The byte offset of character `column` of `text`, or of its end.
+priv fn byte_at(text: str, column: u64) -> u64 {
+    let at: u64 = 0
+    let n: u64 = 0
+    for c in text.chars() {
+        if n == column { break }
+        at += island.core.utf8_len(c)
+        n += 1
+    }
+    at
+}

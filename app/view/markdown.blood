@@ -3,7 +3,7 @@ namespace island.view
 
 priv enum MdNode {
     Heading { level: u64, text: str }
-    Text { text: str, bullet: str, depth: u64, quoted: bool, tight: bool }
+    Text { text: str, bullet: str, depth: u64, quoted: bool, tight: bool, marks: Vec<TextMark> }
     Code { lang: str, text: str }
     Rule
     Table { head: Vec<str>, rows: Vec<Vec<str>> }
@@ -25,13 +25,32 @@ priv fn push_unique_source(mut out: Vec<island.view.MdSource>, label: str, url: 
     }
 }
 
-/// Converts inline Markdown tokens into clean display text and collects safe http(s) sources.
-priv fn flatten_inline(bytes: [u8], mut inlines: md.Inlines, mut sources: Vec<island.view.MdSource>) -> str {
+/// Converts inline Markdown tokens into clean display text, noting where it is bold or code,
+/// and collects safe http(s) sources.
+priv fn flatten_inline(bytes: [u8], mut inlines: md.Inlines, mut sources: Vec<island.view.MdSource>, mut marks: Vec<TextMark>) -> str {
     let out = std.bytes.Bytes.new()
+    let strong: u64 = 0
+    let strong_at: u64 = 0
     inlines.parse(bytes, |tok| {
         match tok {
             .Text { text } => out.push_bytes(text)
-            .Code { text } => out.push_bytes(text)
+            .Code { text } => {
+                let start = out.len()
+                out.push_bytes(text)
+                marks.push(TextMark { start, end: out.len(), code: true })
+            }
+            .Open { tag } => {
+                if tag is .Strong {
+                    if strong == 0 { strong_at = out.len() }
+                    strong += 1
+                }
+            }
+            .Close { tag } => {
+                if tag is .Strong && strong > 0 {
+                    strong -= 1
+                    if strong == 0 { marks.push(TextMark { start: strong_at, end: out.len(), code: false }) }
+                }
+            }
             .Autolink { kind, text, safe } => {
                 out.push_bytes(text)
                 if safe {
@@ -114,11 +133,13 @@ priv fn parse_md_nodes(src: str) -> (Vec<island.view.MdNode>, Vec<island.view.Md
                     item_first_para = false
                 }
                 .Heading { level, text } => {
-                    let clean = flatten_inline(text.slice(batch.text), mut inlines, mut sources)
+                    let marks: Vec<TextMark> = []
+                    let clean = flatten_inline(text.slice(batch.text), mut inlines, mut sources, mut marks)
                     nodes.push(.Heading { level, text: clean })
                 }
                 .Para { text, .. } => {
-                    let clean = flatten_inline(text.slice(batch.text), mut inlines, mut sources)
+                    let marks: Vec<TextMark> = []
+                    let clean = flatten_inline(text.slice(batch.text), mut inlines, mut sources, mut marks)
                     let bullet = if item_first_para {
                         item_first_para = false
                         active_bullet.clone()
@@ -131,6 +152,7 @@ priv fn parse_md_nodes(src: str) -> (Vec<island.view.MdNode>, Vec<island.view.Md
                         depth: list_depth
                         quoted: quote_depth > 0
                         tight: md.is_tight_para(batch.events, i)
+                        marks
                     })
                 }
                 .Code { info, text } => {
@@ -143,15 +165,17 @@ priv fn parse_md_nodes(src: str) -> (Vec<island.view.MdNode>, Vec<island.view.Md
                 .Raw { text } => {
                     let raw = std.text.from_utf8_lossy(text.slice(batch.text)).trim().clone()
                     if !raw.is_empty() {
-                        nodes.push(.Text { text: raw, bullet: "", depth: list_depth, quoted: quote_depth > 0, tight: false })
+                        nodes.push(.Text { text: raw, bullet: "", depth: list_depth, quoted: quote_depth > 0, tight: false, marks: [] })
                     }
                 }
                 .Table { text, layout } => {
                     let tbl = text.slice(batch.text)
                     let head: Vec<str> = []
+                    // Cells keep plain text.
+                    let unmarked: Vec<TextMark> = []
                     for c in layout.start..layout.end {
                         let cell = batch.columns[c].cell.slice(tbl)
-                        head.push(flatten_inline(cell, mut inlines, mut sources))
+                        head.push(flatten_inline(cell, mut inlines, mut sources, mut unmarked))
                     }
                     let rows: Vec<Vec<str>> = []
                     let at: u64 = layout.body
@@ -163,7 +187,7 @@ priv fn parse_md_nodes(src: str) -> (Vec<island.view.MdNode>, Vec<island.view.Md
                         // A row has exactly the header's columns, short ones filled out.
                         let line: Vec<str> = []
                         for k in 0u64..head.len() {
-                            line.push(if k < cells.len() { flatten_inline(cells[k].slice(row), mut inlines, mut sources) } else { "" })
+                            line.push(if k < cells.len() { flatten_inline(cells[k].slice(row), mut inlines, mut sources, mut unmarked) } else { "" })
                         }
                         rows.push(line)
                         at = if nl < tbl.len { nl + 1u64 } else { tbl.len }
@@ -207,7 +231,7 @@ priv fn markdown_message(s: island.State, assets: island.Assets, mut v: ui.View<
             }
         }
     }
-    v.on_input { move _ => .Pass }
+    v.on_input_masked(ui.InputMask.pointer(), { move _ => .Pass })
 }
 
 priv fn render_md_node(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64, move node: island.view.MdNode) {
@@ -217,14 +241,14 @@ priv fn render_md_node(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64
             let st = type_style(mut v, size, ui.FACE_SEMIBOLD, island.BRIGHT)
             v.text("md-${i}", text, st)
         }
-        .Text { text, bullet, depth, quoted, .. } => {
+        .Text { text, bullet, depth, quoted, marks, .. } => {
             let indent: f32 = if depth > 1 { (depth - 1).to_f32() * 14.0 } else { 0.0 }
-            let body_st = type_style(mut v, 13.0, ui.FACE_REGULAR, if quoted { island.SECONDARY } else { 0xe4 })
+            let shade: u8 = if quoted { island.SECONDARY } else { 0xe4 }
             if quoted {
                 let bar = v.style(ui.Style { bg: .Some(island.gray(0x4a)), radius: 2.0 })
                 v.row("md-${i}", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets { left: indent, top: 1.0, right: 0.0, bottom: 1.0 } }) { mut v =>
                     v.rect("qbar", ui.Box { w: .Fixed { pt: 2.5 }, h: .Fill, style: bar })
-                    v.text("t", text, body_st)
+                    prose(mut v, "t", text, marks, shade, REPLY_W - indent - 11.0)
                 }
             } else if !bullet.is_empty() {
                 let b_st = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.SECONDARY)
@@ -234,12 +258,12 @@ priv fn render_md_node(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64
                         v.text("b", bullet, b_st)
                     }
                     v.col("t-box", ui.Box { w: .Fill }) { mut v =>
-                        v.text("t", text, body_st)
+                        prose(mut v, "t", text, marks, shade, REPLY_W - indent - bw - 6.0)
                     }
                 }
             } else {
                 v.col("md-${i}", ui.Box { w: .Fill, pad: ui.Insets { left: indent, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                    v.text("t", text, body_st)
+                    prose(mut v, "t", text, marks, shade, REPLY_W - indent)
                 }
             }
         }
@@ -262,16 +286,99 @@ priv fn render_md_node(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64
                     let cp = island.view.Button { side: 18.0, glyph: 11.0, ink: island.ICON_DIM }
                     hover_icon_button(mut v, assets, "copy", "Copy code", .Copy, cp, hovered, .AgentCopyCode(text.clone()))
                 }
-                let code_st = type_style(mut v, 11.5, ui.FACE_MONO, 0xe8)
-                v.text("body", text, code_st)
+                code_lines(mut v, lang, text)
             }
-            v.on_input { move _ => .Pass }
+            v.on_input_masked(ui.InputMask.pointer(), { move _ => .Pass })
         }
         .Rule => {
             let line = v.style(ui.Style { bg: .Some(island.gray(0x2c)) })
             v.rect("md-${i}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
         }
         .Table { head, rows } => markdown_table(mut v, i, head, rows)
+    }
+}
+
+/// A code block's lines that get colors; the rest of a longer block is plain.
+priv const COLOR_LINES: u64 = 200
+priv const CODE_LINE_H: f32 = 15.0
+
+priv fn tone_color(tone: syntax.Tone) -> island.core.Rgb {
+    match tone {
+        .Keyword => island.core.Rgb { r: 204, g: 146, b: 228 }
+        .StringLit => island.core.Rgb { r: 158, g: 206, b: 138 }
+        .Comment => island.core.Rgb { r: 124, g: 134, b: 150 }
+        .Number | .Constant => island.core.Rgb { r: 240, g: 170, b: 110 }
+        .Type => island.core.Rgb { r: 96, g: 200, b: 190 }
+        .Function => island.core.Rgb { r: 118, g: 178, b: 255 }
+        .Property | .Parameter => island.core.Rgb { r: 156, g: 214, b: 246 }
+        .Operator | .Punctuation => island.core.Rgb { r: 170, g: 176, b: 188 }
+        .Addition => island.core.Rgb { r: 110, g: 214, b: 140 }
+        .Deletion => island.core.Rgb { r: 240, g: 130, b: 130 }
+        .Info => island.core.Rgb { r: 100, g: 160, b: 220 }
+        .Plain | .Space | .Variable => island.core.Rgb { r: 232, g: 232, b: 232 }
+    }
+}
+
+/// A code block's lines, each part in its color, wrapped at the card's width.
+priv fn code_lines(mut v: ui.View<island.Msg>, lang: str, text: str) {
+    let font = ui.Font.sized(11.5, ui.FACE_MONO)
+    let cell = v.measure_text("0000000000", font) / 10.0
+    // The card's width less its insets and border.
+    let cols: u64 = if cell > 0.0 { std.num.max(((REPLY_W - 20.0) / cell).to_u64(), 16) } else { 48 }
+    let unified = text.replace("\t", "    ")
+    let lexer = syntax.start(if lang.is_empty() { "generic" } else { lang })
+    v.col("body", ui.Box { w: .Fill }) { mut v =>
+        let spans: Vec<syntax.Span> = []
+        let line_no: u64 = 0
+        let row: u64 = 0
+        let at: u64 = 0
+        for line in unified.split("\n") {
+            if line_no == COLOR_LINES {
+                let plain = v.style(ui.Style { font, color: .Some(island.gray(0xe8)) })
+                v.text("rest", unified[at..unified.len()], plain)
+                break
+            }
+            line_no += 1
+            at += line.len() + 1
+            spans.clear()
+            syntax.lex_line(mut lexer, line, mut spans)
+            let breaks = island.core.code_breaks(line, cols)
+            let start: u64 = 0
+            for b in 0..breaks.len() + 1 {
+                let end = if b < breaks.len() { breaks[b] } else { line.len() }
+                code_row(mut v, row, line, spans, start, end, font)
+                row += 1
+                start = end
+            }
+        }
+    }
+}
+
+/// The bytes `start..end` of a line, one text per run of a color.
+priv fn code_row(mut v: ui.View<island.Msg>, key: u64, line: str, spans: [syntax.Span], start: u64, end: u64, font: ui.Font) {
+    v.row("l-${key}", ui.Box { w: .Fill, h: .Fixed { pt: CODE_LINE_H }, align: .Center }) { mut v =>
+        let from = start
+        let color = tone_color(.Plain)
+        let part: u64 = 0
+        for i in 0..spans.len {
+            let span = spans[i]
+            if span.end <= start || span.start >= end || span.tone == .Space { continue }
+            let next = tone_color(span.tone)
+            if next != color {
+                let to = std.num.max(span.start, start)
+                if to > from {
+                    let st = v.style(ui.Style { font, color: .Some(island.rgb(color)) })
+                    v.text("p-${part}", line[from..to], st)
+                    part += 1
+                    from = to
+                }
+                color = next
+            }
+        }
+        if end > from {
+            let st = v.style(ui.Style { font, color: .Some(island.rgb(color)) })
+            v.text("p-${part}", line[from..end], st)
+        }
     }
 }
 

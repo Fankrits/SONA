@@ -1,0 +1,164 @@
+/// Paragraphs with bold and inline code. The toolkit's text has one style per node, so a styled
+/// paragraph is broken into words here, measured, and laid out row by row.
+namespace island.view
+
+/// A bold or code stretch of a paragraph, by byte offsets.
+@derive(Copy)
+priv struct TextMark {
+    start: u64
+    end: u64
+    code: bool
+}
+
+priv const PLAIN: u8 = 0
+priv const BOLD: u8 = 1
+priv const CODE: u8 = 2
+/// The inset of a code pill at each side.
+priv const CODE_PAD: f32 = 3.0
+
+/// A word, or part of one, in one style.
+priv struct Piece {
+    text: str
+    style: u8
+    width: f32
+    /// Part of the same word as the piece before, so a row cannot break between them.
+    glued: bool
+}
+
+priv fn face_of(style: u8) -> ui.Font {
+    if style == BOLD {
+        ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+    } else if style == CODE {
+        ui.Font.sized(12.0, ui.FACE_MONO)
+    } else {
+        ui.Font.sized(13.0, ui.FACE_REGULAR)
+    }
+}
+
+/// The style at byte `at`, and where before `end` it changes.
+priv fn style_at(marks: [TextMark], at: u64, end: u64) -> (u8, u64) {
+    let style = PLAIN
+    let next = end
+    for i in 0..marks.len {
+        let mark = marks[i]
+        if mark.start <= at && at < mark.end {
+            if mark.code { style = CODE } else if style != CODE { style = BOLD }
+            next = std.num.min(next, mark.end)
+        } else if mark.start > at {
+            next = std.num.min(next, mark.start)
+        }
+    }
+    (style, next)
+}
+
+/// The words of `text[start..end]` as measured pieces, one too wide for a row cut into parts.
+priv fn pieces(mut v: ui.View<island.Msg>, text: str, start: u64, end: u64, marks: [TextMark], width: f32) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let at = start
+    for word in island.core.wrap_words(text[start..end]) {
+        let stop = at + word.len()
+        let glued = false
+        while at < stop {
+            let (style, next) = style_at(marks, at, stop)
+            let part = text[at..next]
+            let pad = if style == CODE { 2.0 * CODE_PAD } else { 0.0 }
+            let wide = v.measure_text(part, face_of(style)) + pad
+            if wide <= width {
+                out.push(Piece { text: part.clone(), style, width: wide, glued })
+            } else {
+                let chars = island.core.char_count(part)
+                let per = std.num.max((chars.to_f32() * (width - pad) / wide).to_u64(), 2) - 1
+                let chunk = ""
+                let count: u64 = 0
+                for c in part.chars() {
+                    chunk.push_char(c)
+                    count += 1
+                    if count == per {
+                        out.push(Piece { text: chunk.clone(), style, width, glued: false })
+                        chunk = ""
+                        count = 0
+                    }
+                }
+                if !chunk.is_empty() {
+                    let rest = v.measure_text(chunk, face_of(style)) + pad
+                    out.push(Piece { text: chunk, style, width: rest, glued: false })
+                }
+            }
+            glued = true
+            at = next
+        }
+    }
+    out
+}
+
+/// One row of pieces, neighbors in a style drawn as one.
+priv fn prose_row(mut v: ui.View<island.Msg>, key: u64, row: [Piece], shade: u8) {
+    v.row("row-${key}", ui.Box { w: .Fill, align: .Baseline }) { mut v =>
+        let plain = v.style(ui.Style { font: face_of(PLAIN), color: .Some(island.gray(shade)) })
+        let bold = v.style(ui.Style { font: face_of(BOLD), color: .Some(island.gray(island.BRIGHT)) })
+        let code = v.style(ui.Style { font: face_of(CODE), color: .Some(island.gray(0xec)) })
+        let pill = v.style(ui.Style { bg: .Some(island.gray(0x22)), radius: 4.0, pad: ui.Insets.xy(CODE_PAD, 0.0) })
+        let i: u64 = 0
+        while i < row.len {
+            let style = row[i].style
+            let run = ""
+            let first = i
+            while i < row.len && row[i].style == style {
+                run.push(row[i].text)
+                i += 1
+            }
+            if style == CODE {
+                v.row("code-${first}", ui.Box { w: .Hug, style: pill }) { mut v => v.text("t", run, code) }
+            } else {
+                v.text("run-${first}", run, if style == BOLD { bold } else { plain })
+            }
+        }
+    }
+}
+
+/// A paragraph `width` wide, in `shade`, with its bold and code stretches.
+priv fn prose(mut v: ui.View<island.Msg>, key: str, text: str, marks: [TextMark], shade: u8, width: f32) {
+    if marks.len == 0 {
+        let st = type_style(mut v, 13.0, ui.FACE_REGULAR, shade)
+        v.text(key, text, st)
+        return
+    }
+    v.col(key, ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+        let rows: u64 = 0
+        let at: u64 = 0
+        for line in text.split("\n") {
+            let end = at + line.len()
+            let words = pieces(mut v, text, at, end, marks, width)
+            let row: Vec<Piece> = []
+            let used: f32 = 0.0
+            let i: u64 = 0
+            while i < words.len() {
+                // A word is its first piece and the ones glued to it.
+                let last = i + 1
+                let wide = words[i].width
+                while last < words.len() && words[last].glued {
+                    wide += words[last].width
+                    last += 1
+                }
+                if !row.is_empty() && used + wide > width {
+                    prose_row(mut v, rows, row, shade)
+                    rows += 1
+                    row = []
+                    used = 0.0
+                }
+                for k in i..last {
+                    row.push(Piece { text: words[k].text.clone(), style: words[k].style, width: words[k].width, glued: words[k].glued })
+                }
+                used += wide
+                i = last
+            }
+            if row.is_empty() {
+                v.col("row-${rows}", ui.Box { w: .Fill, h: .Fixed { pt: 8.0 } }) { mut _v => }
+            } else {
+                prose_row(mut v, rows, row, shade)
+            }
+            rows += 1
+            at = end + 1
+        }
+    }
+}

@@ -389,7 +389,8 @@ priv fn agent_page(s: island.State, assets: island.Assets, mut v: ui.View<island
     group(mut v, "history") { mut v =>
         option(mut v, "keep", "Keep chat history after a restart", s.settings.agent_keep_history, .AgentKeepHistory)
         line(mut v, "clear-row", "${s.agent_history.len()} saved conversations") { mut v =>
-            button(mut v, "clear", "Clear history", .Secondary, .AgentClearHistory)
+            let armed = s.agent_clear_armed
+            button(mut v, "clear", if armed { "Click again to clear" } else { "Clear history" }, if armed { .Danger } else { .Secondary }, .AgentClearHistory)
         }
     }
     note(mut v, "hint", "Uses ACP over stdio. Prefix Search with '? ' or press ⌘Enter to start a new chat immediately.")

@@ -102,11 +102,27 @@ pub enum Msg {
     SetAgentApproval(island.core.AgentApproval)
     AgentEdit { change: ui.FieldChange }
     AgentClear
+    /// A key that works across the message's lines.
+    AgentLine(island.LineKey)
+    /// Edit this line of the message.
+    AgentGotoLine(u64)
+    /// The clipboard's text, which may be many lines, into the message.
+    AgentPaste
+    /// Moves the highlight in the menu of `/` commands.
+    AgentMenuMove(bool)
+    AgentPickCommand(u64)
+    AgentCloseMenu
+    AgentSetMode(str)
+    AgentCycleMode
+    AgentToggleModeMenu
+    /// Asks again after an error.
+    AgentRetry
     AttachFile(str)
     AttachRemove(u64)
     RevealFile(str)
     AgentSend
-    AgentSendPrompt(str)
+    /// Puts a suggestion in the composer, to be changed or sent.
+    AgentFillPrompt(str)
     AgentNewChat
     AgentCancel
     AgentCopyLast
@@ -116,10 +132,17 @@ pub enum Msg {
     AgentTogglePlan
     AgentToggleContext
     AgentShowEarlier
+    /// The wheel over the messages: down is positive, towards the newest.
+    AgentScroll(f32)
+    AgentJumpToLatest
     AgentRestoreCheckpoint(u64)
     AgentToggleHistory
     AgentSelectHistory(u64)
+    AgentDeleteHistory(u64)
     AgentClearHistory
+    /// The search box of the chat history and of the model list.
+    FilterEdit { change: ui.FieldChange }
+    FilterClear
     AgentPermission { request_id: str, option_id: str }
     AgentOpenAuth(str)
     StartAgentFromSearch
@@ -151,6 +174,28 @@ pub enum Msg {
     Quit
 }
 
+/// Keys the one-line field cannot handle alone in a message of several lines.
+@derive(Copy, Eq, Show)
+pub enum LineKey {
+    /// A new line at the caret.
+    Break
+    JoinAbove
+    JoinBelow
+    Up
+    Down
+    /// Left at the start of a line, to the end of the one above.
+    Prev
+    /// Right at the end of a line, to the start of the one below.
+    Next
+}
+
+/// A selection in the composer's line: where it began, and the caret.
+@derive(Copy, Eq, Show)
+pub struct Caret {
+    pub anchor: u64 = 0
+    pub caret: u64 = 0
+}
+
 /// Work only the system can do, queued by `update` for the event loop.
 @derive(Eq, Show)
 pub enum Action {
@@ -177,6 +222,7 @@ pub enum AgentCmd {
     Prompt { text: str, files: Vec<str> }
     NewSession
     SetModel(str)
+    SetMode(str)
     Cancel
     Permission { request_id: str, option_id: str }
 }
@@ -187,8 +233,15 @@ pub struct PendingPermission {
     pub request_id: str
     pub title: str
     pub kind: str
+    /// The change it asks to make, to read before answering. Empty when it makes none.
+    pub diff: str = ""
     pub options: Vec<island.core.PermissionOpt>
 }
+
+/// The change an announced tool call makes, kept until it is asked about.
+pub struct ToolDiff { pub id: str, pub diff: str }
+
+priv const KEPT_DIFFS: u64 = 16
 
 /// The reading `update` needs from the machine's clock.
 @derive(Copy)
@@ -245,7 +298,21 @@ pub struct State {
     /// Last query sent to the background file search.
     pub search_last_query: str = ""
     /// Active ACP agent chat state.
+    /// The message's caret line; its other lines are in `agent_draft`.
     pub agent_field: ui.TextField = ui.TextField {}
+    pub agent_draft: island.core.Draft = island.core.Draft {}
+    /// Where the composer's caret is. Arrows and clicks move it inside the toolkit without a
+    /// message, so the event loop reads it back with `read_caret`.
+    pub agent_caret: island.Caret = island.Caret {}
+    /// How far up from the newest message the list is scrolled; at 0 it follows the reply.
+    pub agent_scrolled: f32 = 0.0
+    /// The message list's height and its messages', as last drawn.
+    pub agent_view_h: f32 = 0.0
+    pub agent_content_h: f32 = 0.0
+    /// Something was opened or closed by hand, so what is above it should stay put.
+    pub agent_hold: bool = false
+    /// ⌘V asked for the clipboard, which only the event loop can read.
+    pub agent_paste: bool = false
     pub agent_attachments: Vec<str> = []
     pub focus_agent: bool = false
     /// When to stop asking for that focus; 0 before the first request.
@@ -254,8 +321,19 @@ pub struct State {
     pub agent_current: island.core.Conversation = island.core.Conversation {}
     pub agent_history: Vec<island.core.Conversation> = []
     pub agent_history_open: bool = false
+    pub filter_field: ui.TextField = ui.TextField {}
+    /// Clear history was pressed once, and waits for the second press.
+    pub agent_clear_armed: bool = false
     pub agent_model_picker_open: bool = false
     pub agent_models: Vec<island.core.AcpModel> = []
+    /// The agent's `/` commands, the ways it can work and the one it is in.
+    pub agent_commands: Vec<island.core.AgentCommand> = []
+    pub agent_modes: Vec<island.core.AgentMode> = []
+    pub agent_mode: str = ""
+    /// The list of ways to work is open.
+    pub agent_mode_menu: bool = false
+    pub agent_menu_pick: u64 = 0
+    pub agent_menu_closed: bool = false
     pub agent_available: Vec<island.core.AgentPreset> = []
     pub agent_busy: bool = false
     pub agent_ready: bool = false
@@ -270,12 +348,14 @@ pub struct State {
     pub agent_name: str = ""
     pub agent_status: str = ""
     pub agent_error: str = ""
+    /// The error cut a reply short, so retrying asks the message again.
+    pub agent_broke_turn: bool = false
     pub agent_auth_url: str = ""
     pub agent_thought: str = ""
     pub agent_thought_start_ns: u64 = 0
     pub agent_open_thoughts: Vec<u64> = []
     pub agent_open_panels: Vec<str> = []
-    pub agent_plan_open: bool = true
+    pub agent_plan_open: bool = false
     pub agent_ctx_open: bool = false
     pub agent_ctx_used: u64 = 0
     pub agent_ctx_size: u64 = 0
@@ -284,6 +364,8 @@ pub struct State {
     pub agent_permission_queue: Vec<island.PendingPermission> = []
     /// Files of the latest edit the agent announced, to show what an approval is about.
     pub agent_edit_files: Vec<str> = []
+    /// Changes of the latest edits, for an approval that names only its tool call.
+    pub agent_diffs: Vec<island.ToolDiff> = []
     /// Whether the turns before the current one are listed too.
     pub agent_show_earlier: bool = false
     pub agent_outbox: Vec<island.AgentCmd> = []
@@ -610,6 +692,8 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         }
         .AgentToggleModelPicker => {
             s.agent_model_picker_open = !s.agent_model_picker_open
+            s.agent_mode_menu = false
+            s.filter_field.set("")
             if s.agent_model_picker_open {
                 s.agent_history_open = false
                 if s.agent_models.is_empty() {
@@ -622,9 +706,46 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .SetAgentSendSource(source) => s.settings.agent_send_source = source
         .SetAgentApproval(approval) => s.settings.agent_approval = approval
         .AgentEdit { change } => {
+            let before = s.agent_field.value.clone()
             let _ = s.agent_field.apply_change(change)
+            island.keep_caret(mut s)
+            if before != s.agent_field.value { island.reopen_menu(mut s) }
         }
-        .AgentClear => s.agent_field.set("")
+        .AgentMenuMove(down) => {
+            let hits = island.slash_menu(s).len()
+            if hits > 0 {
+                let at = std.num.min(s.agent_menu_pick, hits - 1)
+                s.agent_menu_pick = if down { (at + 1) % hits } else { (at + hits - 1) % hits }
+            }
+        }
+        .AgentPickCommand(index) => {
+            if index < s.agent_commands.len() {
+                island.set_draft(mut s, "/${s.agent_commands[index].name} ")
+                s.focus_agent = true
+            }
+        }
+        .AgentCloseMenu => s.agent_menu_closed = true
+        .AgentRetry => island.retry_agent(mut s)
+        .AgentSetMode(mode) => {
+            s.agent_mode_menu = false
+            island.set_mode(mut s, mode)
+        }
+        .AgentToggleModeMenu => s.agent_mode_menu = !s.agent_mode_menu
+        .AgentCycleMode => {
+            if island.core.next_mode(s.agent_modes, s.agent_mode) is .Some(mode) { island.set_mode(mut s, mode) }
+        }
+        .AgentClear => island.set_draft(mut s, "")
+        .AgentLine(key) => island.line_key(mut s, key)
+        .AgentGotoLine(index) => {
+            island.place_caret(mut s)
+            let value = s.agent_field.value.clone()
+            let caret = s.agent_field.selection.caret
+            let line = island.core.draft_goto(mut s.agent_draft, value, caret, index)
+            island.put_line(mut s, line)
+            // The click gave focus to the line; the field takes it back.
+            s.focus_agent = true
+        }
+        .AgentPaste => s.agent_paste = true
         .AttachFile(path) => {
             s.attach([path.clone()])
             if s.shown_tab() == .Some(.Search) {
@@ -645,18 +766,15 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .AgentSend => {
             // One turn at a time: what is typed and attached stays until the reply is done.
             if s.agent_busy { return }
-            let prompt = s.agent_field.value.trim().clone()
+            let prompt = island.core.draft_text(s.agent_draft, s.agent_field.value).trim().clone()
             if !prompt.is_empty() || !s.agent_attachments.is_empty() {
-                s.agent_field.set("")
+                island.set_draft(mut s, "")
                 island.send_agent_prompt(mut s, prompt, false)
             }
         }
-        .AgentSendPrompt(text) => {
-            let prompt = text.trim().clone()
-            if !prompt.is_empty() {
-                s.agent_field.set("")
-                island.send_agent_prompt(mut s, prompt, false)
-            }
+        .AgentFillPrompt(text) => {
+            island.set_draft(mut s, text)
+            s.focus_agent = true
         }
         .AgentNewChat => island.start_new_agent_chat(mut s)
         .AgentCancel => {
@@ -673,6 +791,7 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             if !code.is_empty() { s.actions.push(.CopyText(code.clone())) }
         }
         .AgentToggleThought(index) => {
+            s.agent_hold = true
             if s.agent_open_thoughts.contains(index) {
                 let next: Vec<u64> = []
                 for i in 0..s.agent_open_thoughts.len() {
@@ -684,6 +803,7 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             }
         }
         .AgentTogglePanel(key) => {
+            s.agent_hold = true
             let found = false
             let next: Vec<str> = []
             for i in 0..s.agent_open_panels.len() {
@@ -698,21 +818,50 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         }
         .AgentTogglePlan => s.agent_plan_open = !s.agent_plan_open
         .AgentToggleContext => s.agent_ctx_open = !s.agent_ctx_open
-        .AgentShowEarlier => s.agent_show_earlier = true
+        // To the top, where the earlier ones now are; the next measure brings it in range.
+        .AgentShowEarlier => {
+            s.agent_show_earlier = true
+            s.agent_scrolled = 1.0e9
+        }
+        .AgentScroll(dy) => {
+            let most = std.f32.max(s.agent_content_h - s.agent_view_h, 0.0)
+            s.agent_scrolled = std.f32.min(std.f32.max(s.agent_scrolled - dy, 0.0), most)
+        }
+        .AgentJumpToLatest => s.agent_scrolled = 0.0
         .AgentRestoreCheckpoint(index) => island.restore_agent_checkpoint(mut s, index)
-        .AgentToggleHistory => s.agent_history_open = !s.agent_history_open
+        .AgentToggleHistory => {
+            s.agent_history_open = !s.agent_history_open
+            s.agent_mode_menu = false
+            s.filter_field.set("")
+            s.agent_clear_armed = false
+        }
+        .FilterEdit { change } => {
+            let _ = s.filter_field.apply_change(change)
+        }
+        .FilterClear => s.filter_field.set("")
+        .AgentDeleteHistory(index) => island.delete_history(mut s, index)
         .AgentSelectHistory(index) => {
             if index < s.agent_history.len() {
+                // Read before archiving, which moves the chat on screen to the front.
+                let chosen = s.agent_history[index].clone()
+                if chosen.id == s.agent_current.id && !chosen.id.is_empty() {
+                    s.agent_history_open = false
+                    s.focus_agent = true
+                    return
+                }
                 island.archive_current_chat(mut s)
                 island.abandon_turn(mut s)
+                // Started now, so its commands and modes are there before the first message.
+                s.agent_outbox.push(.NewSession)
                 s.agent_show_earlier = false
-                s.agent_current = s.agent_history[index].clone()
+                island.follow_messages(mut s)
+                s.agent_current = chosen
                 s.agent_needs_memory = !s.agent_current.messages.is_empty()
                 s.agent_history_open = false
                 s.agent_open_thoughts = []
                 s.agent_open_panels = []
                 s.agent_thought_start_ns = 0
-                s.agent_plan_open = true
+                s.agent_plan_open = false
                 s.agent_ctx_open = false
                 s.agent_error = ""
                 s.agent_auth_url = ""
@@ -720,8 +869,14 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             }
         }
         .AgentClearHistory => {
-            s.agent_history = []
-            s.agent_history_open = false
+            // Every chat goes at once, so it takes a second press.
+            if !s.agent_clear_armed {
+                s.agent_clear_armed = true
+            } else {
+                s.agent_clear_armed = false
+                s.agent_history = []
+                s.agent_history_open = false
+            }
         }
         .AgentPermission { request_id, option_id } => {
             s.agent_permission = .None
@@ -916,11 +1071,23 @@ pub fn archive_current_chat(mut s: island.State) {
     s.agent_history = kept
 }
 
+/// Forgets one saved chat. Deleting the one on screen leaves a new chat, or it would be saved again.
+pub fn delete_history(mut s: island.State, index: u64) {
+    if index >= s.agent_history.len() { return }
+    let gone = s.agent_history.remove(index) ?? island.core.Conversation {}
+    if gone.id != s.agent_current.id || gone.id.is_empty() { return }
+    let open = s.agent_history_open
+    s.agent_current = island.core.Conversation {}
+    island.start_new_agent_chat(mut s)
+    s.agent_history_open = open
+}
+
 /// Rewinds the current conversation to before the message at `index`, restoring a user prompt
 /// into the composer so the user can edit and re-send from that checkpoint.
 pub fn restore_agent_checkpoint(mut s: island.State, index: u64) {
     if index >= s.agent_current.messages.len() { return }
     island.abandon_turn(mut s)
+    s.agent_outbox.push(.NewSession)
     let target = s.agent_current.messages[index].clone()
     let kept: Vec<island.core.ChatMessage> = []
     for i in 0..index {
@@ -934,11 +1101,12 @@ pub fn restore_agent_checkpoint(mut s: island.State, index: u64) {
     s.agent_thought = ""
     s.agent_thought_start_ns = 0
     s.agent_show_earlier = false
+    island.follow_messages(mut s)
     s.agent_error = ""
     s.agent_auth_url = ""
     if target.role == .User {
         if !target.text.is_empty() || !target.files.is_empty() {
-            s.agent_field.set(target.text)
+            island.set_draft(mut s, target.text)
         }
         s.agent_attachments.clear()
         s.attach(target.files)
@@ -946,18 +1114,168 @@ pub fn restore_agent_checkpoint(mut s: island.State, index: u64) {
     s.focus_agent = true
 }
 
+/// The index of the newest prompt, where the current turn begins.
+pub fn current_turn(conv: island.core.Conversation) -> u64 {
+    let i = conv.messages.len()
+    while i > 0 {
+        i -= 1
+        if conv.messages[i].role == .User { return i }
+    }
+    0
+}
+
+/// The id of the Agent tab's message list.
+pub fn messages_id() -> ui.Id {
+    ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("agent-tab").child("stage").child("main-layer").child("body-card").child("messages-area").child("messages")
+}
+
+/// Takes the heights the messages were drawn at. True when they must be drawn again.
+pub fn read_extent(mut s: island.State, scene: ui.Scene<island.Msg>) -> bool {
+    let list = island.messages_id()
+    let .Some(view) = scene.rect_of(list) else { return false }
+    let .Some(first) = scene.rect_of(list.child("begin")) else { return false }
+    let .Some(end) = scene.rect_of(list.child("end")) else { return false }
+    island.measured_messages(mut s, end.y - first.y, view.h)
+}
+
+/// Keeps the reply in view as it grows, and what is being read in place when scrolled up.
+pub fn measured_messages(mut s: island.State, content: f32, view: f32) -> bool {
+    let grew = content - s.agent_content_h
+    let was = s.agent_scrolled
+    let was_long = s.agent_content_h > s.agent_view_h + 0.5
+    let view_changed = std.f32.abs(view - s.agent_view_h) > 0.5
+    if s.agent_content_h > 0.0 && (s.agent_scrolled > 0.0 || s.agent_hold) { s.agent_scrolled += grew }
+    s.agent_hold = false
+    s.agent_scrolled = std.f32.min(std.f32.max(s.agent_scrolled, 0.0), std.f32.max(content - view, 0.0))
+    s.agent_content_h = content
+    s.agent_view_h = view
+    let long = content > view + 0.5
+    std.f32.abs(s.agent_scrolled - was) > 0.5 || long != was_long || (long && view_changed)
+}
+
+/// Starts the message list afresh at its end, as for another conversation.
+priv fn follow_messages(mut s: island.State) {
+    s.agent_scrolled = 0.0
+    s.agent_content_h = 0.0
+}
+
+/// Puts `text` in the composer, with the caret at its end.
+pub fn set_draft(mut s: island.State, text: str) {
+    let line = island.core.draft_set(mut s.agent_draft, text)
+    island.put_line(mut s, line)
+}
+
+/// True when there is nothing written.
+pub fn draft_is_empty(s: island.State) -> bool {
+    island.core.draft_rows(s.agent_draft) == 1 && s.agent_field.value.is_empty()
+}
+
+/// Pastes clipboard `text`, which may be many lines, over the field's selection.
+pub fn paste_draft(mut s: island.State, text: str) {
+    let trimmed = text.clone()
+    while trimmed.ends_with("\n") || trimmed.ends_with("\r") { trimmed = trimmed[0..trimmed.len() - 1].clone() }
+    island.place_caret(mut s)
+    if !trimmed.contains("\n") && !trimmed.contains("\r") {
+        // One line is the field's own paste, which it can undo.
+        let _ = s.agent_field.paste(trimmed)
+        island.keep_caret(mut s)
+        island.reopen_menu(mut s)
+        return
+    }
+    let value = s.agent_field.value.clone()
+    let selection = s.agent_field.selection
+    let line = island.core.draft_insert(mut s.agent_draft, value, selection.start(), selection.end(), trimmed)
+    island.put_line(mut s, line)
+}
+
+/// Notes where the toolkit has the composer's caret.
+pub fn read_caret(mut s: island.State, scene: ui.Scene<island.Msg>) {
+    let id = island.agent_input_id()
+    // Until the toolkit has drawn the field's latest text, its caret belongs to the old one.
+    let current = if scene.eph.declared_selection is .Some(seen) { seen.text_rev == s.agent_field.rev } else { false }
+    if !current { return }
+    if scene.eph.selection is .Some(range) && range.field == id {
+        s.agent_caret = island.Caret { anchor: range.anchor.to_u64(), caret: range.head.to_u64() }
+    } else if scene.eph.caret is .Some(caret) && caret.field == id {
+        s.agent_caret = island.Caret { anchor: caret.at.to_u64(), caret: caret.at.to_u64() }
+    }
+}
+
+/// Takes the caret from the field, after the field has changed.
+priv fn keep_caret(mut s: island.State) {
+    s.agent_caret = island.Caret { anchor: s.agent_field.selection.anchor, caret: s.agent_field.selection.caret }
+}
+
+/// Gives the field the caret the toolkit last had, snapped into its text.
+priv fn place_caret(mut s: island.State) {
+    let end = s.agent_field.value.len()
+    s.agent_field.select(std.num.min(s.agent_caret.anchor, end), std.num.min(s.agent_caret.caret, end))
+}
+
+priv fn put_line(mut s: island.State, line: island.core.DraftLine) {
+    s.agent_field.set(line.text)
+    s.agent_field.select(line.caret, line.caret)
+    island.keep_caret(mut s)
+    island.reopen_menu(mut s)
+}
+
+/// The menu of `/` commands starts over whenever the message changes.
+priv fn reopen_menu(mut s: island.State) {
+    s.agent_menu_pick = 0
+    s.agent_menu_closed = false
+    s.agent_mode_menu = false
+}
+
+/// The commands the message being started could mean, as indexes into `agent_commands`.
+pub fn slash_menu(s: island.State) -> Vec<u64> {
+    if s.agent_menu_closed || s.agent_mode_menu || island.core.draft_rows(s.agent_draft) != 1 { return [] }
+    island.core.command_matches(s.agent_commands, s.agent_field.value)
+}
+
+/// The id of the mode being used, or of the one asked for.
+pub fn set_mode(mut s: island.State, mode: str) {
+    if mode == s.agent_mode { return }
+    s.agent_mode = mode.clone()
+    s.agent_outbox.push(.SetMode(mode.clone()))
+}
+
+priv fn line_key(mut s: island.State, key: island.LineKey) {
+    island.place_caret(mut s)
+    let value = s.agent_field.value.clone()
+    let selection = s.agent_field.selection
+    let caret = selection.caret
+    let here = s.agent_draft.above.len()
+    let next: Option<island.core.DraftLine> = match key {
+        .Break => .Some(island.core.draft_insert(mut s.agent_draft, value, selection.start(), selection.end(), "\n"))
+        .JoinAbove => island.core.draft_join_above(mut s.agent_draft, value)
+        .JoinBelow => island.core.draft_join_below(mut s.agent_draft, value)
+        .Up => if here > 0 { .Some(island.core.draft_goto(mut s.agent_draft, value, caret, here - 1)) } else { .None }
+        .Down => if !s.agent_draft.below.is_empty() { .Some(island.core.draft_goto(mut s.agent_draft, value, caret, here + 1)) } else { .None }
+        .Prev => if here > 0 {
+            let line = island.core.draft_goto(mut s.agent_draft, value, 0, here - 1)
+            let end = line.text.len()
+            .Some(island.core.DraftLine { text: line.text, caret: end })
+        } else {
+            .None
+        }
+        .Next => if !s.agent_draft.below.is_empty() { .Some(island.core.draft_goto(mut s.agent_draft, value, 0, here + 1)) } else { .None }
+    }
+    if next is .Some(line) { island.put_line(mut s, line) }
+}
+
 /// Starts a fresh conversation in the Agent tab.
 pub fn start_new_agent_chat(mut s: island.State) {
     island.archive_current_chat(mut s)
     island.abandon_turn(mut s)
     s.agent_show_earlier = false
+    island.follow_messages(mut s)
     s.agent_current = island.core.Conversation { id: "c-${s.now.mono_ns}" }
     s.agent_needs_memory = false
     s.agent_thought = ""
     s.agent_thought_start_ns = 0
     s.agent_open_thoughts = []
     s.agent_open_panels = []
-    s.agent_plan_open = true
+    s.agent_plan_open = false
     s.agent_ctx_open = false
     s.agent_ctx_used = 0
     s.agent_ctx_size = 0
@@ -973,12 +1291,32 @@ priv fn clear_permissions(mut s: island.State) {
     s.agent_permission_queue = []
 }
 
+priv fn keep_diff(mut s: island.State, id: str, diff: str) {
+    let kept: Vec<island.ToolDiff> = []
+    for i in 0..s.agent_diffs.len() {
+        let old = s.agent_diffs[i].id.clone()
+        if old != id && i + KEPT_DIFFS > s.agent_diffs.len() {
+            kept.push(island.ToolDiff { id: old, diff: s.agent_diffs[i].diff.clone() })
+        }
+    }
+    kept.push(island.ToolDiff { id: id.clone(), diff: diff.clone() })
+    s.agent_diffs = move kept
+}
+
+priv fn diff_of(s: island.State, id: str) -> str {
+    for i in 0..s.agent_diffs.len() {
+        if s.agent_diffs[i].id == id { return s.agent_diffs[i].diff.clone() }
+    }
+    ""
+}
+
 /// Forgets what was known about the agent, and stops it: the next one starts clean.
 priv fn reset_provider(mut s: island.State) {
     island.abandon_turn(mut s)
     s.settings.agent_model = ""
     s.agent_name = ""
     s.agent_models = []
+    s.agent_commands = []
     s.agent_model_picker_open = false
     s.agent_ready = false
     s.agent_needs_memory = !s.agent_current.messages.is_empty()
@@ -995,8 +1333,13 @@ fn abandon_turn(mut s: island.State) {
     s.agent_busy = false
     s.agent_status = ""
     s.agent_edit_files = []
+    s.agent_diffs = []
     s.agent_connecting = false
     s.agent_connected = false
+    // The next process starts in its own default mode: showing the old one would mislead.
+    s.agent_modes = []
+    s.agent_mode = ""
+    s.agent_mode_menu = false
     s.agent_outbox.push(.Reset)
 }
 
@@ -1025,14 +1368,41 @@ pub fn send_agent_prompt(mut s: island.State, prompt: str, new_session: bool) {
     }
     s.agent_history_open = false
     s.agent_error = ""
+    s.agent_broke_turn = false
     s.agent_auth_url = ""
     s.agent_thought = ""
     s.agent_show_earlier = false
+    island.follow_messages(mut s)
     island.clear_permissions(mut s)
     s.agent_busy = true
     s.agent_status = "Thinking…"
     s.agent_current.messages.push(island.core.ChatMessage { role: .User, text: prompt.clone(), files: files.clone() })
     s.agent_outbox.push(.Prompt { text: wire_text, files })
+}
+
+/// Asks again after an error: the message that got no whole answer, or else just reconnects.
+pub fn retry_agent(mut s: island.State) {
+    if s.agent_busy { return }
+    s.agent_error = ""
+    s.agent_auth_url = ""
+    s.agent_status = ""
+    let at = island.current_turn(s.agent_current)
+    let asked = at < s.agent_current.messages.len() && s.agent_current.messages[at].role == .User
+    if !s.agent_broke_turn || !asked {
+        s.agent_outbox.push(.NewSession)
+        return
+    }
+    let prompt = s.agent_current.messages[at].text.clone()
+    let files = s.agent_current.messages[at].files.clone()
+    // With no answer at all the message is sent again in place; a part of one stays as a record.
+    if at + 1 == s.agent_current.messages.len() {
+        let _ = s.agent_current.messages.pop() ?? island.core.ChatMessage { role: .User, text: "" }
+    }
+    // What is attached to the next message stays there.
+    let chips = std.mem.take(mut s.agent_attachments)
+    s.agent_attachments = files
+    island.send_agent_prompt(mut s, prompt, false)
+    s.agent_attachments = chips
 }
 
 /// Builds a compact context prefix from recent turns when continuing a restored chat on a fresh ACP session.
@@ -1130,6 +1500,25 @@ priv fn merge_unique_files(mut dst: Vec<str>, extra: [str]) {
     }
 }
 
+/// What a terminal would show of a tool's output: no color codes, and each line as it was last
+/// overwritten.
+pub fn plain_terminal(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let pending = ansi.Pending.None
+    ansi.strip_into(std.bytes.of_str(text), mut pending, .All, mut out)
+    let plain = out.into_str_lossy()
+    if !plain.contains("\r") { return plain }
+    let lines: Vec<str> = []
+    for line in plain.replace("\r\n", "\n").split("\n") {
+        let last = ""
+        for part in line.split("\r") {
+            if !part.is_empty() { last = part.clone() }
+        }
+        lines.push(last)
+    }
+    std.text.join(lines, "\n")
+}
+
 /// Applies one decoded ACP event to the app state.
 pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
     match move event {
@@ -1192,11 +1581,15 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
                 s.agent_current.messages.push(island.core.ChatMessage { role: .Thought, text })
             }
         }
-        .ToolUpdated { id, title, kind, status, detail, files } => {
+        .ToolUpdated { id, title: raw_title, kind, status, detail: raw_detail, files } => {
+            let title = island.plain_terminal(raw_title)
+            let detail = island.plain_terminal(raw_detail)
             island.finalize_active_thought(mut s)
             if kind == "edit" && !files.is_empty() { s.agent_edit_files = files.clone() }
+            if !id.is_empty() && island.core.is_diff(detail) { island.keep_diff(mut s, id, detail) }
             if !s.settings.agent_show_tools { return }
             let label = if title.is_empty() { kind.clone() } else { title.clone() }
+            let failed = status == "failed" || status == "error"
             let meta = if status.is_empty() { kind.clone() } else { status }
             if !id.is_empty() {
                 for i in 0..s.agent_current.messages.len() {
@@ -1204,7 +1597,10 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
                         if !title.is_empty() { s.agent_current.messages[i].text = label }
                         if !kind.is_empty() { s.agent_current.messages[i].kind = kind }
                         if !meta.is_empty() { s.agent_current.messages[i].meta = meta }
-                        if !detail.is_empty() { s.agent_current.messages[i].detail = detail }
+                        // A change stays shown after the tool's "done" message, but not
+                        // over an error.
+                        let kept = island.core.is_diff(s.agent_current.messages[i].detail) && !island.core.is_diff(detail) && !failed
+                        if !detail.is_empty() && !kept { s.agent_current.messages[i].detail = detail }
                         if !files.is_empty() {
                             let merged = s.agent_current.messages[i].files.clone()
                             island.merge_unique_files(mut merged, files)
@@ -1219,6 +1615,15 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
         .PlanUpdated { entries } => {
             s.agent_current.plan = entries
         }
+        .CommandsUpdated { commands } => {
+            s.agent_commands = commands
+            s.agent_menu_pick = 0
+        }
+        .ModesUpdated { modes, current } => {
+            s.agent_modes = modes
+            s.agent_mode = current
+        }
+        .ModeChanged { mode } => s.agent_mode = mode
         .UsageUpdated { used, size } => {
             s.agent_ctx_used = used
             s.agent_ctx_size = size
@@ -1234,7 +1639,7 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
             island.clear_permissions(mut s)
             if s.settings.agent_keep_history { island.archive_current_chat(mut s) }
         }
-        .PermissionAsked { request_id, title, kind, options } => {
+        .PermissionAsked { request_id, tool_id, title, kind, diff, options } => {
             match s.settings.agent_approval {
                 .AutoAllow => {
                     let chosen = island.core.pick_permission_option(options, true)
@@ -1254,7 +1659,8 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
                             if !shown.contains(path) { shown = "${shown}\n${path}" }
                         }
                     }
-                    let asked = island.PendingPermission { request_id, title: shown.trim().clone(), kind, options }
+                    let change: str = if !diff.is_empty() { diff } else { island.diff_of(s, tool_id) }
+                    let asked = island.PendingPermission { request_id, title: shown.trim().clone(), kind, diff: change, options }
                     if s.agent_permission is .None {
                         s.agent_permission = .Some(asked)
                     } else {
@@ -1265,14 +1671,17 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
         }
         .AuthRequired { url, message } => {
             s.agent_connecting = false
+            s.agent_broke_turn = s.agent_busy
             s.agent_busy = false
             s.agent_auth_url = url
             s.agent_error = message
             s.agent_status = "Sign in required"
             island.clear_permissions(mut s)
         }
-        .RpcError { message } => {
+        .RpcError { message: raw } => {
+            let message = island.plain_terminal(raw)
             s.agent_connecting = false
+            s.agent_broke_turn = s.agent_busy
             s.agent_busy = false
             s.agent_error = message
             s.agent_status = "Error"
@@ -1297,6 +1706,7 @@ priv fn reset_appearance(mut s: island.State) {
 }
 
 fn show_settings(mut s: island.State, page: island.Page) {
+    s.agent_clear_armed = false
     s.page = page
     s.settings_open = true
     s.focus_settings = true

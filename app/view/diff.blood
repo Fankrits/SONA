@@ -1,0 +1,57 @@
+/// A file change as an agent sends it, with its added and removed lines coloured.
+namespace island.view
+
+/// The lines of `diff` (see `island.core.diff_block`), scrolling past `scroll_h`, or shown in
+/// full where the list around it does the scrolling (`scroll_h` 0).
+priv fn diff_view(mut v: ui.View<island.Msg>, key: str, diff: str, scroll_h: f32) {
+    let frame = v.style(ui.Style {
+        bg: .Some(island.gray(0x0c))
+        border: .Some(island.gray(0x26))
+        border_w: 1.0
+        radius: 8.0
+        pad: ui.Insets.xy(2.0, 4.0)
+    })
+    let lines = diff.split("\n")
+    v.col(key, ui.Box { w: .Fill, style: frame }) { mut v =>
+        if scroll_h > 0.0 {
+            v.scroll("lines", ui.Box { w: .Fill, max_h: scroll_h }) { mut v => diff_lines(mut v, lines) }
+        } else {
+            diff_lines(mut v, lines)
+        }
+    }
+}
+
+priv fn diff_lines(mut v: ui.View<island.Msg>, lines: [str]) {
+    let added = v.style(ui.Style { bg: .Some(island.rgb(island.core.Rgb { r: 18, g: 44, b: 28 })) })
+    let removed = v.style(ui.Style { bg: .Some(island.rgb(island.core.Rgb { r: 52, g: 20, b: 20 })) })
+    let plain = v.style(ui.Style {})
+    let add_st = diff_text(mut v, island.core.Rgb { r: 160, g: 232, b: 180 }, ui.FACE_MONO)
+    let del_st = diff_text(mut v, island.core.Rgb { r: 248, g: 170, b: 170 }, ui.FACE_MONO)
+    let same_st = diff_text(mut v, island.core.Rgb { r: 160, g: 160, b: 160 }, ui.FACE_MONO)
+    let file_st = diff_text(mut v, island.core.Rgb { r: 228, g: 228, b: 228 }, ui.FACE_SEMIBOLD)
+    for i in 0..lines.len {
+        let line = lines[i].replace("\t", "  ")
+        if line.starts_with("diff ") {
+            let path = line[5..line.len()].clone()
+            v.row("l-${i}", ui.Box { w: .Fill, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+                v.text("t", island.core.ellipsize_middle(path, 60), file_st)
+            }
+            continue
+        }
+        let (fill, ink) = if line.starts_with("+") {
+            (added, add_st)
+        } else if line.starts_with("-") {
+            (removed, del_st)
+        } else {
+            (plain, same_st)
+        }
+        let shown: str = if line == "@@" { "  ⋯" } else if line.is_empty() { " " } else { line }
+        v.row("l-${i}", ui.Box { w: .Fill, pad: ui.Insets.xy(6.0, 0.0), style: fill }) { mut v =>
+            v.text("t", shown, ink)
+        }
+    }
+}
+
+priv fn diff_text(mut v: ui.View<island.Msg>, color: island.core.Rgb, face: u8) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(10.5, face), color: .Some(island.rgb(color)) })
+}

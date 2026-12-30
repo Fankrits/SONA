@@ -1,0 +1,50 @@
+namespace island.core
+
+test "a diff marks the changed lines with context around them" {
+    let old = "a\nb\nc\nd\ne\nf\ng\nh\n"
+    let new = "a\nb\nc\nd\nE\nf\ng\nh\n"
+    assert diff_block("/x.txt", old, new) == "diff /x.txt\n b\n c\n d\n-e\n+E\n f\n g\n h"
+}
+
+test "two changes far apart are separate hunks and unchanged text is no diff" {
+    let old = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n"
+    let new = "one\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\ntwelve\n"
+    assert diff_block("f", old, new) == "diff f\n-1\n+one\n 2\n 3\n 4\n@@\n 9\n 10\n 11\n-12\n+twelve"
+    assert diff_block("f", old, old) == ""
+}
+
+test "changes are counted per file" {
+    let two = "diff a\n-x\n+y\n+z\ndiff b\n+w"
+    assert diff_counts(two, "a") == (2, 1)
+    assert diff_counts(two, "b") == (1, 0)
+    assert diff_counts(two, "c") == (0, 0)
+}
+
+test "a new file is all added and a long diff counts what it cuts" {
+    assert diff_block("n", "", "x\ny") == "diff n\n+x\n+y"
+    let long: Vec<str> = []
+    for i in 0..300u64 { long.push("line ${i}") }
+    let shown = diff_block("n", "", std.text.join(long, "\n"))
+    assert shown.ends_with("\n… 60 more lines")
+}
+
+test "a unified diff drops its headers and marks later hunks" {
+    let unified = "--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n a\n-b\n+B\n@@ -9 +9 @@\n-z\n+Z\n"
+    assert diff_from_unified("f", unified, "+") == "diff f\n a\n-b\n+B\n@@\n-z\n+Z"
+    assert diff_from_unified("f", "hello\nworld\n", "-") == "diff f\n-hello\n-world"
+}
+
+priv fn read(text: str, editing: bool) -> str {
+    let bytes = std.bytes.of_str(text)
+    input_diff(std.json.Cursor.new(bytes), editing)
+}
+
+test "an editing tool's input is read in each of its shapes" {
+    assert read("{\"file_path\":\"a\",\"old_string\":\"x\",\"new_string\":\"y\"}", true) == "diff a\n-x\n+y"
+    assert read("{\"filePath\":\"a\",\"oldString\":\"x\",\"newString\":\"y\"}", true) == "diff a\n-x\n+y"
+    assert read("{\"file_path\":\"a\",\"content\":\"hi\"}", true) == "diff a\n+hi"
+    assert read("{\"file_path\":\"a\",\"content\":\"hi\"}", false) == ""
+    assert read("{\"file_path\":\"a\",\"edits\":[{\"old_string\":\"1\",\"new_string\":\"2\"}]}", true) == "diff a\n-1\n+2"
+    assert read("{\"filepath\":\"a\",\"diff\":\"@@ -1 +1 @@\\n-1\\n+2\\n\"}", false) == "diff a\n-1\n+2"
+    assert read("{\"command\":\"ls\"}", false) == ""
+}

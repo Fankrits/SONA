@@ -153,8 +153,10 @@ test "parse_acp_line parses session/request_permission preserving numeric and st
     let req_num = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"session/request_permission\",\"params\":{\"toolCall\":{\"title\":\"Run rm\",\"kind\":\"execute\"},\"options\":[{\"optionId\":\"opt-a\",\"name\":\"Allow once\",\"kind\":\"allow_once\"},{\"optionId\":\"opt-r\",\"name\":\"Reject\",\"kind\":\"reject_once\"}]}}"
     assert parse_acp_line(req_num, 1, 2, 3) == .Some(.PermissionAsked {
         request_id: "7"
+        tool_id: ""
         title: "Run rm"
         kind: "execute"
+        diff: ""
         options: [
             PermissionOpt { option_id: "opt-a", name: "Allow once", kind: "allow_once" },
             PermissionOpt { option_id: "opt-r", name: "Reject", kind: "reject_once" },
@@ -164,10 +166,22 @@ test "parse_acp_line parses session/request_permission preserving numeric and st
     let req_str = "{\"jsonrpc\":\"2.0\",\"id\":\"perm-1\",\"method\":\"session/request_permission\",\"params\":{\"toolCall\":{\"title\":\"Write\",\"kind\":\"edit\"},\"options\":[]}}"
     assert parse_acp_line(req_str, 1, 2, 3) == .Some(.PermissionAsked {
         request_id: "\"perm-1\""
+        tool_id: ""
         title: "Write"
         kind: "edit"
+        diff: ""
         options: []
     })
+}
+
+test "a permission request carries the change it asks to make" {
+    let content = "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"session/request_permission\",\"params\":{\"toolCall\":{\"toolCallId\":\"t1\",\"kind\":\"edit\",\"content\":[{\"type\":\"diff\",\"path\":\"/a\",\"oldText\":\"x\",\"newText\":\"y\"}]},\"options\":[]}}"
+    let .Some(.PermissionAsked { tool_id, diff, .. }) = parse_acp_line(content, 1, 2, 3) else { assert false; return }
+    assert tool_id == "t1" && diff == "diff /a\n-x\n+y"
+    // OpenCode names the file and sends a unified diff in the input instead.
+    let input = "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"session/request_permission\",\"params\":{\"toolCall\":{\"kind\":\"edit\",\"rawInput\":{\"filepath\":\"/b\",\"diff\":\"--- a\\n+++ b\\n@@ -1 +1 @@\\n-1\\n+2\\n\"}},\"options\":[]}}"
+    let .Some(.PermissionAsked { diff: from_input, .. }) = parse_acp_line(input, 1, 2, 3) else { assert false; return }
+    assert from_input == "diff /b\n-1\n+2"
 }
 
 test "pick_permission_option prefers once over always and falls back to cancel" {
@@ -313,7 +327,8 @@ test "model grouping collapses thinking-level variants and preserves preferred l
 test "parse_claude_line decodes init models, streaming deltas, tools, and result" {
     let init = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"init-1\",\"response\":{\"models\":[{\"value\":\"opus\",\"displayName\":\"Opus 5.5\",\"supportedEffortLevels\":[\"low\",\"medium\",\"high\"]},{\"value\":\"old\",\"displayName\":\"Old\",\"overflow\":true}]}}}"
     let evs = parse_claude_line(init, "init-1")
-    assert evs.len() == 2
+    // The session, then its commands and modes.
+    assert evs.len() == 4
     assert evs[0] == .Initialized { protocol: 1, can_load_session: false, agent_name: "Claude Code" }
     match evs[1].clone() {
         .SessionReady { models, .. } => {
@@ -458,4 +473,89 @@ test "codex_turn_start_line includes localImage only for image extensions" {
         assert (try item.str_or("path", "")).ok() == .Some(files[idx - 1].clone())
     }
     assert (try inp.index(6)).ok() is .None
+}
+
+test "the agent's commands and modes are read from its messages" {
+    let line = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":\"available_commands_update\",\"availableCommands\":[{\"name\":\"/web\",\"description\":\"Search\\nthe web\",\"input\":{\"hint\":\"query\"}},{\"name\":\"two words\",\"description\":\"cannot be typed\"}]}}}"
+    let .Some(.CommandsUpdated { commands }) = parse_acp_line(line, 0, 0, 0) else { assert false; return }
+    assert commands.len() == 1
+    assert commands[0].name == "web"
+    assert commands[0].description == "Search the web"
+    assert commands[0].hint == "query"
+
+    let mode = "{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"current_mode_update\",\"currentModeId\":\"plan\"}}}"
+    let .Some(.ModeChanged { mode: now }) = parse_acp_line(mode, 0, 0, 0) else { assert false; return }
+    assert now == "plan"
+
+    let listed = "{\"id\":2,\"result\":{\"sessionId\":\"s\",\"modes\":{\"currentModeId\":\"code\",\"availableModes\":[{\"id\":\"code\",\"name\":\"Code\"},{\"id\":\"plan\",\"name\":\"Plan\"}]}}}"
+    let .Some((option, modes, current)) = acp_modes(listed) else { assert false; return }
+    assert option == ""
+    assert modes.len() == 2 && modes[1].name == "Plan"
+    assert current == "code"
+
+    let chosen = "{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"config_option_update\",\"configOptions\":[{\"id\":\"m\",\"category\":\"mode\",\"currentValue\":\"ask\",\"options\":[{\"value\":\"ask\",\"name\":\"Ask\"}]}]}}}"
+    let .Some((config, offered, value)) = acp_modes(chosen) else { assert false; return }
+    assert config == "m" && offered.len() == 1 && value == "ask"
+    assert acp_modes("{\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}") is .None
+
+    let set = acp_set_mode_line(7, "s", "plan")
+    assert set.contains("\"session/set_mode\"") && set.contains("\"modeId\":\"plan\"")
+}
+
+test "switching modes goes round and never lands on one that skips asking" {
+    let modes: Vec<AgentMode> = [
+        AgentMode { id: "default", name: "Default" }
+        AgentMode { id: "bypassPermissions", name: "Bypass" }
+        AgentMode { id: "plan", name: "Plan" }
+    ]
+    assert next_mode(modes, "default") == .Some("plan")
+    assert next_mode(modes, "plan") == .Some("default")
+    assert next_mode(modes, "bypassPermissions") == .Some("plan")
+    assert next_mode([AgentMode { id: "only", name: "Only" }], "only") is .None
+}
+
+test "a slash message lists the commands it could mean, the ones starting with it first" {
+    let commands: Vec<AgentCommand> = [
+        AgentCommand { name: "review" }
+        AgentCommand { name: "compact" }
+        AgentCommand { name: "pr-comments" }
+    ]
+    assert command_matches(commands, "/").len() == 3
+    let co = command_matches(commands, "/co")
+    assert co.len() == 2 && co[0] == 1 && co[1] == 2
+    let longer: Vec<AgentCommand> = [AgentCommand { name: "init-deep" }, AgentCommand { name: "init" }]
+    assert command_matches(longer, "/init")[0] == 1
+    assert command_matches(commands, "/compact now").is_empty()
+    assert command_matches(commands, "hello").is_empty()
+    assert is_command("/compact", commands)
+    assert is_command("/review the diff", commands)
+    assert !is_command("/Users/me/file is broken", commands)
+}
+
+test "claude offers its commands and permission modes, and reports the mode it is in" {
+    let init = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"init-1\",\"response\":{\"current_permission_mode\":\"acceptEdits\",\"commands\":[{\"name\":\"compact\",\"description\":\"Compact\",\"argumentHint\":\"\"}]}}}"
+    let events = parse_claude_line(init, "init-1")
+    let names = 0
+    let modes = 0
+    let now = ""
+    for event in events {
+        if event is .CommandsUpdated { commands } { names += commands.len() }
+        if event is .ModesUpdated { modes: offered, current } {
+            modes += offered.len()
+            now = current.clone()
+        }
+    }
+    assert names == 1 && modes == 3 && now == "acceptEdits"
+
+    let status = parse_claude_line("{\"type\":\"system\",\"subtype\":\"status\",\"permissionMode\":\"plan\"}", "init-1")
+    assert status.len() == 1 && status[0] is .ModeChanged { .. }
+
+    let leave = "{\"type\":\"control_request\",\"request_id\":\"r\",\"request\":{\"subtype\":\"can_use_tool\",\"tool_name\":\"ExitPlanMode\",\"input\":{\"plan\":\"1. Do it\"}}}"
+    let asked = parse_claude_line(leave, "init-1")
+    assert asked.len() == 1
+    let .PermissionAsked { title, .. } = asked[0].clone() else { assert false; return }
+    assert title == "Start on this plan?\n1. Do it"
+
+    let set = claude_set_mode_line("mode-1", "acceptEdits")
+    assert set.contains("\"set_permission_mode\"") && set.contains("\"mode\":\"acceptEdits\"")
 }

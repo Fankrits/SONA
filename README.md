@@ -20,6 +20,10 @@ notes say how to install each and what the system asks at first start.
 - **File shelf** (macOS): drag files onto the island to park them, and drag them out into any app.
   Click one to open it; add files with a panel too
 - **AirDrop** (macOS): drop files on the island's AirDrop side, or choose them, and pick a nearby device
+- **Agent chat:** talk to OpenCode, Antigravity, Claude Code, Codex, Cursor or an agent you add.
+  Replies keep their formatting and code colours, and a change is shown as a diff before you allow
+  it (⌘↵ allows it once). ⇧↵ starts a new line, `/` lists the agent's commands, ⇧Tab changes its
+  mode, and saved chats can be searched
 - **Agent chat attachments:** send up to 10 files with a message. On macOS, drop them on the chat or
   search tab, paste copied files or screenshots with ⌘V, or use the paperclip button. Pictures show
   as thumbnails. In search, ⌘⇧A attaches the selected file, and Enter then asks the agent about what

@@ -136,7 +136,7 @@ priv fn perform(mut state: island.State, settings_file: Option<str>, mut pending
                     let text = std.text.from_utf8_lossy(buf.view_range(0, len)).trim().clone()
                     if !text.is_empty() {
                         if state.settings.agent_send_source == .ClipboardDraft {
-                            state.agent_field.set(text)
+                            island.set_draft(mut state, text)
                         } else {
                             island.send_agent_prompt(mut state, text, false)
                         }
@@ -150,6 +150,21 @@ priv fn perform(mut state: island.State, settings_file: Option<str>, mut pending
         }
     }
     quit
+}
+
+/// Reads back what only the island window's scene knows. True when the window must be drawn
+/// again for it.
+priv fn read_scene(mut state: island.State, mut runner: ui.app.Runner<island.Win, island.Msg>) -> bool {
+    let moved = false
+    if runner.find_slot(island.Win.Island) is .Some(ix) {
+        let leased = runner.take_slot(ix)
+        if move leased is .Some(lw) {
+            island.read_caret(mut state, lw.session.scene)
+            moved = island.read_extent(mut state, lw.session.scene)
+            runner.restore_slot(ix, move lw)
+        }
+    }
+    moved
 }
 
 /// Reads what only the system knows. True when something changed.
@@ -306,8 +321,9 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             island.place_focus(mut s, mut cmds)
         },
     ) {
+        let moved = island.read_scene(mut state, mut runner)
         // Changes made here, outside `update`, need the windows drawn again.
-        let redraw = island.take_events(mut state, mut buffer, mut stale_thumbs)
+        let redraw = island.take_events(mut state, mut buffer, mut stale_thumbs) || moved
         let login = state.login
         let updates = state.updates
         if island.perform(mut state, path, mut pending_copies) { quit = true }
@@ -345,9 +361,11 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                 }
                 .Prompt { text, files } => {
                     let was_running = acp.is_running() && !acp.session_id.is_empty()
-                    let inject_memory = !was_running || state.agent_needs_memory
-                    state.agent_needs_memory = false
-                    let wire_text = if inject_memory {
+                    let fresh = !was_running || state.agent_needs_memory
+                    // A `/` command must lead the message, so the recap waits for the next one.
+                    let command = island.core.is_command(text, state.agent_commands)
+                    state.agent_needs_memory = fresh && command
+                    let wire_text = if fresh && !command {
                         island.build_memory_prompt(state.agent_current, text)
                     } else {
                         text
@@ -356,6 +374,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                     match started {
                         .Err(err) => {
                             state.agent_busy = false
+                            state.agent_broke_turn = true
                             state.agent_error = err
                             state.agent_status = "Unavailable"
                             redraw = true
@@ -385,6 +404,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                     }
                 }
                 .SetModel(model_id) => acp.set_model(model_id)
+                .SetMode(mode) => acp.set_mode(mode)
                 .Permission { request_id, option_id } => acp.send_permission_reply(request_id, option_id)
             }
         }
@@ -482,6 +502,13 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             island.Desktop.set_send_hotkey(if state.settings.agent { island.send_hotkey_code(state.settings.agent_send_shortcut) } else { 0 })
             for clip in std.mem.take(mut pending_copies) {
                 let _ = w.clipboard_write(clip)
+            }
+            if state.agent_paste {
+                state.agent_paste = false
+                if w.clipboard_read() is .Some(text) {
+                    island.paste_draft(mut state, text)
+                    redraw = true
+                }
             }
             if state.mac && state.settings.dock_icon != dock {
                 dock = state.settings.dock_icon
