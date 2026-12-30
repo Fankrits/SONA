@@ -41,7 +41,7 @@ Each release's notes explain how to install the package and what the OS asks on 
 - **Search:** find apps and files, open a link, or search the web. Type a sum such as `12*(3+4)`, `200+10%` or `2^10` and Enter copies the answer.
 - **Tabs:** click a tab, or swipe sideways with two fingers on the open island. On a MacBook with a camera notch, Settings → Appearance can move the tab icons below the camera.
 - **Timer:** set the time with − and + in 5-minute steps, or pick 5m, 10m, 30m or 1hr, then Start. Pause, reset, or add and take 5 minutes while it runs. The island opens itself when the timer finishes.
-- **File shelf** *(macOS)*: drag files onto the island to keep them handy, drag them back out into any app, click to open, or add them from a file picker.
+- **File shelf** *(macOS)*: drag files onto the island to keep them handy, drag them back out into any app, click to open, or add them from a file picker. An AirDrop area beside them sends everything on the shelf.
 - **Clipboard** *(macOS)*: the text and pictures you copy are listed on their own tab; click one to copy it again. Pin the ones to keep after a restart. Only pinned entries are kept after quitting, what an app marks as a password is skipped, and the history can be turned off in Settings. `⌥V` opens and closes it from any app. Every global shortcut can be changed in Settings: click it and press the new keys, or use Reset to go back. Settings says when another action or macOS already has the keys. To use `⌘Space`, first turn off Spotlight’s shortcut in System Settings → Keyboard → Keyboard Shortcuts.
 - **AirDrop** *(macOS)*: drop files onto the AirDrop side of the island (or pick them) and send them to a nearby device.
 - **Settings & updates:** a dedicated settings window for general options, island shape, media player selection, timers, clipboard, file shelf, AirDrop, and about. On macOS, a menu bar icon opens it, the app can launch at login, and [Sparkle](https://sparkle-project.org) handles in-app updates from the About page.
@@ -154,9 +154,8 @@ tools/                 icon generators (gen_icons.py, render_icon.py)
 
 ## Not built yet
 
-- Battery status, volume slider, and user-selectable accent colors
-- File shelf and AirDrop on Linux and Windows
-- Clipboard history
+- Battery status and volume slider
+- File shelf, AirDrop and clipboard history on Linux and Windows
 - Notifications and calendar integration
 
 ## License

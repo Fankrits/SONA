@@ -6,6 +6,12 @@ namespace island
 
 pub fn gray(level: u8) -> ui.Color { ui.Color.srgb(level, level, level, 1.0) }
 
+/// A faint white wash for surfaces on the open island, so the background's tint shows through.
+pub fn wash(a: f32) -> ui.Color { ui.Color.srgb(0xff, 0xff, 0xff, a) }
+// Small because they blend in linear light: on black these look like greys 0x1c and 0x2b.
+pub const WASH: f32 = 0.012
+pub const WASH_HOVER: f32 = 0.025
+
 pub fn rgb(c: island.core.Rgb) -> ui.Color { ui.Color.srgb(c.r, c.g, c.b, 1.0) }
 
 // Greys, from text down to the faintest fill.

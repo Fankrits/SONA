@@ -6,7 +6,7 @@ pub enum Tab { Music, Shelf, Timer, Search, Agent, Clipboard }
 
 /// The pages of the settings window, in sidebar order.
 @derive(Copy, Eq, Show)
-pub enum Page { General, Appearance, Media, Timer, Search, Agent, Clipboard, Shelf, Airdrop, About }
+pub enum Page { General, Appearance, Media, Timer, Search, Agent, Clipboard, Shelf, About }
 
 /// An on or off switch, as a message names it.
 @derive(Copy, Eq, Show)

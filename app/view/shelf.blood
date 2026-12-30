@@ -1,4 +1,5 @@
-/// The file shelf, and the two zones shown while files are dragged over the island.
+/// The file shelf beside its AirDrop area, and the zones shown while files are dragged over
+/// the island.
 namespace island.view
 
 priv const TILE_W: f32 = 74.0
@@ -7,28 +8,46 @@ priv const THUMB: f32 = 48.0
 priv const NAME_MAX_W: f32 = 68.0
 priv const MAX_NAME_CHARS: u64 = 16
 priv const PER_ROW: u64 = 5
+/// Tiles in a row when the AirDrop area takes its share of the width.
+priv const BESIDE_PER_ROW: u64 = 3
 priv const TILE_GAP: f32 = 8.0
 /// A press that moves further than this carries the file off the island; less is a click.
 priv const DRAG_SLOP: f32 = 4.0
 
 priv fn shelf(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
-    v.col("shelf-tab", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+    let airdrop = s.zones().airdrop
+    v.row("shelf-tab", ui.Box { h: .Fill, gap: island.core.DROP_GAP }) { mut v =>
         if s.shelf.files.is_empty() {
             empty_shelf(assets, mut v)
         } else {
-            files(s, assets, mut v)
-            shelf_actions(s, assets, mut v)
+            let card = v.style(ui.Style { radius: 16.0, bg: .Some(island.wash(island.WASH)) })
+            v.col("own", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.xy(8.0, 8.0), style: card }) { mut v =>
+                files(s, assets, mut v, if airdrop { BESIDE_PER_ROW } else { PER_ROW })
+                shelf_actions(s, assets, mut v)
+            }
         }
+        if airdrop { airdrop_area(s, assets, mut v) }
     }
 }
 
-/// The tiles, five to a row, scrolling when there are more.
-priv fn files(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+/// Sends everything on the shelf, or files to be chosen while there is nothing on it. It sits
+/// where the AirDrop drop zone does.
+priv fn airdrop_area(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let count = s.shelf.files.len()
+    let words: str = if count == 0 { "Choose files" } else if count == 1 { "Send 1 file" } else { "Send ${count} files" }
+    let w: ui.Sizing = .Fixed { pt: island.core.AIRDROP_W }
+    zone(mut v, assets, "airdrop", .Broadcast, "AirDrop", words, false, island.gray(island.BORDER), w)
+    v.on_click(if count == 0 { .Pick(.AirDrop) } else { .ShelfAirdrop })
+    v.describe_click_label("AirDrop: ${words}")
+}
+
+/// The tiles, scrolling when there are more than fit.
+priv fn files(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, per_row: u64) {
     let count = s.shelf.files.len()
     v.scroll("files", ui.Box { h: .Fill, gap: TILE_GAP }) { mut v =>
-        for r in 0..(count + PER_ROW - 1) / PER_ROW {
+        for r in 0..(count + per_row - 1) / per_row {
             v.row_ix(r, ui.Box { h: .Fixed { pt: TILE_H }, gap: TILE_GAP }) { mut v =>
-                for i in r * PER_ROW..std.num.min((r + 1) * PER_ROW, count) { tile(s, assets, mut v, i) }
+                for i in r * per_row..std.num.min((r + 1) * per_row, count) { tile(s, assets, mut v, i) }
             }
         }
     }
@@ -39,7 +58,7 @@ priv fn tile(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>,
     let name = island.core.file_name(path)
     v.col_ix(i, ui.Box { w: .Fixed { pt: TILE_W }, h: .Fixed { pt: TILE_H } }) { mut v =>
         v.stack("tile", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            let look = v.style(ui.Style { radius: 10.0, hover_bg: .Some(island.gray(island.HOVER)), clip_children: true })
+            let look = v.style(ui.Style { radius: 10.0, hover_bg: .Some(island.wash(island.WASH_HOVER)), clip_children: true })
             v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, justify: .Center, style: look }) { mut v =>
                 thumbnail(assets, mut v, path)
                 let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
@@ -99,22 +118,16 @@ priv fn shelf_actions(s: island.State, assets: island.Assets, mut v: ui.View<isl
         let small = type_style(mut v, 12.0, ui.FACE_REGULAR, island.SECONDARY)
         v.text("count", words, small)
         v.space()
-        chip(mut v, assets, "add", "Add", .Some(.Plus), island.HOVER, .Pick(.Shelf))
-        if s.zones().airdrop {
-            chip(mut v, assets, "airdrop", "AirDrop", .Some(.Broadcast), island.HOVER, .ShelfAirdrop)
-        }
-        chip(mut v, assets, "clear", "Clear", .Some(.Trash), island.HOVER, .ShelfClear)
+        chip(mut v, assets, "add", "Add", .Some(.Plus), 0, .Pick(.Shelf))
+        chip(mut v, assets, "clear", "Clear", .Some(.Trash), 0, .ShelfClear)
     }
 }
 
+/// The whole card is the button, like the AirDrop area beside it.
 priv fn empty_shelf(assets: island.Assets, mut v: ui.View<island.Msg>) {
-    let frame = v.style(ui.Style { radius: 14.0, border_w: 1.0, border: .Some(island.gray(island.BORDER)) })
-    v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, justify: .Center, style: frame }) { mut v =>
-        glyph(mut v, assets, "tray", .Tray, 26.0, island.ICON_DIM)
-        let words = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.SECONDARY)
-        v.text("hint", "Drag files here", words)
-        chip(mut v, assets, "add", "Add files…", .None, island.HOVER, .Pick(.Shelf))
-    }
+    zone(mut v, assets, "empty", .Tray, "Drag files here", "or click to add", false, island.gray(island.BORDER), .Fill)
+    v.on_click(.Pick(.Shelf))
+    v.describe_click_label("Add files")
 }
 
 /// Shown in place of the header and tab while files are dragged over the island.
@@ -146,12 +159,13 @@ priv fn drop_zones(s: island.State, assets: island.Assets, mut v: ui.View<island
 priv fn zone(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, icon: island.Icon, title: str, detail: str, lit: bool, lit_border: ui.Color, w: ui.Sizing) {
     let frame = v.style(ui.Style {
         radius: 16.0
-        border_w: if lit { 1.5 } else { 1.0 }
-        border: .Some(if lit { lit_border } else { island.gray(island.BORDER) })
-        bg: .Some(island.gray(if lit { island.SELECTED } else { island.TILE }))
+        border_w: if lit { 1.5 } else { 0.0 }
+        border: if lit { .Some(lit_border) } else { .None }
+        bg: .Some(island.wash(if lit { island.WASH_HOVER } else { island.WASH }))
+        hover_bg: .Some(island.wash(island.WASH_HOVER))
     })
     v.col(key, ui.Box { w, h: .Fill, gap: 6.0, align: .Center, justify: .Center, style: frame }) { mut v =>
-        glyph(mut v, assets, "icon", icon, 28.0, if lit { 1.0 } else { island.ICON_DIM })
+        glyph(mut v, assets, "icon", icon, 26.0, if lit { 1.0 } else { island.ICON_DIM })
         let strong = type_style(mut v, 13.0, ui.FACE_SEMIBOLD, island.BRIGHT)
         v.text("title", title, strong)
         let small = type_style(mut v, 11.0, ui.FACE_REGULAR, island.SECONDARY)

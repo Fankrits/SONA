@@ -145,15 +145,14 @@ test "the timer page toggles the tab and the sound" {
     assert s.settings.timer_sound
 }
 
-test "the shelf and AirDrop pages switch their features" {
+test "the shelf page switches the shelf and AirDrop" {
     let s = window_state(.Shelf)
     s.shelf.add(["/tmp/a"])
     choose_in_window(mut s, in_page("files").child("count").child("clear"))
     assert s.shelf.files.is_empty()
     choose_in_window(mut s, in_page("what").child("remove").child("action"))
     assert s.settings.remove_dragged
-    s.page = .Airdrop
-    choose_in_window(mut s, in_page("send").child("pick").child("choose"))
+    choose_in_window(mut s, in_page("airdrop").child("pick").child("choose"))
     assert s.actions[0] == .Pick(.AirDrop)
 }
 

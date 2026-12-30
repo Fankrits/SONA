@@ -27,11 +27,21 @@ test "a disabled feature's tab gives way to another" {
 test "clicking a shelf tile opens the file and its cross removes it" {
     let s = mac_state(.Shelf)
     with_files(mut s)
-    let tile = in_content("shelf-tab").child("files").index(0).index(0).child("tile")
+    let tile = in_content("shelf-tab").child("own").child("files").index(0).index(0).child("tile")
     tap(mut s, tile.child("corner").child("remove"))
     assert s.shelf.files.len() == 1 && s.actions.is_empty()
     tap(mut s, tile.child("body"))
     assert s.actions.len() == 1 && s.actions[0] == .OpenFile("/tmp/b.png")
+}
+
+test "the AirDrop area beside the shelf sends what is on it, or asks for files" {
+    let s = mac_state(.Shelf)
+    let area = in_content("shelf-tab").child("airdrop")
+    tap(mut s, area)
+    assert s.actions.len() == 1 && s.actions[0] == .Pick(.AirDrop)
+    with_files(mut s)
+    tap(mut s, area)
+    assert s.actions.len() == 2 && s.actions[1] == .Airdrop(["/tmp/a.txt", "/tmp/b.png"])
 }
 
 test "moving a pressed tile starts a drag out, a still release opens it" {
@@ -41,7 +51,7 @@ test "moving a pressed tile starts a drag out, a still release opens it" {
     let w = ui.Scene.open<island.Msg>(256, OPEN_W, OPEN_H)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
-    let body = in_content("shelf-tab").child("files").index(0).index(1).child("tile").child("body")
+    let body = in_content("shelf-tab").child("own").child("files").index(0).index(1).child("tile").child("body")
     let .Some(r) = w.rect_of(body) else {
         assert false
         return
@@ -164,7 +174,7 @@ test "while files are dragged over, the island shows the two zones" {
 test "a long shelf tile name stays on one line inside the tile" {
     let s = mac_state(.Shelf)
     s.shelf.add(["/tmp/Screen Recording 2026-12-29 at 20.34.01.mov"])
-    let tile = in_content("shelf-tab").child("files").index(0).index(0).child("tile")
+    let tile = in_content("shelf-tab").child("own").child("files").index(0).index(0).child("tile")
     let name = rect_in(s, OPEN_W, OPEN_H, tile.child("body").child("name"))
     let body = rect_in(s, OPEN_W, OPEN_H, tile.child("body"))
     assert name.w <= body.w && name.h <= 20.0

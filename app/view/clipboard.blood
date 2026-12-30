@@ -10,7 +10,7 @@ priv fn clipboard(s: island.State, assets: island.Assets, mut v: ui.View<island.
         let pinned = s.clips.pinned.len()
         let count = pinned + s.clips.recent.len()
         if count == 0 {
-            let frame = v.style(ui.Style { radius: 14.0, border_w: 1.0, border: .Some(island.gray(island.BORDER)) })
+            let frame = v.style(ui.Style { radius: 16.0, bg: .Some(island.wash(island.WASH)) })
             v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, justify: .Center, style: frame }) { mut v =>
                 glyph(mut v, assets, "icon", .Clipboard, 26.0, island.ICON_DIM)
                 let words = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.SECONDARY)
