@@ -790,3 +790,18 @@ test "a custom command is typed in settings, and connecting starts it afresh" {
     apply_acp_event(mut s, .RpcError { message: "gone" })
     assert !s.agent_connecting
 }
+
+test "the About page's logo draws: dark marks on a light tile" {
+    let document = std.bytes.of_str(island.LOGO_SVG)
+    let .Ok(surface) = try svg.render(document.view_of(), 72, 72) else { assert false; return }
+    let dark: u64 = 0
+    let light: u64 = 0
+    for i in 0..surface.width * surface.height {
+        let at = i * 4
+        if surface.pixels[at + 3] > 200 {
+            if surface.pixels[at] < 60 { dark += 1 }
+            if surface.pixels[at] > 200 { light += 1 }
+        }
+    }
+    assert dark > 300 && light > 1500
+}

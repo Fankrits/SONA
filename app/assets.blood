@@ -4,6 +4,8 @@ namespace island
 /// Larger cover files are ignored rather than read into memory.
 priv const COVER_MAX_BYTES: u64 = 8388608
 /// Icons are rasterized once at this size in points and scaled down when drawn.
+/// The About page's logo, in points.
+priv const LOGO_PT: f32 = 72.0
 priv const ICON_RASTER_PT: f32 = 24.0
 /// A thumbnail's side in pixels, as native/desktop_mac.m draws it.
 priv const THUMB_PX: u64 = 96
@@ -20,7 +22,7 @@ pub struct Assets {
     pub scale: f32
     /// Thumbnails of the files on the shelf, by path.
     pub thumbs: Map<str, ui.ImageId>
-    /// The app's own icon, for the About page.
+    /// The app's logo, for the About page.
     pub app_icon: ui.ImageId
     /// The system's full-colour AirDrop icon, uploaded for this window.
     pub airdrop_icon: ui.ImageId
@@ -82,8 +84,13 @@ pub fn Assets.load_icons(mut a: island.Assets, mut w: ui.Window, scale: f32) nee
     }
 }
 
-pub fn Assets.load_app_icon(mut a: island.Assets, mut w: ui.Window) needs { island.Desktop, ui.WindowHost } {
-    a.app_icon = island.picture(mut w, "")
+/// Drawn from the app's own copy, not asked of the system, which has no icon for a dev run.
+pub fn Assets.load_app_icon(mut a: island.Assets, mut w: ui.Window) needs { ui.WindowHost } {
+    let side = island.pixels(LOGO_PT, a.scale)
+    let document = std.bytes.of_str(island.LOGO_SVG)
+    if (try svg.render(document.view_of(), side, side)).ok() is .Some(surface) {
+        a.app_icon = w.upload_image(surface.pixels.view_of(), surface.width, surface.height)
+    }
 }
 
 pub fn Assets.load_airdrop_icon(mut a: island.Assets, mut w: ui.Window) needs { island.Desktop, ui.WindowHost } {
