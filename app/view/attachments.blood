@@ -1,0 +1,150 @@
+/// Attachment chips shared by the Agent composer and the Search bar: a picture shows as a tile of
+/// itself, any other file as a chip with its name.
+namespace island.view
+
+// The island's 404pt of content, which rows are packed into.
+priv const ATTACH_ROW_W: f32 = 404.0
+priv const ATTACH_CHIP_W: f32 = 130.0
+priv const ATTACH_CHIP_H: f32 = 26.0
+priv const ATTACH_TILE: f32 = 40.0
+priv const ATTACH_CAPTION_W: f32 = 64.0
+priv const ATTACH_GAP: f32 = 6.0
+priv const ATTACH_THUMB: f32 = 16.0
+priv const ATTACH_NAME_W: f32 = 76.0
+priv const FIT_MAX_CHARS: u64 = 64
+
+/// `text` cut until it fits `max_w`: from the middle for file names and paths, so similar ones
+/// stay apart and keep their extension, else from the end.
+priv fn fit_text(mut v: ui.View<island.Msg>, text: str, font: ui.Font, max_w: f32, middle: bool) -> str {
+    if v.measure_text(text, font) <= max_w { return text.clone() }
+    let best: str = "…"
+    // Every candidate is measured without an early break, as `fit_name` does.
+    for n in 2..std.num.min(island.core.char_count(text), FIT_MAX_CHARS) + 1 {
+        let candidate = if middle { island.core.ellipsize_middle(text, n) } else { island.core.ellipsize(text, n) }
+        if v.measure_text(candidate, font) <= max_w { best = candidate }
+    }
+    best
+}
+
+/// Where each row starts when items this wide are packed into `row_w`, then where the last ends.
+priv fn row_breaks(widths: [f32], row_w: f32, gap: f32) -> Vec<u64> {
+    let breaks: Vec<u64> = [0u64]
+    let used: f32 = 0.0
+    for i in 0..widths.len() {
+        let first = i == breaks[breaks.len() - 1]
+        if !first && used + gap + widths[i] > row_w {
+            breaks.push(i)
+            used = widths[i]
+        } else {
+            used += if first { widths[i] } else { gap + widths[i] }
+        }
+    }
+    breaks.push(widths.len())
+    breaks
+}
+
+/// One width per attached file, and the caption's once no more are taken.
+priv fn attachment_widths(s: island.State) -> Vec<f32> {
+    let widths: Vec<f32> = []
+    for i in 0..s.agent_attachments.len() {
+        widths.push(if island.core.is_image_path(s.agent_attachments[i]) { ATTACH_TILE } else { ATTACH_CHIP_W })
+    }
+    if widths.len() == island.core.ATTACH_MAX { widths.push(ATTACH_CAPTION_W) }
+    widths
+}
+
+/// The height `attachment_chips` takes, 0 with nothing attached. A row with a tile is as tall as it.
+priv fn attachments_height(s: island.State) -> f32 {
+    let count = s.agent_attachments.len()
+    if count == 0 { return 0.0 }
+    let breaks = row_breaks(attachment_widths(s), ATTACH_ROW_W, ATTACH_GAP)
+    let height: f32 = 0.0
+    for r in 0..breaks.len() - 1 {
+        let row: f32 = ATTACH_CHIP_H
+        for i in breaks[r]..std.num.min(breaks[r + 1], count) {
+            if island.core.is_image_path(s.agent_attachments[i]) { row = ATTACH_TILE }
+        }
+        height += row + if r == 0 { 0.0 } else { ATTACH_GAP }
+    }
+    height
+}
+
+/// Draws nothing without attachments; otherwise the attached files in the order they came.
+priv fn attachment_chips(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let count = s.agent_attachments.len()
+    if count == 0 { return }
+    let breaks = row_breaks(attachment_widths(s), ATTACH_ROW_W, ATTACH_GAP)
+    v.col("attachments", ui.Box { gap: ATTACH_GAP }) { mut v =>
+        for r in 0..breaks.len() - 1 {
+            v.row_ix(r, ui.Box { gap: ATTACH_GAP, align: .Center }) { mut v =>
+                for i in breaks[r]..breaks[r + 1] {
+                    if i == count {
+                        // Further files are dropped, so say why.
+                        let small = type_style(mut v, 10.5, ui.FACE_REGULAR, island.SECONDARY)
+                        v.text("max", "Max ${island.core.ATTACH_MAX} files", small)
+                    } else if island.core.is_image_path(s.agent_attachments[i]) {
+                        attachment_tile(s, assets, mut v, i)
+                    } else {
+                        attachment_chip(s, assets, mut v, i)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `path`'s picture in a rounded square, with a file glyph until it has loaded.
+priv fn picture_tile(assets: island.Assets, mut v: ui.View<island.Msg>, path: str, side: f32) {
+    let look = v.style(ui.Style { bg: .Some(island.gray(island.TILE)), radius: 8.0, clip_children: true })
+    v.col("thumb-wrap", ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: look }) { mut v =>
+        let image = assets.thumb(path)
+        if image.is_none() {
+            glyph(mut v, assets, "icon", .File, 16.0, island.ICON_DIM)
+        } else {
+            v.image("thumb", ui.Size { w: side, h: side }, image)
+        }
+    }
+}
+
+priv fn attachment_tile(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, i: u64) {
+    let path = s.agent_attachments[i].clone()
+    let name = island.core.file_name(path)
+    v.stack("a-${i}", ui.Box { w: .Fixed { pt: ATTACH_TILE }, h: .Fixed { pt: ATTACH_TILE } }) { mut v =>
+        picture_tile(assets, mut v, path, ATTACH_TILE)
+        v.row("corner", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Start }) { mut v =>
+            let close = island.view.Button { side: 16.0, glyph: 8.0, fill: 0x1c }
+            icon_button(mut v, assets, "remove", "Remove ${name}", .Close, close, .AttachRemove(i))
+        }
+    }
+}
+
+priv fn attachment_chip(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, i: u64) {
+    let path = s.agent_attachments[i].clone()
+    let name = island.core.file_name(path)
+    let frame = v.style(ui.Style {
+        bg: .Some(island.gray(island.TILE))
+        border: .Some(island.gray(island.BORDER))
+        border_w: 1.0
+        radius: 8.0
+        pad: ui.Insets { left: 6.0, top: 0.0, right: 3.0, bottom: 0.0 }
+    })
+    v.row("a-${i}", ui.Box { w: .Fixed { pt: ATTACH_CHIP_W }, h: .Fixed { pt: ATTACH_CHIP_H }, gap: 5.0, align: .Center, style: frame }) { mut v =>
+        let image = assets.thumb(path)
+        if image.is_none() {
+            glyph(mut v, assets, "icon", .File, ATTACH_THUMB - 2.0, island.ICON_DIM)
+        } else {
+            let clip = v.style(ui.Style { radius: 4.0, clip_children: true })
+            v.col("thumb-wrap", ui.Box { w: .Fixed { pt: ATTACH_THUMB }, h: .Fixed { pt: ATTACH_THUMB }, style: clip }) { mut v =>
+                v.image("thumb", ui.Size { w: ATTACH_THUMB, h: ATTACH_THUMB }, image)
+            }
+        }
+        let font = ui.Font.sized(11.0, ui.FACE_MEDIUM)
+        let label = fit_text(mut v, name, font, ATTACH_NAME_W, true)
+        let text_style = v.style(ui.Style { font, color: .Some(island.gray(island.BRIGHT)) })
+        v.row("name-wrap", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            v.text("name", label, text_style)
+        }
+        let close = island.view.Button { side: 18.0, glyph: 9.0, fill: 0, ink: island.ICON_DIM }
+        icon_button(mut v, assets, "remove", "Remove ${name}", .Close, close, .AttachRemove(i))
+    }
+}

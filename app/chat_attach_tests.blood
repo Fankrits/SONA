@@ -1,0 +1,154 @@
+namespace island
+
+priv const CHAT_TEST_W: f32 = 516.0
+priv const CHAT_TEST_H: f32 = 480.0
+
+priv fn chat_tap_in(mut s: island.State, id: ui.Id) {
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, CHAT_TEST_W, CHAT_TEST_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    w.input_with(mut s, .Activate { id }, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
+        island.update(mut s, msg, island.Now {})
+        move cmds
+    }
+}
+
+priv fn chat_scene(s: island.State, assets: island.Assets) -> ui.Scene<island.Msg> {
+    let w = ui.Scene.open<island.Msg>(512, CHAT_TEST_W, CHAT_TEST_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    w
+}
+
+test "agent composer paperclip shows only on mac and tapping it queues pick" {
+    let linux = open_state(.Agent)
+    let attach_id = in_content("agent-tab").child("composer").child("attach")
+    let wl = chat_scene(linux, island.Assets.new())
+    assert wl.rect_of(attach_id) is .None
+
+    let mac = open_state(.Agent)
+    mac.mac = true
+    let wm = chat_scene(mac, island.Assets.new())
+    assert !(wm.rect_of(attach_id) is .None)
+    chat_tap_in(mut mac, attach_id)
+    assert mac.actions.len() == 1 && mac.actions[0] == .Pick(.Agent)
+}
+
+test "agent pending attachment chips appear after AttachFile and remove one on click" {
+    let s = open_state(.Agent)
+    let tab = in_content("agent-tab")
+    let w0 = chat_scene(s, island.Assets.new())
+    assert w0.rect_of(tab.child("attachments")) is .None
+
+    update(mut s, .AttachFile("/tmp/alpha.txt"), Now {})
+    update(mut s, .AttachFile("/tmp/beta.png"), Now {})
+    let chip0 = tab.child("attachments").index(0).child("a-0")
+    let chip1 = tab.child("attachments").index(0).child("a-1")
+    let w1 = chat_scene(s, island.Assets.new())
+    assert !(w1.rect_of(chip0) is .None)
+    assert !(w1.rect_of(chip1) is .None)
+
+    chat_tap_in(mut s, chip0.child("remove"))
+    assert s.agent_attachments == ["/tmp/beta.png"]
+}
+
+test "sent user message with files renders chips, omits empty text, and tapping reveals file" {
+    let s = open_state(.Agent)
+    s.agent_current = island.core.Conversation {
+        id: "c-files"
+        title: "Files"
+        messages: [
+            island.core.ChatMessage {
+                role: .User
+                text: ""
+                files: [
+                    "/tmp/very-long-attachment-filename-that-should-truncate-cleanly.pdf"
+                    "/tmp/notes.md"
+                ]
+            }
+            island.core.ChatMessage { role: .Assistant, text: "Got them." }
+            island.core.ChatMessage {
+                role: .User
+                text: "And this one"
+                files: ["/tmp/photo.png"]
+            }
+        ]
+    }
+    let assets = island.Assets.new()
+    assets.thumbs.insert("/tmp/photo.png", ui.ImageId { raw: 42 })
+    let w = chat_scene(s, assets)
+    let msgs = in_content("agent-tab").child("stage").child("main-layer").child("body-card").child("messages-2-2")
+    let bubble2 = msgs.child("msg-2").child("bubble")
+    let chip2 = bubble2.child("files").index(0).child("f-0")
+    assert !(w.rect_of(chip2.child("thumb-wrap").child("thumb")) is .None)
+    assert !(w.rect_of(bubble2.child("text")) is .None)
+
+    chat_tap_in(mut s, chip2)
+    assert s.actions.len() == 1 && s.actions[0] == .OpenFile("reveal:/tmp/photo.png")
+
+    // With earlier shown, the attachment-only message has chips, no empty text node, and fits the 320pt bubble cap.
+    update(mut s, .AgentShowEarlier, Now {})
+    let w_all = chat_scene(s, assets)
+    let msgs_all = in_content("agent-tab").child("stage").child("main-layer").child("body-card").child("messages-0-2")
+    let bubble0 = msgs_all.child("msg-0").child("bubble")
+    let chip0 = bubble0.child("files").index(0).child("f-0")
+    let chip1 = bubble0.child("files").index(0).child("f-1")
+    assert w_all.rect_of(bubble0.child("text")) is .None
+    assert !(w_all.rect_of(chip0.child("icon")) is .None)
+    assert !(w_all.rect_of(chip1.child("icon")) is .None)
+    let .Some(br) = w_all.rect_of(bubble0) else { assert false; return }
+    assert br.w <= 320.5
+}
+
+test "AgentSend with attachments and empty text sends through the UI state" {
+    let s = open_state(.Agent)
+    update(mut s, .AttachFile("/tmp/spec.md"), Now { mono_ns: 10 })
+    update(mut s, .AgentSend, Now { mono_ns: 11 })
+    assert s.agent_attachments.is_empty()
+    assert s.agent_current.messages.len() == 1
+    assert s.agent_current.messages[0].text == ""
+    assert s.agent_current.messages[0].files == ["/tmp/spec.md"]
+}
+
+test "with 10 attachments the composer stays inside the island and stage layers lay out" {
+    let s = open_state(.Agent)
+    s.mac = true
+    for i in 0..island.core.ATTACH_MAX {
+        update(mut s, .AttachFile("/tmp/attachment-${i}.txt"), Now {})
+    }
+    let tab = in_content("agent-tab")
+    let outer = rect_in(s, CHAT_TEST_W, CHAT_TEST_H, body_id())
+    let chips = rect_in(s, CHAT_TEST_W, CHAT_TEST_H, tab.child("attachments"))
+    let composer = rect_in(s, CHAT_TEST_W, CHAT_TEST_H, tab.child("composer"))
+    let stage = rect_in(s, CHAT_TEST_W, CHAT_TEST_H, tab.child("stage"))
+    assert stage.h > 0.0
+    assert chips.y + chips.h <= composer.y + 0.5
+    assert composer.y >= outer.y && composer.y + composer.h <= outer.y + outer.h + 0.5
+    assert composer.x >= outer.x && composer.x + composer.w <= outer.x + outer.w + 0.5
+    // Three chips to a row stay within the content's side insets, and the cap is explained.
+    let content = rect_in(s, CHAT_TEST_W, CHAT_TEST_H, body_id().child("expanded").child("content"))
+    let third = rect_in(s, CHAT_TEST_W, CHAT_TEST_H, tab.child("attachments").index(0).child("a-2"))
+    assert third.x + third.w <= content.x + content.w - island.core.CONTENT_INSET + 0.5
+    let max = rect_in(s, CHAT_TEST_W, CHAT_TEST_H, tab.child("attachments").index(3).child("max"))
+    assert max.w > 0.0
+
+    // History list still lays out above the chips and composer.
+    s.agent_history_open = true
+    let history = rect_in(s, CHAT_TEST_W, CHAT_TEST_H, tab.child("stage").child("main-layer").child("history"))
+    assert history.h > 0.0 && history.y + history.h <= chips.y + 0.5
+
+    // Model picker layer still lays out above the chips and composer.
+    s.agent_history_open = false
+    s.agent_model_picker_open = true
+    let w = ui.Scene.open<island.Msg>(512, CHAT_TEST_W, CHAT_TEST_H)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let assets = island.Assets.new()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let .Some(picker) = w.rect_of(tab.child("stage").child("picker-layer").child("models")) else {
+        assert false
+        return
+    }
+    assert picker.h > 0.0 && picker.y + picker.h <= chips.y + 0.5
+}

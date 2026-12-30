@@ -184,6 +184,9 @@ test "position counts on while playing and stops at the end" {
 
 test "long titles are cut on character boundaries" {
     assert ellipsize("short", 10) == "short"
+    assert ellipsize_middle("short.txt", 9) == "short.txt"
+    assert ellipsize_middle("Screenshot at 14.32.11.png", 15) == "Screens….11.png"
+    assert ellipsize_middle("เพลงไทยยาวมาก", 5) == "เพ…าก"
     assert ellipsize("เพลงไทยยาวมาก", 5) == "เพลง…"
 }
 
@@ -472,4 +475,26 @@ test "search returns nothing for blank input" {
 test "native parser decodes search hotkey and menu item" {
     assert parse_native(std.bytes.of_str("hotkey\0search").view_of()) == .Some(.HotkeySearch)
     assert parse_native(std.bytes.of_str("menu\0search").view_of()) == .Some(.Menu(.Search))
+}
+
+test "drop_zone routes to Agent when agent zone is enabled" {
+    let all = Zones { shelf: true, airdrop: true, agent: true }
+    assert drop_zone(-200.0, all) == .Some(.Agent)
+    assert drop_zone(64.0, all) == .Some(.Agent)
+    assert drop_zone(66.0, all) == .Some(.Shelf)
+    let no_shelf = Zones { shelf: false, airdrop: true, agent: true }
+    assert drop_zone(-200.0, no_shelf) == .Some(.Agent)
+    assert drop_zone(66.0, no_shelf) == .Some(.AirDrop)
+    let only_agent = Zones { shelf: false, airdrop: false, agent: true }
+    assert drop_zone(-200.0, only_agent) == .Some(.Agent)
+    assert drop_zone(200.0, only_agent) == .Some(.Agent)
+}
+
+test "parse_native decodes picked agent event" {
+    let .Some(.Picked(zone, paths)) = parse_native("picked\0agent\0/tmp/a.png\0/tmp/b.txt") else {
+        assert false
+        return
+    }
+    assert zone == .Agent && paths == ["/tmp/a.png", "/tmp/b.txt"]
+    assert parse_native("picked\0agent") == .None
 }

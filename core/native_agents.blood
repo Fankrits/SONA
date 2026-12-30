@@ -451,16 +451,48 @@ pub fn codex_thread_start_line(id: u64, cwd: str) -> str {
     out.into_str_lossy()
 }
 
-pub fn codex_turn_start_line(id: u64, thread_id: str, text: str, model_combined: str) -> str {
+pub fn is_image_path(path: str) -> bool {
+    let bytes = std.bytes.of_str(path)
+    let dot: Option<u64> = .None
+    let i = bytes.len()
+    while i > 0 {
+        i -= 1
+        let b = bytes[i]
+        if b == 47 || b == 92 { break }
+        if b == 46 {
+            dot = .Some(i + 1)
+            break
+        }
+    }
+    let .Some(start) = dot else { return false }
+    let ext = std.bytes.Bytes.with_capacity(bytes.len() - start)
+    for j in start..bytes.len() {
+        let b = bytes[j]
+        ext.push_byte(if b >= 65 && b <= 90 { b + 32 } else { b })
+    }
+    let lower = ext.into_str_lossy()
+    lower == "png" || lower == "jpg" || lower == "jpeg" || lower == "gif" || lower == "webp"
+}
+
+pub fn codex_turn_start_line(id: u64, thread_id: str, text: str, model_combined: str, files: [str]) -> str {
     let (model, effort) = island.core.split_model_effort_id(model_combined)
-    let out = std.bytes.Bytes.with_capacity(160 + thread_id.len() + text.len() + model.len() + effort.len())
+    let out = std.bytes.Bytes.with_capacity(160 + thread_id.len() + text.len() + model.len() + effort.len() + files.len() * 64)
     out.push_str("{\"id\":")
     out.push_u64(id)
     out.push_str(",\"method\":\"turn/start\",\"params\":{\"threadId\":")
     std.json.push_str(mut out, thread_id)
     out.push_str(",\"input\":[{\"type\":\"text\",\"text\":")
     std.json.push_str(mut out, text)
-    out.push_str("}]")
+    out.push_str("}")
+    for i in 0..files.len() {
+        let path = files[i]
+        if island.core.is_image_path(path) {
+            out.push_str(",{\"type\":\"localImage\",\"path\":")
+            std.json.push_str(mut out, path)
+            out.push_str("}")
+        }
+    }
+    out.push_str("]")
     if !model.is_empty() {
         out.push_str(",\"model\":")
         std.json.push_str(mut out, model)

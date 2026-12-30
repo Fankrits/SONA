@@ -1,0 +1,344 @@
+namespace island
+
+const SEARCH_WIN_W: f32 = 516.0
+const SEARCH_WIN_H: f32 = 392.0
+
+priv fn search_tab_id() -> ui.Id { in_content("search-tab") }
+priv fn search_bar_id() -> ui.Id { search_tab_id().child("bar") }
+priv fn search_results_id() -> ui.Id { search_tab_id().child("results") }
+priv fn search_scroll_id(start: u64) -> ui.Id { search_results_id().child("results-scroll-${start}") }
+
+priv fn search_open_scene(s: island.State) -> ui.Scene<island.Msg> {
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, SEARCH_WIN_W, SEARCH_WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    w
+}
+
+priv fn search_send_key(mut s: island.State, key: ui.KeyIn, mods: ui.Mods) {
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, SEARCH_WIN_W, SEARCH_WIN_H)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    w.input_with(mut s, .Focus { id: island.search_input_id() }, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
+        island.update(mut s, msg, island.Now {})
+        move cmds
+    }
+    w.input_with(mut s, .Key { key, mods }, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
+        island.update(mut s, msg, island.Now {})
+        move cmds
+    }
+}
+
+priv fn search_tap_at(mut s: island.State, id: ui.Id) {
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, SEARCH_WIN_W, SEARCH_WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    w.input_with(mut s, .Activate { id }, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
+        island.update(mut s, msg, island.Now {})
+        move cmds
+    }
+}
+
+priv fn search_sample_results() -> Vec<island.core.SearchResult> {
+    [
+        island.core.SearchResult { kind: .App, title: "Arc", subtitle: "Application", target: "/Applications/Arc.app" }
+        island.core.SearchResult { kind: .File, title: "report.pdf", subtitle: "/Users/ada/Docs", target: "/Users/ada/Docs/report.pdf" }
+        island.core.SearchResult { kind: .File, title: "notes.md", subtitle: "/Users/ada/Docs", target: "/Users/ada/Docs/notes.md" }
+        island.core.SearchResult { kind: .Web, title: "Search the web for \"a\"", subtitle: "Google Search", target: "https://www.google.com/search?q=a" }
+    ]
+}
+
+priv fn search_state_with_results() -> island.State {
+    let s = open_state(.Search)
+    s.mac = true
+    s.search_field.set("a")
+    s.search_results = search_sample_results()
+    s
+}
+
+test "search bar paperclip shows only when mac and agent-in-search are enabled" {
+    let id = search_bar_id().child("attach")
+
+    let on = open_state(.Search)
+    on.mac = true
+    let w_on = search_open_scene(on)
+    assert !(w_on.rect_of(id) is .None)
+    search_tap_at(mut on, id)
+    assert on.actions == [.Pick(.Agent)]
+
+    let no_mac = open_state(.Search)
+    no_mac.mac = false
+    assert search_open_scene(no_mac).rect_of(id) is .None
+
+    let no_agent = open_state(.Search)
+    no_agent.mac = true
+    no_agent.settings.agent = false
+    assert search_open_scene(no_agent).rect_of(id) is .None
+
+    let no_in_search = open_state(.Search)
+    no_in_search.mac = true
+    no_in_search.settings.agent_in_search = false
+    assert search_open_scene(no_in_search).rect_of(id) is .None
+}
+
+test "attachment chips render directly below the search bar when files are pending" {
+    let empty = open_state(.Search)
+    let w_empty = search_open_scene(empty)
+    assert w_empty.rect_of(search_tab_id().child("attachments")) is .None
+
+    let s = open_state(.Search)
+    s.attach(["/tmp/one.txt", "/tmp/two.png"])
+    let bar = rect_in(s, SEARCH_WIN_W, SEARCH_WIN_H, search_bar_id())
+    let chips = rect_in(s, SEARCH_WIN_W, SEARCH_WIN_H, search_tab_id().child("attachments"))
+    assert chips.y >= bar.y + bar.h
+    assert chips.h > 0.0
+}
+
+test "file result attach button appears only for files when agent-in-search is on" {
+    let s = search_state_with_results()
+    let sc = search_scroll_id(0)
+    let w = search_open_scene(s)
+    // App and Web rows never have an attach button.
+    assert w.rect_of(sc.child("row-0").child("attach")) is .None
+    assert w.rect_of(sc.child("row-3").child("attach")) is .None
+    // File rows have the attach control slot while agent-in-search is on.
+    assert !(w.rect_of(sc.child("row-1").child("attach")) is .None)
+    assert !(w.rect_of(sc.child("row-2").child("attach")) is .None)
+
+    // Unselected, unhovered file row ignores clicks on attach.
+    search_tap_at(mut s, sc.child("row-1").child("attach"))
+    assert s.agent_attachments.is_empty()
+
+    // Selected file row attaches when its paperclip is clicked.
+    s.search_selected = 1
+    search_tap_at(mut s, sc.child("row-1").child("attach"))
+    assert s.agent_attachments == ["/Users/ada/Docs/report.pdf"]
+    assert s.search_field.value.is_empty()
+    assert s.focus_search
+
+    // Clicking the rest of the selected row still opens the file.
+    let s_open = search_state_with_results()
+    s_open.search_selected = 1
+    search_tap_at(mut s_open, sc.child("row-1"))
+    assert s_open.agent_attachments.is_empty()
+    assert s_open.actions == [.OpenFile("/Users/ada/Docs/report.pdf")]
+
+    // Hovering an unselected file row enables its attach button.
+    let s_hov = search_state_with_results()
+    s_hov.search_selected = 0
+    let assets = island.Assets.new()
+    let w_hov = ui.Scene.open<island.Msg>(512, SEARCH_WIN_W, SEARCH_WIN_H)
+    let sh = ui.FakeShell {}
+    let _ = w_hov.step_with(s_hov, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let .Some(row_r) = w_hov.rect_of(sc.child("row-2")) else { assert false; return }
+    w_hov.input_with(mut s_hov, .Move { x: row_r.x + 20.0, y: row_r.y + row_r.h / 2.0 }, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
+        island.update(mut s, msg, island.Now {})
+        move cmds
+    }
+    let _ = w_hov.step_with(s_hov, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    w_hov.input_with(mut s_hov, .Activate { id: sc.child("row-2").child("attach") }, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
+        island.update(mut s, msg, island.Now {})
+        move cmds
+    }
+    assert s_hov.agent_attachments == ["/Users/ada/Docs/notes.md"]
+
+    // Disabled agent-in-search hides attach buttons on file rows.
+    let s_off = search_state_with_results()
+    s_off.settings.agent_in_search = false
+    let w_off = search_open_scene(s_off)
+    assert w_off.rect_of(sc.child("row-1").child("attach")) is .None
+}
+
+test "Cmd+Shift+A attaches the highlighted file or the first file while Ask is highlighted" {
+    let chord = ui.Mods { cmd: true, shift: true }
+    let sc = search_scroll_id(0)
+
+    // App row highlighted (no attachments): no hint, Cmd+Shift+A does nothing.
+    let s_app = search_state_with_results()
+    let w_app = search_open_scene(s_app)
+    assert w_app.rect_of(sc.child("row-0").child("attach-hint")) is .None
+    assert w_app.rect_of(sc.child("row-1").child("attach-hint")) is .None
+    search_send_key(mut s_app, .Char('a'), chord)
+    assert s_app.agent_attachments.is_empty()
+
+    // File row highlighted: shows hint and Cmd+Shift+A attaches that file.
+    let s_file = search_state_with_results()
+    s_file.search_selected = 2
+    let w_file = search_open_scene(s_file)
+    assert !(w_file.rect_of(sc.child("row-2").child("attach-hint")) is .None)
+    assert w_file.rect_of(sc.child("row-1").child("attach-hint")) is .None
+    search_send_key(mut s_file, .Char('a'), chord)
+    assert s_file.agent_attachments == ["/Users/ada/Docs/notes.md"]
+
+    // Web row highlighted: no hint, Cmd+Shift+A does nothing.
+    let s_web = search_state_with_results()
+    s_web.search_selected = 3
+    let w_web = search_open_scene(s_web)
+    assert w_web.rect_of(sc.child("row-3").child("attach-hint")) is .None
+    search_send_key(mut s_web, .Char('a'), chord)
+    assert s_web.agent_attachments.is_empty()
+
+    // Ask row highlighted (with pending attachment): targets the first file (row 1), skipping App (row 0).
+    let s_ask = search_state_with_results()
+    s_ask.attach(["/tmp/existing.txt"])
+    let w_ask = search_open_scene(s_ask)
+    assert !(w_ask.rect_of(sc.child("row-1").child("attach-hint")) is .None)
+    assert w_ask.rect_of(sc.child("row-2").child("attach-hint")) is .None
+    search_send_key(mut s_ask, .Char('a'), chord)
+    assert s_ask.agent_attachments == ["/tmp/existing.txt", "/Users/ada/Docs/report.pdf"]
+}
+
+test "with pending attachments and an empty query, Ask row is shown and starts chat with files" {
+    let s = open_state(.Search)
+    s.attach(["/tmp/a.txt", "/tmp/b.png"])
+    let w = search_open_scene(s)
+    assert w.rect_of(search_tab_id().child("empty")) is .None
+    assert !(w.rect_of(search_results_id().child("row-agent")) is .None)
+
+    // Clicking Ask row starts a new agent chat carrying both files.
+    let s_click = open_state(.Search)
+    s_click.attach(["/tmp/a.txt", "/tmp/b.png"])
+    search_tap_at(mut s_click, search_results_id().child("row-agent"))
+    assert s_click.tab == .Agent && s_click.agent_attachments.is_empty()
+    assert s_click.agent_current.messages.len() == 1
+    assert s_click.agent_current.messages[0].files == ["/tmp/a.txt", "/tmp/b.png"]
+
+    // Pressing Enter sends StartAgentFromSearch carrying both files.
+    let s_enter = open_state(.Search)
+    s_enter.attach(["/tmp/a.txt", "/tmp/b.png"])
+    search_send_key(mut s_enter, .Enter, ui.Mods {})
+    assert s_enter.tab == .Agent && s_enter.agent_attachments.is_empty()
+    assert s_enter.agent_current.messages.len() == 1
+    assert s_enter.agent_current.messages[0].files == ["/tmp/a.txt", "/tmp/b.png"]
+}
+
+test "with pending attachments, Down/Up/Edit/Clear move cleanly between Ask row and results" {
+    let s = search_state_with_results()
+    s.attach(["/tmp/doc.pdf"])
+    let w = search_open_scene(s)
+    // Ask row shows "+1 file" marker when query is non-empty.
+    assert !(w.rect_of(search_results_id().child("row-agent").child("words").child("files")) is .None)
+
+    // First Down moves into results (row 0).
+    update(mut s, .SearchMove(1), Now {})
+    assert s.search_in_results && s.search_selected == 0
+
+    // Enter while row 0 is selected opens row 0 instead of asking agent.
+    let s_open = s
+    search_send_key(mut s_open, .Enter, ui.Mods {})
+    assert s_open.actions == [.OpenFile("/Applications/Arc.app")]
+
+    // Cmd+Enter while row 0 is selected still starts agent chat with files.
+    let s_cmd = search_state_with_results()
+    s_cmd.attach(["/tmp/doc.pdf"])
+    update(mut s_cmd, .SearchMove(1), Now {})
+    search_send_key(mut s_cmd, .Enter, ui.Mods { cmd: true })
+    assert s_cmd.tab == .Agent
+    assert s_cmd.agent_current.messages[0].files == ["/tmp/doc.pdf"]
+
+    // Up from row 0 returns to Ask row.
+    let s_nav = search_state_with_results()
+    s_nav.attach(["/tmp/doc.pdf"])
+    update(mut s_nav, .SearchMove(1), Now {})
+    assert s_nav.search_in_results
+    update(mut s_nav, .SearchMove(-1), Now {})
+    assert !s_nav.search_in_results && s_nav.search_selected == 0
+
+    // Up from Ask row wraps to last result; Down past last wraps back to Ask row.
+    update(mut s_nav, .SearchMove(-1), Now {})
+    assert s_nav.search_in_results && s_nav.search_selected == 3
+    update(mut s_nav, .SearchMove(1), Now {})
+    assert !s_nav.search_in_results && s_nav.search_selected == 0
+
+    // Editing the query returns to Ask row.
+    update(mut s_nav, .SearchMove(1), Now {})
+    update(mut s_nav, .SearchMove(1), Now {})
+    assert s_nav.search_in_results && s_nav.search_selected == 1
+    update(mut s_nav, .SearchEdit { change: ui.FieldChange { operation: .Type, selection: s_nav.search_field.selection, text: "ab" } }, Now {})
+    assert !s_nav.search_in_results && s_nav.search_selected == 0
+
+    // Clearing the query returns to Ask row.
+    update(mut s_nav, .SearchMove(1), Now {})
+    update(mut s_nav, .SearchClear, Now {})
+    assert !s_nav.search_in_results && s_nav.search_selected == 0
+}
+
+test "without attachments, search selection and empty state stay unchanged" {
+    let empty = open_state(.Search)
+    let w_empty = search_open_scene(empty)
+    assert !(w_empty.rect_of(search_tab_id().child("empty")) is .None)
+    assert w_empty.rect_of(search_results_id().child("row-agent")) is .None
+
+    let s = search_state_with_results()
+    let w = search_open_scene(s)
+    // Ask row is shown without the "+N files" marker.
+    assert !(w.rect_of(search_results_id().child("row-agent")) is .None)
+    assert w.rect_of(search_results_id().child("row-agent").child("words").child("files")) is .None
+    // Down/Up wrap across results only (never setting search_in_results).
+    update(mut s, .SearchMove(-1), Now {})
+    assert s.search_selected == 3 && !s.search_in_results
+    update(mut s, .SearchMove(1), Now {})
+    assert s.search_selected == 0 && !s.search_in_results
+    // Enter opens row 0 directly.
+    search_send_key(mut s, .Enter, ui.Mods {})
+    assert s.actions == [.OpenFile("/Applications/Arc.app")]
+}
+
+test "search layout keeps Ask row and highlighted result inside the island across search_max and chip counts" {
+    let files: Vec<str> = [
+        "/tmp/f0.txt", "/tmp/f1.txt", "/tmp/f2.txt", "/tmp/f3.txt", "/tmp/f4.txt",
+        "/tmp/f5.txt", "/tmp/f6.txt", "/tmp/f7.txt", "/tmp/f8.txt", "/tmp/f9.txt",
+    ]
+    for max_r in [3u64, 6, 8] {
+        for chip_n in [0u64, 1, 2, 3, 10] {
+            let s = open_state(.Search)
+            s.mac = true
+            s.settings.search_max = max_r
+            s.search_field.set("f")
+            let res: Vec<island.core.SearchResult> = []
+            for i in 0..max_r {
+                res.push(island.core.SearchResult { kind: .File, title: "file-${i}.txt", subtitle: "/tmp", target: "/tmp/file-${i}.txt" })
+            }
+            s.search_results = res
+            for j in 0..chip_n {
+                s.attach([files[j].clone()])
+            }
+            // Start state: Ask row pinned and visible inside the island body.
+            let w = search_open_scene(s)
+            let .Some(body) = w.rect_of(body_id()) else { assert false; return }
+            let .Some(ask) = w.rect_of(search_results_id().child("row-agent")) else { assert false; return }
+            assert ask.y >= body.y && ask.y + ask.h <= body.y + body.h + 0.5
+            assert ask.x >= body.x && ask.x + ask.w <= body.x + body.w + 0.5
+            if chip_n > 0 {
+                let .Some(chips) = w.rect_of(search_tab_id().child("attachments")) else { assert false; return }
+                let .Some(bar) = w.rect_of(search_bar_id()) else { assert false; return }
+                assert chips.y >= bar.y + bar.h
+                assert chips.y + chips.h <= ask.y
+                assert chips.y + chips.h <= body.y + body.h + 0.5
+            }
+            // Navigate to the last result: it must stay fully visible inside the scroll box and body.
+            let s_last = s
+            if chip_n > 0 {
+                update(mut s_last, .SearchMove(-1), Now {})
+            } else {
+                s_last.search_selected = max_r - 1
+            }
+            let w_last = search_open_scene(s_last)
+            let .Some(body_last) = w_last.rect_of(body_id()) else { assert false; return }
+            let found_last = false
+            for start in 0..max_r {
+                if w_last.rect_of(search_scroll_id(start).child("row-${max_r - 1}")) is .Some(row_r) {
+                    let .Some(sc_r) = w_last.rect_of(search_scroll_id(start)) else { assert false; return }
+                    assert row_r.y >= sc_r.y - 0.5 && row_r.y + row_r.h <= sc_r.y + sc_r.h + 0.5
+                    assert row_r.y >= body_last.y && row_r.y + row_r.h <= body_last.y + body_last.h + 0.5
+                    found_last = true
+                }
+            }
+            assert found_last
+        }
+    }
+}

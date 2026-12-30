@@ -31,6 +31,7 @@ ICONS = [  # (Blood variant, weight, file stem)
     ("File", "fill", "file-fill"),
     ("Info", "fill", "info-fill"),
     ("Window", "fill", "app-window-fill"),
+    ("Paperclip", "bold", "paperclip-bold"),
 ]
 
 paths = []

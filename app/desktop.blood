@@ -10,6 +10,8 @@ pub extern service Desktop {
     fn start(drops: [u8]) -> i32 = "sona_start";
     /// Lets files be dropped on the island's window, or with 0 refuses them. Safe to call again.
     fn accept_drops(on: u32) = "sona_accept_drops";
+    /// Lets plain Cmd+V attach clipboard files or images to the agent while `on` is non-zero.
+    fn set_paste_attach(on: u32) = "sona_set_paste_attach";
     fn set_key_window(on: u32) = "sona_set_key_window";
     fn set_search_hotkey(kind: u32) = "sona_set_search_hotkey";
     fn set_agent_hotkey(kind: u32) = "sona_set_agent_hotkey";

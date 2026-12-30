@@ -6,7 +6,7 @@ pub fn on_native(mut s: island.State, event: island.core.NativeEvent, now: islan
     match event {
         .DragOver(dx) => {
             let zones = s.zones()
-            if zones.shelf || zones.airdrop {
+            if zones.shelf || zones.airdrop || zones.agent {
                 s.drag = .Some(dx)
                 island.open_island(mut s)
             }
@@ -26,7 +26,7 @@ pub fn on_native(mut s: island.State, event: island.core.NativeEvent, now: islan
                 island.take_files(mut s, zone, paths)
             }
         }
-        // Written after the drop, when the pointer may be gone, so the island is not opened.
+        // Written after the drop, when the pointer may be gone, so the island is not opened for shelf/AirDrop.
         .Promised(dx, paths) => {
             match island.core.drop_zone(dx, s.zones()) {
                 .Some(.Shelf) => {
@@ -34,6 +34,7 @@ pub fn on_native(mut s: island.State, event: island.core.NativeEvent, now: islan
                     s.tab = .Shelf
                 }
                 .Some(.AirDrop) => island.take_files(mut s, .AirDrop, paths)
+                .Some(.Agent) => island.take_files(mut s, .Agent, paths)
                 .None => {}
             }
         }
@@ -86,6 +87,16 @@ priv fn take_files(mut s: island.State, zone: island.core.DropZone, paths: Vec<s
         .AirDrop => {
             if s.zones().shelf && s.settings.keep_airdropped { s.shelf.add(paths) }
             s.actions.push(.Airdrop(paths.clone()))
+        }
+        .Agent => {
+            s.attach(paths)
+            if s.shown_tab() == .Some(.Search) {
+                s.focus_search = true
+            } else {
+                s.tab = .Agent
+                s.focus_agent = true
+            }
+            island.open_island(mut s)
         }
     }
 }

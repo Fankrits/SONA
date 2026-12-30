@@ -111,6 +111,16 @@ pub fn detect_available_presets(custom_cmd: str, custom_args: str) -> Vec<island
     out
 }
 
+/// The commands of the catalog's agents that are installed.
+pub fn detect_catalog_agents() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    for (_, command) in island.core.agent_catalog() {
+        let parts = island.split_ws(command)
+        if !parts.is_empty() && island.resolve_binary(parts[0]) is .Some(_) { out.push(command.clone()) }
+    }
+    out
+}
+
 priv fn build_preset_key(preset: island.core.AgentPreset, custom_cmd: str, custom_args: str, cwd: str) -> str {
     "${island.preset_name(preset)}\n${custom_cmd.trim()}\n${custom_args.trim()}\n${cwd.trim()}"
 }
@@ -314,15 +324,15 @@ pub fn AcpBridge.request_new_session(mut b: island.AcpBridge, cwd: str) needs { 
 }
 
 /// Sends a user prompt to the active session.
-pub fn AcpBridge.send_prompt(mut b: island.AcpBridge, text: str) needs { std.sys.Process } {
+pub fn AcpBridge.send_prompt(mut b: island.AcpBridge, text: str, files: [str]) needs { std.sys.Process } {
     if !b.is_running() || b.session_id.is_empty() { return }
     let id = b.next_id
     b.next_id = b.next_id + 1
     b.prompt_id = id
     match b.proto {
-        .Acp => island.write_line(mut b, island.core.acp_prompt_line(id, b.session_id, text))
-        .ClaudeStream => island.write_line(mut b, island.core.claude_prompt_line(text))
-        .CodexAppServer => island.write_line(mut b, island.core.codex_turn_start_line(id, b.session_id, text, b.active_model))
+        .Acp => island.write_line(mut b, island.core.acp_prompt_line(id, b.session_id, text, files))
+        .ClaudeStream => island.write_line(mut b, island.core.claude_prompt_line(island.core.with_file_list(text, files)))
+        .CodexAppServer => island.write_line(mut b, island.core.codex_turn_start_line(id, b.session_id, island.core.with_file_list(text, files), b.active_model, files))
     }
 }
 

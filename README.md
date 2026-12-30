@@ -20,6 +20,10 @@ notes say how to install each and what the system asks at first start.
 - **File shelf** (macOS): drag files onto the island to park them, and drag them out into any app.
   Click one to open it; add files with a panel too
 - **AirDrop** (macOS): drop files on the island's AirDrop side, or choose them, and pick a nearby device
+- **Agent chat attachments:** send up to 10 files with a message. On macOS, drop them on the chat or
+  search tab, paste copied files or screenshots with ⌘V, or use the paperclip button. Pictures show
+  as thumbnails. In search, ⌘⇧A attaches the selected file, and Enter then asks the agent about what
+  is attached
 - **Timer:** three presets you can change, pause and reset. The island opens by itself when it ends
 - **Settings window:** a page each for general, island, media (which player to follow), timer, file
   shelf, AirDrop and about. On macOS a menu bar item opens it, and the app can start at login
@@ -135,12 +139,12 @@ cost the most credits.
 | Settings | `~/.config/sona/settings.json` | `%APPDATA%\sona\settings.json` | `~/Library/Application Support/sona/settings.json` |
 | Cover cache | `~/.cache/sona/` | `%LOCALAPPDATA%\sona\` | `~/Library/Caches/sona/` |
 | File shelf | | | `shelf.json` beside the settings |
-| Promised files (from Photos, Mail) | | | `drops/` beside the settings |
+| Promised files (from Photos, Mail) and pasted images | | | `drops/` beside the settings |
 
 The settings file is JSON; anything missing or unreadable gets its default. The shelf file only lists
 paths, so removing a file from the shelf never touches the file itself. The `drops/` folder holds
-copies only of files that did not exist before they were dropped, and is emptied of those no longer
-on the shelf when the app starts.
+copies only of files that did not exist before they were dropped or pasted, and when the app starts it
+is emptied of those that neither the shelf nor a saved chat points at.
 
 ## Layout
 

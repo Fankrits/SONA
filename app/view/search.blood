@@ -3,44 +3,128 @@ namespace island.view
 
 priv const SEARCH_BAR_H: f32 = 44.0
 priv const SEARCH_ROW_H: f32 = 40.0
+priv const SEARCH_ROW_GAP: f32 = 2.0
 priv const SEARCH_ICON_PT: f32 = 24.0
+priv const SEARCH_CARD_PAD: f32 = 6.0
+priv const SEARCH_CARD_BORDER: f32 = 1.0
+// A row's width: the 440pt island less its side insets and the card's padding and border.
+priv const SEARCH_ROW_W: f32 = 390.0
+priv const SEARCH_TAB_GAP: f32 = 8.0
+priv const SEARCH_HEADER_H: f32 = 30.0
+priv const SEARCH_HEADER_GAP: f32 = 6.0
+priv const SEARCH_EXPANDED_PAD_Y: f32 = 22.0
 
 priv fn search_changed(move change: ui.FieldChange) -> island.Msg {
     .SearchEdit { change: move change }
 }
 
+priv fn search_agent_enabled(s: island.State) -> bool {
+    s.settings.agent && s.settings.agent_in_search
+}
+
+priv fn search_has_attachments(s: island.State) -> bool {
+    search_agent_enabled(s) && !s.agent_attachments.is_empty()
+}
+
+priv fn search_agent_first(s: island.State) -> bool {
+    if !search_agent_enabled(s) { return false }
+    let raw = s.search_field.value.trim()
+    raw.starts_with("? ") || !s.agent_attachments.is_empty()
+}
+
+priv fn search_ask_is_highlighted(s: island.State) -> bool {
+    if !search_agent_enabled(s) { return false }
+    let raw = s.search_field.value.trim()
+    if raw.starts_with("? ") { return true }
+    !s.agent_attachments.is_empty() && (!s.search_in_results || s.search_results.is_empty())
+}
+
+/// Index of the file result that Cmd+Shift+A attaches, if any.
+priv fn search_attach_target(s: island.State) -> Option<u64> {
+    if !search_agent_enabled(s) { return .None }
+    if search_ask_is_highlighted(s) {
+        for i in 0..s.search_results.len() {
+            if s.search_results[i].kind == .File { return .Some(i) }
+        }
+        return .None
+    }
+    if s.search_selected < s.search_results.len() && s.search_results[s.search_selected].kind == .File {
+        return .Some(s.search_selected)
+    }
+    .None
+}
+
+priv fn search_files_label(count: u64) -> str {
+    if count == 1 { "1 file" } else { "${count} files" }
+}
+
+priv fn search_scroll_height(s: island.State, pinned_ask: bool) -> f32 {
+    let shown: f32 = if search_agent_enabled(s) { attachments_height(s) } else { 0.0 }
+    let chips_h: f32 = if shown > 0.0 { shown + SEARCH_TAB_GAP } else { 0.0 }
+    let ask_h: f32 = if pinned_ask { SEARCH_ROW_H + SEARCH_ROW_GAP } else { 0.0 }
+    let used = SEARCH_EXPANDED_PAD_Y
+        + SEARCH_HEADER_H + SEARCH_HEADER_GAP
+        + SEARCH_BAR_H + SEARCH_TAB_GAP
+        + chips_h
+        + 2.0 * (SEARCH_CARD_PAD + SEARCH_CARD_BORDER)
+        + ask_h
+    std.f32.max(island.core.SEARCH_H - used, SEARCH_ROW_H)
+}
+
+priv fn search_scroll_start(total: u64, selected: u64, show_selected: bool, viewport_h: f32) -> u64 {
+    if !show_selected || total == 0 { return 0 }
+    let step = SEARCH_ROW_H + SEARCH_ROW_GAP
+    let visible: u64 = if viewport_h < SEARCH_ROW_H {
+        1
+    } else {
+        ((viewport_h + SEARCH_ROW_GAP) / step).to_u64()
+    }
+    let fit = std.num.max(visible, 1)
+    if selected < fit { 0 } else { selected + 1 - fit }
+}
+
+priv fn search_handle_input(s: island.State, move ev: ui.InputEvent) -> ui.Reply<island.Msg> {
+    match ev.kind {
+        .Key { key, .. } => {
+            if key == .Down {
+                .Send(.SearchMove(1))
+            } else if key == .Up {
+                .Send(.SearchMove(-1))
+            } else if ev.mods.cmd && ev.mods.shift && (key == .Char('a') || key == .Char('A')) {
+                if search_attach_target(s) is .Some(ix) {
+                    .Send(.AttachFile(s.search_results[ix].target.clone()))
+                } else {
+                    .Pass
+                }
+            } else if key == .Enter {
+                let raw = s.search_field.value.trim()
+                let ask = search_agent_enabled(s) && (ev.mods.cmd || raw.starts_with("? ") || search_ask_is_highlighted(s))
+                if ask {
+                    .Send(.StartAgentFromSearch)
+                } else {
+                    .Send(.SearchSubmit)
+                }
+            } else if key == .Escape {
+                if !s.search_field.value.is_empty() { .Send(.SearchClear) } else { .Send(.Hover(false)) }
+            } else {
+                .Pass
+            }
+        }
+        _ => .Pass
+    }
+}
+
 priv fn search(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
-    v.col("search-tab", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+    v.col("search-tab", ui.Box { h: .Fill, gap: SEARCH_TAB_GAP }) { mut v =>
         search_bar(s, assets, mut v)
-        if s.search_field.value.trim().is_empty() {
+        if search_agent_enabled(s) { attachment_chips(s, assets, mut v) }
+        if s.search_field.value.trim().is_empty() && !search_has_attachments(s) {
             search_empty(s, assets, mut v)
         } else {
             search_results(s, assets, mut v)
         }
     }
-    v.on_input { move ev =>
-        match ev.kind {
-            .Key { key, .. } => {
-                if key == .Down {
-                    .Send(.SearchMove(1))
-                } else if key == .Up {
-                    .Send(.SearchMove(-1))
-                } else if key == .Enter {
-                    let q = s.search_field.value.trim()
-                    if (ev.mods.cmd || q.starts_with("? ")) && s.settings.agent && s.settings.agent_in_search {
-                        .Send(.StartAgentFromSearch)
-                    } else {
-                        .Send(.SearchSubmit)
-                    }
-                } else if key == .Escape {
-                    if !s.search_field.value.is_empty() { .Send(.SearchClear) } else { .Send(.Hover(false)) }
-                } else {
-                    .Pass
-                }
-            }
-            _ => .Pass
-        }
-    }
+    v.on_input { move ev => search_handle_input(s, move ev) }
 }
 
 /// Single clean capsule search bar with a borderless input inside (no double focus box).
@@ -72,33 +156,15 @@ priv fn search_bar(s: island.State, assets: island.Assets, mut v: ui.View<island
                 ui.FieldSpec { style: input_style },
                 search_changed,
             )
-            v.on_input { move ev =>
-                match ev.kind {
-                    .Key { key, .. } => {
-                        if key == .Down {
-                            .Send(.SearchMove(1))
-                        } else if key == .Up {
-                            .Send(.SearchMove(-1))
-                        } else if key == .Enter {
-                            let q = s.search_field.value.trim()
-                            if (ev.mods.cmd || q.starts_with("? ")) && s.settings.agent && s.settings.agent_in_search {
-                                .Send(.StartAgentFromSearch)
-                            } else {
-                                .Send(.SearchSubmit)
-                            }
-                        } else if key == .Escape {
-                            if !s.search_field.value.is_empty() { .Send(.SearchClear) } else { .Send(.Hover(false)) }
-                        } else {
-                            .Pass
-                        }
-                    }
-                    _ => .Pass
-                }
-            }
+            v.on_input { move ev => search_handle_input(s, move ev) }
         }
         if !s.search_field.value.is_empty() {
             let clear = island.view.Button { side: 24.0, glyph: 11.0, fill: 0x22, ink: island.ICON_DIM }
             icon_button(mut v, assets, "clear", "Clear search", .Close, clear, .SearchClear)
+        }
+        if s.mac && search_agent_enabled(s) {
+            let attach = island.view.Button { side: 24.0, glyph: 14.0, fill: 0, ink: island.ICON_DIM }
+            icon_button(mut v, assets, "attach", "Attach files", .Paperclip, attach, .Pick(.Agent))
         }
     }
 }
@@ -127,20 +193,43 @@ priv fn search_empty(s: island.State, assets: island.Assets, mut v: ui.View<isla
 /// Rounded container card holding the fuzzy-matched result rows and optional Ask Agent action.
 priv fn search_results(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     let raw = s.search_field.value.trim()
-    let show_agent = s.settings.agent && s.settings.agent_in_search && !raw.is_empty()
-    let agent_first = show_agent && raw.starts_with("? ")
+    let show_agent = search_agent_enabled(s) && (!raw.is_empty() || !s.agent_attachments.is_empty())
+    let agent_first = search_agent_first(s)
+    let ask_highlighted = search_ask_is_highlighted(s)
+    let attach_target = search_attach_target(s)
+    let count = s.search_results.len()
+    let viewport_h = search_scroll_height(s, show_agent)
+    let start = if count == 0 {
+        0
+    } else {
+        search_scroll_start(count, s.search_selected, !ask_highlighted, viewport_h)
+    }
     let card = v.style(ui.Style {
         bg: .Some(island.gray(0x0b))
         border: .Some(island.gray(0x26))
-        border_w: 1.0
+        border_w: SEARCH_CARD_BORDER
         radius: 18.0
-        pad: ui.Insets.xy(6.0, 6.0)
+        pad: ui.Insets.xy(SEARCH_CARD_PAD, SEARCH_CARD_PAD)
+        clip_children: true
     })
-    v.col("results", ui.Box { h: .Fill, gap: 2.0, style: card }) { mut v =>
-        if agent_first { ask_agent_row(s, assets, mut v, raw, true) }
-        for i in 0..s.search_results.len() {
-            let selected = !agent_first && i == s.search_selected
-            result_row(s, assets, mut v, i, selected)
+    v.col("results", ui.Box { h: .Fill, gap: SEARCH_ROW_GAP, style: card }) { mut v =>
+        if agent_first { ask_agent_row(s, assets, mut v, raw, ask_highlighted) }
+        if count > 0 {
+            // A list that fits hugs its rows, so the Ask row follows the last result.
+            let fits = (count - start).to_f32() * (SEARCH_ROW_H + SEARCH_ROW_GAP) - SEARCH_ROW_GAP <= viewport_h
+            let list_h: ui.Sizing = if fits { .Hug } else { .Fill }
+            v.scroll("results-scroll-${start}", ui.Box { w: .Fill, h: list_h, gap: SEARCH_ROW_GAP }) { mut v =>
+                for i in start..count {
+                    let selected = !ask_highlighted && i == s.search_selected
+                    let is_attach_target = attach_target == .Some(i)
+                    result_row(s, assets, mut v, i, selected, is_attach_target)
+                }
+            }
+        } else if agent_first {
+            v.col("empty-hint", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                let small = type_style(mut v, 12.0, ui.FACE_REGULAR, island.SECONDARY)
+                v.text("hint", "Type to search apps or files, or press Enter to ask", small)
+            }
         }
         if show_agent && !agent_first { ask_agent_row(s, assets, mut v, raw, false) }
     }
@@ -148,6 +237,22 @@ priv fn search_results(s: island.State, assets: island.Assets, mut v: ui.View<is
 
 priv fn ask_agent_row(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, raw: str, highlighted: bool) {
     let prompt = if raw.starts_with("? ") && raw.len() > 2 { raw[2..raw.len()].trim() } else { raw }
+    let agent_name = island.preset_name(s.settings.agent_preset)
+    let file_count = s.agent_attachments.len()
+    let has_files = file_count > 0
+    let asked: str = if prompt.is_empty() && has_files {
+        "Ask ${agent_name} about ${search_files_label(file_count)}"
+    } else {
+        "Ask ${agent_name}: ${prompt}"
+    }
+    let marker_text: str = if has_files && !prompt.is_empty() { "+${search_files_label(file_count)}" } else { "" }
+    let key_hint: str = if highlighted { "NEW CHAT ↵" } else { "NEW CHAT ⌘↵" }
+    let title_font = ui.Font.sized(14.0, ui.FACE_MEDIUM)
+    // What the padding, the icon, both gaps, the key hint and the file count leave.
+    let title_w = SEARCH_ROW_W - 24.0 - SEARCH_ICON_PT - 24.0
+        - v.measure_text(key_hint, ui.Font.sized(10.5, ui.FACE_TABULAR_MONO))
+        - (if marker_text.is_empty() { 0.0 } else { v.measure_text(marker_text, ui.Font.sized(11.0, ui.FACE_REGULAR)) + 6.0 })
+    let label = fit_text(mut v, asked, title_font, title_w - 2.0, false)
     let style = v.style(ui.Style {
         bg: if highlighted { .Some(island.gray(0x20)) } else { .None }
         hover_bg: .Some(island.gray(0x1a))
@@ -155,53 +260,82 @@ priv fn ask_agent_row(s: island.State, assets: island.Assets, mut v: ui.View<isl
         pad: ui.Insets { left: 10.0, top: 0.0, right: 14.0, bottom: 0.0 }
     })
     let badge = v.style(ui.Style { bg: .Some(island.gray(0x1e)), radius: 6.0 })
+    let words_clip = v.style(ui.Style { clip_children: true })
     v.row("row-agent", ui.Box { h: .Fixed { pt: SEARCH_ROW_H }, gap: 12.0, align: .Center, style }) { mut v =>
         v.col("icon", ui.Box { w: .Fixed { pt: SEARCH_ICON_PT }, h: .Fixed { pt: SEARCH_ICON_PT }, align: .Center, justify: .Center, style: badge }) { mut v =>
             glyph(mut v, assets, "glyph", .Agent, 14.0, 0.95)
         }
-        v.row("words", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        v.row("words", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: words_clip }) { mut v =>
             let title = type_style(mut v, 14.0, ui.FACE_MEDIUM, if highlighted { island.BRIGHT } else { 0xd8 })
-            v.text("title", island.core.ellipsize("Ask ${island.preset_name(s.settings.agent_preset)}: ${prompt}", 38), title)
+            v.text("title", label, title)
+            if !marker_text.is_empty() {
+                let marker = type_style(mut v, 11.0, ui.FACE_REGULAR, island.SECONDARY)
+                v.text("files", marker_text, marker)
+            }
         }
         let meta = type_style(mut v, 10.5, ui.FACE_TABULAR_MONO, island.SECONDARY)
-        let key_hint = if highlighted { "NEW CHAT ↵" } else { "NEW CHAT ⌘↵" }
         v.text("hint", key_hint, meta)
     }
     v.on_click(.StartAgentFromSearch)
     v.describe_click_label("Ask Agent")
 }
 
-priv fn result_row(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, index: u64, selected: bool) {
+priv fn result_row(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, index: u64, selected: bool, is_attach_target: bool) {
     let item = s.search_results[index].clone()
+    let can_attach = search_agent_enabled(s) && item.kind == .File
     let style = v.style(ui.Style {
         bg: if selected { .Some(island.gray(0x20)) } else { .None }
         hover_bg: .Some(island.gray(0x1a))
         corners: .Capsule
-        pad: ui.Insets { left: 10.0, top: 0.0, right: 14.0, bottom: 0.0 }
+        pad: ui.Insets { left: 10.0, top: 0.0, right: 10.0, bottom: 0.0 }
     })
-    v.row("row-${index}", ui.Box { h: .Fixed { pt: SEARCH_ROW_H }, gap: 12.0, align: .Center, style }) { mut v =>
+    let words_clip = v.style(ui.Style { clip_children: true })
+    v.row("row-${index}", ui.Box { h: .Fixed { pt: SEARCH_ROW_H }, gap: 10.0, align: .Center, style }) { mut v =>
+        let hovered = can_attach && v.hover_within(v.scope_id())
+        let show_attach = can_attach && (selected || hovered)
         result_icon(mut v, assets, item, selected, s.settings.search_icons)
-        v.row("words", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        let verb: str = if item.kind == .Web && item.title.starts_with("Search the web") {
+            "SEARCH"
+        } else {
+            "OPEN"
+        }
+        // Text gets what the icon, the key hints and the attach button leave, so none wraps.
+        let meta_font = ui.Font.sized(10.5, ui.FACE_TABULAR_MONO)
+        let words_w = SEARCH_ROW_W - 20.0 - SEARCH_ICON_PT - 10.0
+            - (if selected { v.measure_text(verb, meta_font) + v.measure_text("↵", ui.Font.sized(12.5, ui.FACE_MEDIUM)) + 16.0 } else { 0.0 })
+            - (if can_attach { 34.0 } else { 0.0 })
+            - (if can_attach && is_attach_target { v.measure_text("⌘⇧A", meta_font) + 10.0 } else { 0.0 })
+        v.row("words", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: words_clip }) { mut v =>
             let title_shade: u8 = if selected { island.BRIGHT } else { 0xd0 }
             let title = type_style(mut v, 14.0, ui.FACE_MEDIUM, title_shade)
-            v.text("title", island.core.ellipsize(item.title, 36), title)
+            let title_font = ui.Font.sized(14.0, ui.FACE_MEDIUM)
+            let name = fit_text(mut v, item.title, title_font, words_w - 2.0, item.kind == .File)
+            v.text("title", name, title)
             if s.settings.search_subtitles && item.kind != .App {
-                let sub = type_style(mut v, 11.0, ui.FACE_REGULAR, island.SECONDARY)
-                v.text("subtitle", island.core.ellipsize(item.subtitle, 28), sub)
+                let rest = words_w - 2.0 - v.measure_text(name, title_font) - 8.0
+                // Too little room says nothing, so the folder is left out.
+                if rest >= 80.0 {
+                    let sub = type_style(mut v, 11.0, ui.FACE_REGULAR, island.SECONDARY)
+                    let folder = fit_text(mut v, item.subtitle, ui.Font.sized(11.0, ui.FACE_REGULAR), rest, true)
+                    v.text("subtitle", folder, sub)
+                }
             }
         }
         if selected {
-            let verb: str = if item.kind == .Web && item.title.starts_with("Search the web") {
-                "SEARCH"
-            } else {
-                "OPEN"
-            }
             let meta = type_style(mut v, 10.5, ui.FACE_TABULAR_MONO, island.SECONDARY)
             let enter = type_style(mut v, 12.5, ui.FACE_MEDIUM, island.BRIGHT)
             v.row("hint", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                 v.text("verb", verb, meta)
                 v.text("key", "↵", enter)
             }
+        }
+        if can_attach {
+            if is_attach_target {
+                let kbd = type_style(mut v, 10.5, ui.FACE_TABULAR_MONO, island.SECONDARY)
+                v.text("attach-hint", "⌘⇧A", kbd)
+            }
+            let attach_btn = island.view.Button { side: 24.0, glyph: 13.0, fill: 0x26, ink: 1.0 }
+            hover_icon_button(mut v, assets, "attach", "Attach ${item.title}", .Paperclip, attach_btn, show_attach, .AttachFile(item.target.clone()))
         }
     }
     v.on_click(.SearchOpen(index))

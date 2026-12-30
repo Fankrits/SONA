@@ -123,12 +123,22 @@ priv fn drop_zones(s: island.State, assets: island.Assets, mut v: ui.View<island
     let over = island.core.drop_zone(dx, zones)
     let lit_border = control_color(s, assets, island.SECONDARY, 75)
     v.row("zones", ui.Box { h: .Fill, gap: island.core.DROP_GAP }) { mut v =>
-        if zones.shelf {
-            zone(mut v, assets, "shelf", .Tray, "Shelf", "Keep for later", over == .Some(.Shelf), lit_border, .Fill)
-        }
-        if zones.airdrop {
-            let w: ui.Sizing = if zones.shelf { .Fixed { pt: island.core.AIRDROP_W } } else { .Fill }
-            zone(mut v, assets, "airdrop", .Broadcast, "AirDrop", "Send nearby", over == .Some(.AirDrop), lit_border, w)
+        if zones.agent {
+            zone(mut v, assets, "agent", .Agent, "Attach to chat", "Ask the agent", over == .Some(.Agent), lit_border, .Fill)
+            let w: ui.Sizing = .Fixed { pt: island.core.AIRDROP_W }
+            if zones.shelf {
+                zone(mut v, assets, "shelf", .Tray, "Shelf", "Keep for later", over == .Some(.Shelf), lit_border, w)
+            } else if zones.airdrop {
+                zone(mut v, assets, "airdrop", .Broadcast, "AirDrop", "Send nearby", over == .Some(.AirDrop), lit_border, w)
+            }
+        } else {
+            if zones.shelf {
+                zone(mut v, assets, "shelf", .Tray, "Shelf", "Keep for later", over == .Some(.Shelf), lit_border, .Fill)
+            }
+            if zones.airdrop {
+                let w: ui.Sizing = if zones.shelf { .Fixed { pt: island.core.AIRDROP_W } } else { .Fill }
+                zone(mut v, assets, "airdrop", .Broadcast, "AirDrop", "Send nearby", over == .Some(.AirDrop), lit_border, w)
+            }
         }
     }
 }

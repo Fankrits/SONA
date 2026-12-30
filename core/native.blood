@@ -59,6 +59,8 @@ pub fn parse_native(bytes: [u8]) -> Option<island.core.NativeEvent> {
             .AirDrop
         } else if second == "shelf" {
             .Shelf
+        } else if second == "agent" {
+            .Agent
         } else {
             return .None
         }

@@ -159,3 +159,10 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 ```
+
+## Agent logos
+
+The icons in `app/agent_logos.blood` come from the
+[ACP registry](https://agentclientprotocol.com), recoloured for the dark theme. They are the
+trademarks of their owners (Google, GitHub, Alibaba, Block, Moonshot AI, Amazon, Cline, Kilo,
+Mistral AI and Augment), are used only to name each agent, and are not covered by SONA's licence.

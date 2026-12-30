@@ -28,6 +28,8 @@ pub struct Assets {
     pub airdrop_icon: ui.ImageId
     /// Brand SVG logos for each ACP agent preset, indexed by `agent_logo_index`.
     pub agent_logos: Vec<ui.ImageId>
+    /// The logos of `agent_catalog`'s agents, in its order.
+    pub catalog_logos: Vec<ui.ImageId>
 }
 
 pub fn Assets.new() -> island.Assets {
@@ -43,14 +45,24 @@ pub fn Assets.new() -> island.Assets {
         app_icon: ui.ImageId.none()
         airdrop_icon: ui.ImageId.none()
         agent_logos: []
+        catalog_logos: []
     }
 }
 
-/// The brand logo image for an ACP agent preset, or none for Custom / before loaded.
-pub fn Assets.agent_logo(a: island.Assets, preset: island.core.AgentPreset) -> ui.ImageId {
-    if preset == .Custom { return ui.ImageId.none() }
+/// The brand logo of an agent preset, or none before loaded. The custom agent, which `command`
+/// starts, has one only when it is from the catalog.
+pub fn Assets.agent_logo(a: island.Assets, preset: island.core.AgentPreset, command: str) -> ui.ImageId {
+    if preset == .Custom { return a.catalog_logo(command) }
     let idx = island.agent_logo_index(preset)
     if idx < a.agent_logos.len() { a.agent_logos[idx] } else { ui.ImageId.none() }
+}
+
+pub fn Assets.catalog_logo(a: island.Assets, command: str) -> ui.ImageId {
+    let catalog = island.core.agent_catalog()
+    for i in 0..catalog.len() {
+        if catalog[i].1 == command && i < a.catalog_logos.len() { return a.catalog_logos[i] }
+    }
+    ui.ImageId.none()
 }
 
 /// The image for `icon`, or none before the first window is open.
@@ -80,6 +92,15 @@ pub fn Assets.load_icons(mut a: island.Assets, mut w: ui.Window, scale: f32) nee
             a.agent_logos.push(w.upload_image(surface.pixels.view_of(), surface.width, surface.height))
         } else {
             a.agent_logos.push(ui.ImageId.none())
+        }
+    }
+    a.catalog_logos = []
+    for (_, command) in island.core.agent_catalog() {
+        let doc = std.bytes.of_str(island.catalog_logo_svg(command))
+        if (try svg.render(doc.view_of(), side, side)).ok() is .Some(surface) {
+            a.catalog_logos.push(w.upload_image(surface.pixels.view_of(), surface.width, surface.height))
+        } else {
+            a.catalog_logos.push(ui.ImageId.none())
         }
     }
 }

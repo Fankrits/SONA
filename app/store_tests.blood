@@ -49,6 +49,24 @@ test "starting restores the shelf and clears away what nothing points at" {
     }
 }
 
+test "a file a saved chat attached is kept, though the shelf does not hold it" {
+    provide { std.sys.MemFs } {
+        let attached = std.path.join(std.path.join(drops_dir(SETTINGS_FILE), "one"), "Pasted 14.32.11.png")
+        let stray = std.path.join(std.path.join(drops_dir(SETTINGS_FILE), "two"), "Pasted 14.33.02.png")
+        put(attached)
+        put(stray)
+
+        let s = State {}
+        s.agent_history = [island.core.Conversation {
+            id: "c"
+            messages: [island.core.ChatMessage { role: .User, text: "look", files: [attached.clone()] }]
+        }]
+        let _ = open_shelf(mut s, SETTINGS_FILE)
+        assert std.sys.Fs.exists(attached) ?? false
+        assert !(std.sys.Fs.exists(stray) ?? true)
+    }
+}
+
 test "a damaged shelf file is set aside and no promised copy is removed" {
     provide { std.sys.MemFs } {
         let photo = std.path.join(std.path.join(drops_dir(SETTINGS_FILE), "one"), "photo.jpg")

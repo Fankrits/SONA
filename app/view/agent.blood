@@ -3,6 +3,14 @@
 namespace island.view
 
 priv const AGENT_COMPOSER_H: f32 = 42.0
+// The user bubble's 320pt cap less its padding.
+priv const CHAT_FILES_W: f32 = 300.0
+priv const CHAT_FILE_TILE: f32 = 48.0
+priv const CHAT_FILE_CHIP_MAX_W: f32 = 144.0
+priv const CHAT_FILE_CHIP_H: f32 = 22.0
+priv const CHAT_FILE_GAP: f32 = 4.0
+priv const CHAT_FILE_THUMB: f32 = 14.0
+priv const CHAT_FILE_NAME_W: f32 = 104.0
 
 priv fn agent_changed(move change: ui.FieldChange) -> island.Msg {
     .AgentEdit { change: move change }
@@ -34,6 +42,7 @@ priv fn agent(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>
                 }
             }
         }
+        attachment_chips(s, assets, mut v)
         agent_composer(s, assets, mut v)
     }
     v.on_input { move ev =>
@@ -62,56 +71,19 @@ priv fn agent(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>
     }
 }
 
+/// What the agent is doing, when it is doing something, and the chat's two actions. Which agent
+/// it is shows on the model button, Stop takes Send's place, and each reply has its own Copy.
 priv fn agent_toolbar(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
-    let label: str = if !s.agent_name.is_empty() {
-        s.agent_name.clone()
-    } else {
-        island.preset_name(s.settings.agent_preset)
-    }
-    let dot_col = if !(s.agent_permission is .None) {
-        island.rgb(island.core.Rgb { r: 245, g: 178, b: 66 })
-    } else if !s.agent_error.is_empty() {
-        island.rgb(island.core.Rgb { r: 235, g: 92, b: 92 })
-    } else if s.agent_busy {
-        accent(s, assets)
-    } else if s.agent_ready {
-        island.rgb(island.core.Rgb { r: 74, g: 210, b: 128 })
-    } else {
-        island.gray(0x66)
-    }
-    let dot_style = v.style(ui.Style { bg: .Some(dot_col), corners: .Circle })
-    let chip = v.style(ui.Style {
-        bg: .Some(island.gray(0x14))
-        border: .Some(island.gray(0x28))
-        border_w: 1.0
-        corners: .Capsule
-        pad: ui.Insets.xy(10.0, 4.0)
-    })
-    v.row("toolbar", ui.Box { h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }) { mut v =>
-        v.row("status-pill", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: chip }) { mut v =>
-            let logo = assets.agent_logo(s.settings.agent_preset)
-            if !logo.is_none() {
-                v.image("logo", ui.Size { w: 13.0, h: 13.0 }, logo)
-            }
-            v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot_style })
-            let name = type_style(mut v, 11.5, ui.FACE_MEDIUM, island.BRIGHT)
-            v.text("name", label, name)
-            if !s.agent_status.is_empty() {
-                let st = type_style(mut v, 11.0, ui.FACE_REGULAR, island.SECONDARY)
-                v.text("status", s.agent_status, st)
-            }
+    v.row("toolbar", ui.Box { h: .Fixed { pt: 24.0 }, gap: 6.0, align: .Center, pad: ui.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        if !s.agent_status.is_empty() {
+            let st = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.SECONDARY)
+            v.text("status", s.agent_status, st)
         }
         v.space()
         context_pill(s, mut v)
         let act = island.view.Button { side: 24.0, glyph: 13.0, fill: 0x1a, ink: island.ICON_DIM }
         icon_button(mut v, assets, "new", "New chat", .Plus, act, .AgentNewChat)
         icon_button(mut v, assets, "history", "Chat history", .History, act, .AgentToggleHistory)
-        if !island.last_assistant_text(s.agent_current).is_empty() {
-            icon_button(mut v, assets, "copy", "Copy last reply", .Copy, act, .AgentCopyLast)
-        }
-        if s.agent_busy {
-            icon_button(mut v, assets, "stop", "Stop generating", .Stop, act, .AgentCancel)
-        }
     }
 }
 
@@ -198,6 +170,8 @@ priv fn chat_row(s: island.State, assets: island.Assets, mut v: ui.View<island.M
                 radius: 12.0
                 pad: ui.Insets.xy(10.0, 6.0)
             })
+            let has_files = !msg.files.is_empty()
+            let has_text = !msg.text.is_empty()
             v.row("msg-${index}", ui.Box { w: .Fill, gap: 6.0, align: .Center, justify: .End, style: row_st }) { mut v =>
                 let hovered = v.hover_within(v.scope_id())
                 if s.agent_current.messages.len() > 1 {
@@ -205,9 +179,15 @@ priv fn chat_row(s: island.State, assets: island.Assets, mut v: ui.View<island.M
                     hover_icon_button(mut v, assets, "ckpt", "Restore checkpoint", .Reset, cp, hovered, .AgentRestoreCheckpoint(index))
                 }
                 // Capped, or a long path is measured wider than the bubble and cut.
-                v.col("bubble", ui.Box { w: .Hug, max_w: 320.0, style: bubble }) { mut v =>
-                    let txt = type_style(mut v, 13.0, ui.FACE_REGULAR, island.BRIGHT)
-                    v.text("text", msg.text, txt)
+                let bubble_box = ui.Box { w: .Hug, max_w: 320.0, gap: if has_files && has_text { 5.0 } else { 0.0 }, align: if has_files { .End } else { .Start }, style: bubble }
+                v.col("bubble", bubble_box) { mut v =>
+                    if has_files {
+                        chat_msg_files(assets, mut v, msg.files)
+                    }
+                    if has_text || !has_files {
+                        let txt = type_style(mut v, 13.0, ui.FACE_REGULAR, island.BRIGHT)
+                        v.text("text", msg.text, txt)
+                    }
                 }
             }
             v.on_input { move _ => .Pass }
@@ -253,7 +233,7 @@ priv fn picker_provider_pill(
         pad: if selected { ui.Insets.xy(9.0, 4.0) } else { ui.Insets.xy(8.0, 4.0) }
     })
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, justify: .Center, style: st }) { mut v =>
-        let logo = assets.agent_logo(preset)
+        let logo = assets.agent_logo(preset, s.settings.agent_command)
         if !logo.is_none() {
             v.image("logo", ui.Size { w: 12.0, h: 12.0 }, logo)
         }
@@ -456,6 +436,67 @@ priv fn agent_history_list(s: island.State, assets: island.Assets, mut v: ui.Vie
     }
 }
 
+priv fn chat_msg_files(assets: island.Assets, mut v: ui.View<island.Msg>, files: [str]) {
+    let count = files.len()
+    if count == 0 { return }
+    let widths: Vec<f32> = []
+    for i in 0..count {
+        widths.push(if island.core.is_image_path(files[i]) { CHAT_FILE_TILE } else { CHAT_FILE_CHIP_MAX_W })
+    }
+    let breaks = row_breaks(widths, CHAT_FILES_W, CHAT_FILE_GAP)
+    v.col("files", ui.Box { w: .Hug, gap: CHAT_FILE_GAP, align: .End }) { mut v =>
+        for r in 0..breaks.len() - 1 {
+            v.row_ix(r, ui.Box { w: .Hug, gap: CHAT_FILE_GAP, align: .Center, justify: .End }) { mut v =>
+                for i in breaks[r]..breaks[r + 1] {
+                    if island.core.is_image_path(files[i]) {
+                        chat_file_tile(assets, mut v, i, files[i])
+                    } else {
+                        chat_file_chip(assets, mut v, i, files[i])
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn chat_file_tile(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64, path: str) {
+    v.col("f-${i}", ui.Box { w: .Fixed { pt: CHAT_FILE_TILE }, h: .Fixed { pt: CHAT_FILE_TILE } }) { mut v =>
+        picture_tile(assets, mut v, path, CHAT_FILE_TILE)
+    }
+    v.on_click(.RevealFile(path.clone()))
+    v.describe_click_label("Show ${island.core.file_name(path)} in Finder")
+}
+
+priv fn chat_file_chip(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64, path: str) {
+    let name = island.core.file_name(path)
+    let chip_st = v.style(ui.Style {
+        bg: .Some(island.gray(0x2b))
+        hover_bg: .Some(island.gray(0x36))
+        pressed_bg: .Some(island.gray(island.PRESSED))
+        border: .Some(island.gray(0x3a))
+        border_w: 1.0
+        radius: 7.0
+        pad: ui.Insets { left: 6.0, top: 0.0, right: 7.0, bottom: 0.0 }
+    })
+    v.row("f-${i}", ui.Box { w: .Hug, max_w: CHAT_FILE_CHIP_MAX_W, h: .Fixed { pt: CHAT_FILE_CHIP_H }, gap: 4.0, align: .Center, style: chip_st }) { mut v =>
+        let image = assets.thumb(path)
+        if image.is_none() {
+            glyph(mut v, assets, "icon", .File, CHAT_FILE_THUMB - 2.0, island.ICON_DIM)
+        } else {
+            let clip = v.style(ui.Style { radius: 3.0, clip_children: true })
+            v.col("thumb-wrap", ui.Box { w: .Fixed { pt: CHAT_FILE_THUMB }, h: .Fixed { pt: CHAT_FILE_THUMB }, style: clip }) { mut v =>
+                v.image("thumb", ui.Size { w: CHAT_FILE_THUMB, h: CHAT_FILE_THUMB }, image)
+            }
+        }
+        let font = ui.Font.sized(10.5, ui.FACE_MEDIUM)
+        let label = fit_text(mut v, name, font, CHAT_FILE_NAME_W, true)
+        let text_st = v.style(ui.Style { font, color: .Some(island.gray(island.BRIGHT)) })
+        v.text("name", label, text_st)
+    }
+    v.on_click(.RevealFile(path.clone()))
+    v.describe_click_label("Show ${name} in Finder")
+}
+
 priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     let bar_fill = island.gray(0x0b)
     let bar = v.style(ui.Style {
@@ -463,7 +504,7 @@ priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<is
         border: .Some(island.gray(0x2c))
         border_w: 1.0
         corners: .Capsule
-        pad: ui.Insets { left: 14.0, top: 0.0, right: 6.0, bottom: 0.0 }
+        pad: ui.Insets { left: if s.mac { 6.0 } else { 14.0 }, top: 0.0, right: 6.0, bottom: 0.0 }
     })
     let input_style = v.style(ui.Style {
         bg: .Some(bar_fill)
@@ -475,6 +516,10 @@ priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<is
         pad: ui.Insets.xy(0.0, 6.0)
     })
     v.row("composer", ui.Box { h: .Fixed { pt: AGENT_COMPOSER_H }, gap: 8.0, align: .Center, style: bar }) { mut v =>
+        if s.mac {
+            let attach_btn = island.view.Button { side: 28.0, glyph: 13.0, fill: 0x1a, ink: island.ICON_DIM }
+            icon_button(mut v, assets, "attach", "Attach files", .Paperclip, attach_btn, .Pick(.Agent))
+        }
         v.row("input-wrap", ui.Box { w: .Fill, align: .Center }) { mut v =>
             v.text_field(
                 "prompt",
@@ -513,21 +558,15 @@ priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<is
             hover_bg: .Some(island.gray(0x36))
             pressed_bg: .Some(island.gray(island.PRESSED))
             corners: .Capsule
-            pad: ui.Insets.xy(10.0, 0.0)
+            pad: ui.Insets.xy(8.0, 0.0)
         })
-        let (pill_base, pill_level) = island.core.split_model_level(island.active_model_label(s))
-        let pill_text: str = if pill_level.is_empty() {
-            "${island.core.ellipsize(pill_base, 18)} ▾"
-        } else {
-            "${island.core.ellipsize(pill_base, 14)} · ${short_level(pill_level)} ▾"
-        }
-        v.row("model-pill", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 5.0, align: .Center, style: mchip }) { mut v =>
-            let mlogo = assets.agent_logo(s.settings.agent_preset)
-            if !mlogo.is_none() {
-                v.image("logo", ui.Size { w: 11.0, h: 11.0 }, mlogo)
+        v.row("model-pill", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, justify: .Center, align: .Center, style: mchip }) { mut v =>
+            let mlogo = assets.agent_logo(s.settings.agent_preset, s.settings.agent_command)
+            if mlogo.is_none() {
+                glyph(mut v, assets, "g", .Agent, 14.0, island.ICON_DIM)
+            } else {
+                v.image("logo", ui.Size { w: 14.0, h: 14.0 }, mlogo)
             }
-            let mlabel = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.BRIGHT)
-            v.text("m", pill_text, mlabel)
         }
         v.on_click(.AgentToggleModelPicker)
         v.describe_click_label("Select model")

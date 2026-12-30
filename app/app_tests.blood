@@ -773,7 +773,6 @@ test "a wide table, a long link and a long command stay inside the reply card" {
 test "a custom command is typed in settings, and connecting starts it afresh" {
     let now = island.Now {}
     let s = open_state(.Agent)
-    s.settings.agent_preset = .Custom
     assert island.preset_command_args(.Custom, "  \"/My Apps/bot\" --acp 'a b' ", "").0 == "/My Apps/bot"
     assert island.preset_command_args(.Custom, "\"/My Apps/bot\" --acp 'a b'", "").1 == ["--acp", "a b"]
     s.command_field.set("gemini --acp")
@@ -783,12 +782,37 @@ test "a custom command is typed in settings, and connecting starts it afresh" {
     s.agent_error = "old"
     update(mut s, .CommandConnect, now)
     assert s.agent_connecting && s.agent_error.is_empty()
+    // Connecting is also what picks the custom agent.
+    assert s.settings.agent_preset == .Custom
     assert s.agent_outbox[s.agent_outbox.len() - 2] is .Reset
     assert s.agent_outbox[s.agent_outbox.len() - 1] is .NewSession
     apply_acp_event(mut s, .SessionReady { session_id: "x", models: [], current_model: "" })
     assert s.agent_connected && !s.agent_connecting
     apply_acp_event(mut s, .RpcError { message: "gone" })
     assert !s.agent_connecting
+}
+
+test "an added agent connects when installed, and is only filled in when not" {
+    let now = island.Now {}
+    let s = open_state(.Agent)
+    update(mut s, .AgentAdd("goose acp"), now)
+    assert s.settings.agent_command == "goose acp" && s.command_field.value == "goose acp"
+    assert s.settings.agent_preset != .Custom && !s.agent_connecting
+    s.agent_installed = ["goose acp"]
+    update(mut s, .AgentAdd("goose acp"), now)
+    assert s.settings.agent_preset == .Custom && s.agent_connecting
+}
+
+test "every agent in the catalog has a logo that draws" {
+    for (_, command) in island.core.agent_catalog() {
+        let document = std.bytes.of_str(island.catalog_logo_svg(command))
+        let .Ok(surface) = try svg.render(document.view_of(), 32, 32) else { assert false; return }
+        let lit: u64 = 0
+        for i in 0..surface.width * surface.height {
+            if surface.pixels[i * 4 + 3] > 128 { lit += 1 }
+        }
+        assert lit > 60 && lit < 900
+    }
 }
 
 test "the About page's logo draws: dark marks on a light tile" {
@@ -804,4 +828,78 @@ test "the About page's logo draws: dark marks on a light tile" {
         }
     }
     assert dark > 300 && light > 1500
+}
+
+test "attach dedupes, rejects control bytes and caps at ATTACH_MAX" {
+    let s = open_state(.Agent)
+    s.attach(["/tmp/a.txt", "", "/tmp/a.txt", "/tmp/bad\nname.txt", "/tmp/del\x7fname.txt"])
+    assert s.agent_attachments == ["/tmp/a.txt"]
+    for i in 0..15u64 {
+        s.attach(["/tmp/f${i}.txt"])
+    }
+    assert s.agent_attachments.len() == island.core.ATTACH_MAX
+    assert s.agent_attachments[0] == "/tmp/a.txt"
+    update(mut s, .AttachRemove(999), Now {})
+    assert s.agent_attachments.len() == island.core.ATTACH_MAX
+    update(mut s, .AttachRemove(0), Now {})
+    assert s.agent_attachments.len() == island.core.ATTACH_MAX - 1
+    assert s.agent_attachments[0] == "/tmp/f0.txt"
+}
+
+test "AgentSend with only attachments sends once, clears them, and keeps them while busy" {
+    let now = Now { mono_ns: 1 }
+    let s = open_state(.Agent)
+    s.attach(["/tmp/report.pdf"])
+    update(mut s, .AgentSend, now)
+    assert s.agent_attachments.is_empty()
+    assert s.agent_busy
+    assert s.agent_current.title == "report.pdf"
+    assert s.agent_current.messages.len() == 1
+    assert s.agent_current.messages[0].text == ""
+    assert s.agent_current.messages[0].files == ["/tmp/report.pdf"]
+    match s.agent_outbox[s.agent_outbox.len() - 1].clone() {
+        .Prompt { text, files } => {
+            assert text == "Look at the attached files."
+            assert files == ["/tmp/report.pdf"]
+        }
+        _ => assert false
+    }
+    // While busy, sending keeps both typed text and new attachments.
+    s.agent_field.set("next")
+    s.attach(["/tmp/next.png"])
+    let before = s.agent_outbox.len()
+    update(mut s, .AgentSend, now)
+    assert s.agent_outbox.len() == before
+    assert s.agent_field.value == "next"
+    assert s.agent_attachments == ["/tmp/next.png"]
+}
+
+test "a drop on the Agent tab attaches and leaves the shelf alone" {
+    let s = State { mac: true, tab: .Agent }
+    on_native(mut s, .Drop(-100.0, ["/tmp/note.md"]), Now { mono_ns: 1 })
+    assert s.agent_attachments == ["/tmp/note.md"]
+    assert s.shelf.files.is_empty()
+    assert s.presence.open && s.tab == .Agent && s.focus_agent
+}
+
+test "a picker result for Agent while on Search stays on Search" {
+    let s = State { mac: true, tab: .Search }
+    on_native(mut s, .Picked(.Agent, ["/tmp/pic.png"]), Now { mono_ns: 1 })
+    assert s.agent_attachments == ["/tmp/pic.png"]
+    assert s.presence.open && s.tab == .Search && s.focus_search
+}
+
+test "restore checkpoint restores attached files and build_memory_prompt names them" {
+    let now = Now { mono_ns: 2 }
+    let s = open_state(.Agent)
+    s.attach(["/tmp/a.txt", "/tmp/b.png"])
+    update(mut s, .AgentSend, now)
+    apply_acp_event(mut s, .MessageChunk { message_id: "m1", text: "Done." })
+    apply_acp_event(mut s, .TurnDone { stop_reason: "end_turn" })
+    s.agent_current.messages.push(island.core.ChatMessage { role: .User, text: "Follow up" })
+    let mem = build_memory_prompt(s.agent_current, "Follow up")
+    assert mem.contains(" [attached: /tmp/a.txt, /tmp/b.png]")
+    s.attach(["/tmp/stale.txt"])
+    update(mut s, .AgentRestoreCheckpoint(0), now)
+    assert s.agent_attachments == ["/tmp/a.txt", "/tmp/b.png"]
 }

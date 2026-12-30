@@ -85,11 +85,13 @@ pub enum Msg {
     SetSearchEngine(island.core.SearchEngine)
     SetSearchShortcut(island.core.SearchShortcut)
     StepSearchMax(bool)
-    SetAgentPreset(island.core.AgentPreset)
     /// Typing in Settings' custom agent command.
     CommandEdit { change: ui.FieldChange }
     /// Starts the custom agent now, to show whether the command works.
     CommandConnect
+    AgentToggleAdd
+    /// Takes an agent from the catalog, by its command.
+    AgentAdd(str)
     AgentSwitchProvider(island.core.AgentPreset)
     SetAgentModel(str)
     SetAgentThinkingModel(str)
@@ -100,6 +102,9 @@ pub enum Msg {
     SetAgentApproval(island.core.AgentApproval)
     AgentEdit { change: ui.FieldChange }
     AgentClear
+    AttachFile(str)
+    AttachRemove(u64)
+    RevealFile(str)
     AgentSend
     AgentSendPrompt(str)
     AgentNewChat
@@ -169,7 +174,7 @@ pub enum Action {
 pub enum AgentCmd {
     /// End the agent process, so nothing of the old conversation reaches the next one.
     Reset
-    Prompt(str)
+    Prompt { text: str, files: Vec<str> }
     NewSession
     SetModel(str)
     Cancel
@@ -231,6 +236,8 @@ pub struct State {
     pub search_field: ui.TextField = ui.TextField {}
     pub search_results: Vec<island.core.SearchResult> = []
     pub search_selected: u64 = 0
+    /// True after Down moves off the leading Ask Agent row while files are attached.
+    pub search_in_results: bool = false
     /// Time until which the window stays tall while the search panel collapses.
     pub search_settles_ns: u64 = 0
     /// True when the search input should receive keyboard focus right away.
@@ -239,6 +246,7 @@ pub struct State {
     pub search_last_query: str = ""
     /// Active ACP agent chat state.
     pub agent_field: ui.TextField = ui.TextField {}
+    pub agent_attachments: Vec<str> = []
     pub focus_agent: bool = false
     /// When to stop asking for that focus; 0 before the first request.
     pub focus_until_ns: u64 = 0
@@ -252,6 +260,10 @@ pub struct State {
     pub agent_busy: bool = false
     pub agent_ready: bool = false
     pub command_field: ui.TextField = ui.TextField {}
+    /// Whether the settings show the list of other agents to add.
+    pub agent_add_open: bool = false
+    /// The commands of `agent_catalog` whose program is installed.
+    pub agent_installed: Vec<str> = []
     pub agent_connecting: bool = false
     pub agent_connected: bool = false
     pub agent_needs_memory: bool = false
@@ -370,9 +382,35 @@ pub fn State.notch(s: island.State) -> island.core.Cutout {
     cutout
 }
 
+/// True if a path contains ASCII control bytes (`< 0x20` or `0x7F`).
+priv fn has_control_bytes(path: str) -> bool {
+    let bytes = std.bytes.of_str(path)
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if b < 0x20 || b == 0x7f { return true }
+    }
+    false
+}
+
+/// Appends safe, unique, non-empty paths to `agent_attachments`, capped at `ATTACH_MAX`.
+pub fn State.attach(mut s: island.State, paths: [str]) {
+    for i in 0..paths.len() {
+        if s.agent_attachments.len() >= island.core.ATTACH_MAX { return }
+        let path = paths[i]
+        if path.is_empty() || island.has_control_bytes(path) || s.agent_attachments.contains(path.clone()) {
+            continue
+        }
+        s.agent_attachments.push(path.clone())
+        // A new file is for the agent, so Search offers the Ask row first again.
+        s.search_in_results = false
+    }
+}
+
 /// Which drop zones a drag over the island can use.
 pub fn State.zones(s: island.State) -> island.core.Zones {
-    island.core.Zones { shelf: s.mac && s.settings.shelf, airdrop: s.mac && s.settings.airdrop }
+    let shown = s.shown_tab()
+    let agent = s.mac && s.settings.agent && (shown == .Some(.Agent) || (shown == .Some(.Search) && s.settings.agent_in_search))
+    island.core.Zones { shelf: s.mac && s.settings.shelf, airdrop: s.mac && s.settings.airdrop, agent }
 }
 
 /// What the menu bar item should offer, as the bits native/desktop_mac.m reads.
@@ -410,7 +448,7 @@ pub fn updates_of(status: i32) -> island.Updates {
 /// `.None` when every tab is turned off.
 pub fn State.shown_tab(s: island.State) -> Option<island.Tab> {
     let music = s.settings.music
-    let shelf = s.zones().shelf
+    let shelf = s.mac && s.settings.shelf
     let timer = s.settings.timer
     let search = s.settings.search
     let agent = s.settings.agent
@@ -527,10 +565,6 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             s.refresh_search()
         }
         .SetSearchShortcut(shortcut) => s.settings.search_shortcut = shortcut
-        .SetAgentPreset(preset) => {
-            if s.settings.agent_preset != preset { island.reset_provider(mut s) }
-            s.settings.agent_preset = preset
-        }
         .AgentSwitchProvider(preset) => {
             if s.settings.agent_preset != preset {
                 island.reset_provider(mut s)
@@ -542,14 +576,23 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             let _ = s.command_field.apply_change(change)
             if s.command_field.value != s.settings.agent_command {
                 s.settings.agent_command = s.command_field.value.clone()
-                island.reset_provider(mut s)
+                if s.settings.agent_preset == .Custom { island.reset_provider(mut s) }
             }
         }
-        .CommandConnect => {
-            if !s.settings.agent_command.trim().is_empty() {
+        .CommandConnect => island.connect_custom(mut s)
+        .AgentToggleAdd => s.agent_add_open = !s.agent_add_open
+        .AgentAdd(command) => {
+            s.command_field.set(command.clone())
+            s.settings.agent_command = command.clone()
+            // One that is not installed is only filled in, to connect once it is.
+            let installed = false
+            for i in 0..s.agent_installed.len() {
+                if s.agent_installed[i] == command { installed = true }
+            }
+            if installed {
+                island.connect_custom(mut s)
+            } else if s.settings.agent_preset == .Custom {
                 island.reset_provider(mut s)
-                s.agent_connecting = true
-                s.agent_outbox.push(.NewSession)
             }
         }
         .SetAgentModel(model_id) => {
@@ -582,11 +625,28 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             let _ = s.agent_field.apply_change(change)
         }
         .AgentClear => s.agent_field.set("")
+        .AttachFile(path) => {
+            s.attach([path.clone()])
+            if s.shown_tab() == .Some(.Search) {
+                s.search_field.set("")
+                s.search_files = []
+                s.search_results = []
+                s.search_selected = 0
+                s.search_last_query = ""
+                s.focus_search = true
+            }
+        }
+        .AttachRemove(index) => {
+            if index < s.agent_attachments.len() {
+                let _ = s.agent_attachments.remove(index) ?? ""
+            }
+        }
+        .RevealFile(path) => s.actions.push(.OpenFile("reveal:${path}"))
         .AgentSend => {
-            // One turn at a time: what is typed stays until the reply is done.
+            // One turn at a time: what is typed and attached stays until the reply is done.
             if s.agent_busy { return }
             let prompt = s.agent_field.value.trim().clone()
-            if !prompt.is_empty() {
+            if !prompt.is_empty() || !s.agent_attachments.is_empty() {
                 s.agent_field.set("")
                 island.send_agent_prompt(mut s, prompt, false)
             }
@@ -685,7 +745,7 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             } else {
                 raw
             }
-            if !prompt.is_empty() && s.settings.agent {
+            if (!prompt.is_empty() || !s.agent_attachments.is_empty()) && s.settings.agent {
                 s.search_field.set("")
                 s.search_files = []
                 s.search_results = []
@@ -739,6 +799,7 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .SearchEdit { change } => {
             let _ = s.search_field.apply_change(change)
             s.search_selected = 0
+            s.search_in_results = false
             s.refresh_search()
         }
         .SearchClear => {
@@ -746,11 +807,37 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             s.search_files = []
             s.search_results = []
             s.search_selected = 0
+            s.search_in_results = false
             s.search_last_query = ""
         }
         .SearchMove(delta) => {
             let count = s.search_results.len()
-            if count > 0 {
+            let asks_first = s.settings.agent && s.settings.agent_in_search && !s.agent_attachments.is_empty()
+            if asks_first {
+                if count == 0 {
+                    s.search_in_results = false
+                    s.search_selected = 0
+                } else if delta > 0 {
+                    if !s.search_in_results {
+                        s.search_in_results = true
+                        s.search_selected = 0
+                    } else if s.search_selected + 1 < count {
+                        s.search_selected += 1
+                    } else {
+                        s.search_in_results = false
+                        s.search_selected = 0
+                    }
+                } else {
+                    if !s.search_in_results {
+                        s.search_in_results = true
+                        s.search_selected = count - 1
+                    } else if s.search_selected == 0 {
+                        s.search_in_results = false
+                    } else {
+                        s.search_selected -= 1
+                    }
+                }
+            } else if count > 0 {
                 if delta > 0 {
                     s.search_selected = (s.search_selected + 1) % count
                 } else {
@@ -849,8 +936,12 @@ pub fn restore_agent_checkpoint(mut s: island.State, index: u64) {
     s.agent_show_earlier = false
     s.agent_error = ""
     s.agent_auth_url = ""
-    if target.role == .User && !target.text.is_empty() {
-        s.agent_field.set(target.text)
+    if target.role == .User {
+        if !target.text.is_empty() || !target.files.is_empty() {
+            s.agent_field.set(target.text)
+        }
+        s.agent_attachments.clear()
+        s.attach(target.files)
     }
     s.focus_agent = true
 }
@@ -911,15 +1002,25 @@ fn abandon_turn(mut s: island.State) {
 
 /// Appends a user message and queues the prompt for the ACP bridge.
 pub fn send_agent_prompt(mut s: island.State, prompt: str, new_session: bool) {
+    let files = std.mem.take(mut s.agent_attachments)
+    let title_src: str = if !prompt.is_empty() {
+        prompt.clone()
+    } else if !files.is_empty() {
+        island.core.file_name(files[0])
+    } else {
+        ""
+    }
+    let title = island.core.ellipsize(title_src, 36)
+    let wire_text: str = if prompt.is_empty() { "Look at the attached files." } else { prompt.clone() }
     if new_session || s.agent_current.messages.is_empty() {
         if new_session {
             island.archive_current_chat(mut s)
             island.abandon_turn(mut s)
-            s.agent_current = island.core.Conversation { id: "c-${s.now.mono_ns}", title: island.core.ellipsize(prompt, 36) }
+            s.agent_current = island.core.Conversation { id: "c-${s.now.mono_ns}", title }
             s.agent_outbox.push(.NewSession)
         } else if s.agent_current.title.is_empty() {
             s.agent_current.id = "c-${s.now.mono_ns}"
-            s.agent_current.title = island.core.ellipsize(prompt, 36)
+            s.agent_current.title = title
         }
     }
     s.agent_history_open = false
@@ -930,8 +1031,8 @@ pub fn send_agent_prompt(mut s: island.State, prompt: str, new_session: bool) {
     island.clear_permissions(mut s)
     s.agent_busy = true
     s.agent_status = "Thinking…"
-    s.agent_current.messages.push(island.core.ChatMessage { role: .User, text: prompt.clone() })
-    s.agent_outbox.push(.Prompt(prompt.clone()))
+    s.agent_current.messages.push(island.core.ChatMessage { role: .User, text: prompt.clone(), files: files.clone() })
+    s.agent_outbox.push(.Prompt { text: wire_text, files })
 }
 
 /// Builds a compact context prefix from recent turns when continuing a restored chat on a fresh ACP session.
@@ -947,6 +1048,11 @@ pub fn build_memory_prompt(conv: island.core.Conversation, prompt: str) -> str {
         if m.role == .User {
             buf.push_str("User: ")
             buf.push_str(island.core.ellipsize(m.text, 400))
+            if !m.files.is_empty() {
+                buf.push_str(" [attached: ")
+                buf.push_str(std.text.join(m.files, ", "))
+                buf.push_str("]")
+            }
             buf.push_str("\n")
         } else if m.role == .Assistant {
             buf.push_str("Assistant: ")
@@ -971,25 +1077,21 @@ pub fn last_assistant_text(conv: island.core.Conversation) -> str {
     ""
 }
 
+/// Starts the custom agent's command afresh and makes it the chat's agent.
+pub fn connect_custom(mut s: island.State) {
+    if s.settings.agent_command.trim().is_empty() { return }
+    island.reset_provider(mut s)
+    s.settings.agent_preset = .Custom
+    s.agent_connecting = true
+    s.agent_outbox.push(.NewSession)
+}
+
 /// Returns whether `preset` was detected as installed on this device.
 pub fn is_preset_available(s: island.State, preset: island.core.AgentPreset) -> bool {
     for i in 0..s.agent_available.len() {
         if s.agent_available[i] == preset { return true }
     }
     false
-}
-
-/// Returns the display label of the currently selected model (or `"Model"` when unknown).
-pub fn active_model_label(s: island.State) -> str {
-    let want = s.settings.agent_model
-    if !want.is_empty() {
-        for i in 0..s.agent_models.len() {
-            if s.agent_models[i].id == want { return s.agent_models[i].name.clone() }
-        }
-        return want.clone()
-    }
-    if !s.agent_models.is_empty() { return s.agent_models[0].name.clone() }
-    "Default"
 }
 
 priv fn finalize_active_thought(mut s: island.State) {

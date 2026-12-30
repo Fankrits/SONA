@@ -32,7 +32,7 @@ test "acp_new_session_line escapes cwd properly" {
 
 test "acp_prompt_line escapes sessionId and prompt text" {
     let prompt = "line1\n\"quoted\"\\end"
-    let line = acp_prompt_line(3, "sess-1", prompt)
+    let line = acp_prompt_line(3, "sess-1", prompt, [])
     assert line.ends_with("\n")
     let cur = std.json.Cursor.new(std.bytes.of_str(line.trim()))
     assert (try cur.opt_u64("id")).ok() == .Some(.Some(3))
@@ -409,4 +409,53 @@ test "an agent that lists its models as a config option can still be chosen from
     let .Some(.SessionReady { models, current_model, .. }) = parse_acp_line(line, 1, 2, 3) else { assert false; return }
     assert models.len() == 2 && models[1].name == "Beta" && current_model == "a"
     assert acp_set_option_line(4, "s", "model", "b").contains("\"configId\":\"model\",\"value\":\"b\"")
+}
+
+test "file_uri percent-encodes paths and handles Windows drives" {
+    assert file_uri("/a b/#1.txt") == "file:///a%20b/%231.txt"
+    assert file_uri("/tmp/100%/file.txt") == "file:///tmp/100%25/file.txt"
+    assert file_uri("/tmp/café.txt") == "file:///tmp/caf%C3%A9.txt"
+    assert file_uri("C:\\x y\\a.txt") == "file:///C:/x%20y/a.txt"
+    assert file_uri("/AZaz09-._~:/ok") == "file:///AZaz09-._~:/ok"
+}
+
+test "acp_prompt_line appends resource_link items for attached files" {
+    let line = acp_prompt_line(9, "s-1", "Check these", ["/a b/#1.txt", "/tmp/café.png"])
+    assert line.ends_with("\n")
+    let cur = std.json.Cursor.new(std.bytes.of_str(line.trim()))
+    let .Some(params) = (try cur.opt_field("params")).ok() ?? .None else { assert false; return }
+    let .Some(arr) = (try params.opt_field("prompt")).ok() ?? .None else { assert false; return }
+    let .Some(p0) = (try arr.index(0)).ok() else { assert false; return }
+    assert (try p0.str_or("type", "")).ok() == .Some("text")
+    assert (try p0.str_or("text", "")).ok() == .Some("Check these")
+    let .Some(p1) = (try arr.index(1)).ok() else { assert false; return }
+    assert (try p1.str_or("type", "")).ok() == .Some("resource_link")
+    assert (try p1.str_or("uri", "")).ok() == .Some("file:///a%20b/%231.txt")
+    assert (try p1.str_or("name", "")).ok() == .Some("#1.txt")
+    let .Some(p2) = (try arr.index(2)).ok() else { assert false; return }
+    assert (try p2.str_or("type", "")).ok() == .Some("resource_link")
+    assert (try p2.str_or("uri", "")).ok() == .Some("file:///tmp/caf%C3%A9.png")
+    assert (try p2.str_or("name", "")).ok() == .Some("café.png")
+}
+
+test "with_file_list appends attached paths only when present" {
+    assert with_file_list("hello", []) == "hello"
+    assert with_file_list("hello", ["/a.txt", "/b/c.png"]) == "hello\n\nAttached files:\n- /a.txt\n- /b/c.png"
+}
+
+test "codex_turn_start_line includes localImage only for image extensions" {
+    let files: [str; 6] = ["/tmp/a.png", "/tmp/b.JPG", "/tmp/c.jpeg", "/tmp/d.gif", "/tmp/e.WebP", "/tmp/f.txt"]
+    let line = codex_turn_start_line(5, "th-1", "Look", "gpt-5::high", files)
+    assert line.ends_with("\n")
+    let cur = std.json.Cursor.new(std.bytes.of_str(line.trim()))
+    let .Some(params) = (try cur.opt_field("params")).ok() ?? .None else { assert false; return }
+    let .Some(inp) = (try params.opt_field("input")).ok() ?? .None else { assert false; return }
+    let .Some(i0) = (try inp.index(0)).ok() else { assert false; return }
+    assert (try i0.str_or("type", "")).ok() == .Some("text")
+    for idx in 1..6u64 {
+        let .Some(item) = (try inp.index(idx)).ok() else { assert false; return }
+        assert (try item.str_or("type", "")).ok() == .Some("localImage")
+        assert (try item.str_or("path", "")).ok() == .Some(files[idx - 1].clone())
+    }
+    assert (try inp.index(6)).ok() is .None
 }

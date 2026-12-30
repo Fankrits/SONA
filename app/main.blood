@@ -103,7 +103,14 @@ priv fn perform(mut state: island.State, settings_file: Option<str>, mut pending
             .Airdrop(paths) => island.Desktop.airdrop(std.bytes.of_str(std.text.join(paths, "\0")).view_of())
             .OpenFile(path) => island.Desktop.open_target(std.bytes.of_str(path).view_of())
             .DragOut(path) => island.Desktop.drag_file(std.bytes.of_str(path).view_of())
-            .Pick(zone) => island.Desktop.choose_files(if zone == .AirDrop { 1 } else { 0 })
+            .Pick(zone) => {
+                let code: u32 = match zone {
+                    .Shelf => 0
+                    .AirDrop => 1
+                    .Agent => 2
+                }
+                island.Desktop.choose_files(code)
+            }
             .Chime => island.Desktop.chime()
             .SetLogin(on) => state.login = island.login_item(island.Desktop.set_login(if on { 1 } else { 0 }))
             .CheckUpdates => island.Desktop.check_updates()
@@ -155,7 +162,8 @@ priv fn look_up(mut state: island.State) -> bool needs { island.Desktop } {
     changed
 }
 
-/// Restores the shelf and clears away promised files nothing points at. Returns what the shelf
+/// Restores the shelf and clears away dropped files nothing points at, so the chat history has
+/// to be loaded first. Returns what the shelf
 /// file holds. A damaged file is renamed to `shelf.json.bad`, and while that is there no
 /// promised file is removed, since nothing says which ones are still wanted.
 priv fn open_shelf(mut state: island.State, settings_file: str) -> Vec<str> needs { std.sys.Fs } {
@@ -171,7 +179,7 @@ priv fn open_shelf(mut state: island.State, settings_file: str) -> Vec<str> need
         return on_disk
     }
     if !(std.sys.Fs.exists("${path}.bad") ?? true) {
-        island.prune_drops(island.drops_dir(settings_file), state.shelf)
+        island.prune_drops(island.drops_dir(settings_file), state.shelf, state.agent_history)
     }
     on_disk
 }
@@ -224,11 +232,9 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
     let kept: Vec<str> = []
     let kept_agent: Vec<island.core.Conversation> = []
     let pending_copies: Vec<str> = []
-    let pending_prompt: str = ""
+    let pending_prompt: Option<(str, Vec<str>)> = .None
     let drops: str = ""
     if path is .Some(p) {
-        kept = island.open_shelf(mut state, p)
-        drops = island.drops_dir(p)
         if state.settings.agent_keep_history {
             let loaded = island.load_agent_history(island.agent_history_path(p))
             kept_agent = loaded.clone()
@@ -237,9 +243,13 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                 state.agent_current = loaded[0].clone()
             }
         }
+        // After the history, whose attachments keep their files.
+        kept = island.open_shelf(mut state, p)
+        drops = island.drops_dir(p)
     }
     // Detect installed ACP agent CLIs so the model picker only shows available providers.
     state.agent_available = island.detect_available_presets(state.settings.agent_command, state.settings.agent_args)
+    state.agent_installed = island.detect_catalog_agents()
     state.command_field.set(state.settings.agent_command)
     let detected = state.settings.agent_command.clone()
     // A pipe that gets a byte for each event the system side has waiting, or -1.
@@ -333,7 +343,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                         }
                     }
                 }
-                .Prompt(text) => {
+                .Prompt { text, files } => {
                     let was_running = acp.is_running() && !acp.session_id.is_empty()
                     let inject_memory = !was_running || state.agent_needs_memory
                     state.agent_needs_memory = false
@@ -352,23 +362,23 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                         }
                         .Ok(()) => {
                             if !acp.ready || acp.session_id.is_empty() {
-                                pending_prompt = wire_text
+                                pending_prompt = .Some((wire_text, files))
                             } else {
-                                acp.send_prompt(wire_text)
+                                acp.send_prompt(wire_text, files)
                             }
                         }
                     }
                 }
                 .Reset => {
-                    pending_prompt = ""
+                    pending_prompt = .None
                     acp.stop()
                 }
                 .Cancel => {
                     // A prompt still waiting for its session is just dropped.
-                    if pending_prompt.is_empty() {
+                    if pending_prompt is .None {
                         acp.send_cancel()
                     } else {
-                        pending_prompt = ""
+                        pending_prompt = .None
                         state.agent_busy = false
                         state.agent_status = ""
                         redraw = true
@@ -383,7 +393,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             let got_session = ev is .SessionReady { .. }
             let failed = ev is .RpcError { .. } || ev is .AuthRequired { .. }
             island.apply_acp_event(mut state, ev.clone())
-            if failed { pending_prompt = "" }
+            if failed { pending_prompt = .None }
             // A handshake that failed leaves a program that will never take a prompt.
             if ev is .RpcError { .. } && acp.session_id.is_empty() { acp.stop() }
             // The chosen model goes first, or the first prompt is answered by the default one.
@@ -394,10 +404,10 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                 }
             }
             if need_session { acp.request_new_session(cwd) }
-            if got_session && !pending_prompt.is_empty() {
-                let text = pending_prompt.clone()
-                pending_prompt = ""
-                acp.send_prompt(text)
+            if got_session {
+                if std.mem.replace(mut pending_prompt, .None) is .Some((text, files)) {
+                    acp.send_prompt(text, files)
+                }
             }
             redraw = true
         }
@@ -448,6 +458,12 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                 if assets.drop_thumb(mut w, thumb_path) { redraw = true }
             }
             let thumb_targets: Vec<str> = state.shelf.files.clone()
+            for i in 0..state.agent_attachments.len() {
+                thumb_targets.push(state.agent_attachments[i].clone())
+            }
+            for message in state.agent_current.messages {
+                for i in 0..message.files.len() { thumb_targets.push(message.files[i].clone()) }
+            }
             if state.settings.search_icons {
                 for i in 0..state.search_results.len() {
                     if !(state.search_results[i].kind == .Web) {
@@ -458,7 +474,8 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             if assets.show_thumbs(mut w, thumb_targets) { redraw = true }
             // The window exists by now, so it can be given file drops.
             let zones = state.zones()
-            island.Desktop.accept_drops(if zones.shelf || zones.airdrop { 1 } else { 0 })
+            island.Desktop.accept_drops(if zones.shelf || zones.airdrop || zones.agent { 1 } else { 0 })
+            island.Desktop.set_paste_attach(if zones.agent { 1 } else { 0 })
             island.Desktop.set_key_window(if state.wants_key_focus() { 1 } else { 0 })
             island.Desktop.set_search_hotkey(if state.settings.search { island.search_hotkey_code(state.settings.search_shortcut) } else { 0 })
             island.Desktop.set_agent_hotkey(if state.settings.agent { island.agent_hotkey_code(state.settings.agent_shortcut) } else { 0 })
@@ -508,7 +525,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                 let hit_sil = base_sil.with_corners(state.settings.corners)
                 let zones = state.zones()
                 let flags: u32 = (if active { 1 } else { 0 })
-                    + (if zones.shelf || zones.airdrop { 2 } else { 0 })
+                    + (if zones.shelf || zones.airdrop || zones.agent { 2 } else { 0 })
                     + (if state.wants_key_focus() { 4 } else { 0 })
                 island.Pin.set_hit_rect(hit_sil.outer_width(), hit_sil.h, flags)
             }

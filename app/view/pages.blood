@@ -144,11 +144,11 @@ priv fn media_page(s: island.State, mut v: ui.View<island.Msg>) {
     }
 }
 
+/// Shows an agent: whether it is installed, and whether the chat is using it. Not a button.
 priv fn agent_preset_pill(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, key: str, label: str, preset: island.core.AgentPreset) {
     let selected = s.settings.agent_preset == preset
     let st = v.style(ui.Style {
         bg: if selected { .Some(island.gray(0x2c)) } else { .Some(island.gray(0x12)) }
-        hover_bg: .Some(island.gray(0x22))
         border: if selected { .Some(island.gray(0x4a)) } else { .Some(island.gray(0x20)) }
         border_w: 1.0
         corners: .Capsule
@@ -160,7 +160,7 @@ priv fn agent_preset_pill(s: island.State, assets: island.Assets, mut v: ui.View
         corners: .Circle
     })
     v.row(key, ui.Box { w: .Fill, gap: 6.0, align: .Center, justify: .Center, style: st }) { mut v =>
-        let logo = assets.agent_logo(preset)
+        let logo = assets.agent_logo(preset, s.settings.agent_command)
         if !logo.is_none() {
             v.image("logo", ui.Size { w: 13.0, h: 13.0 }, logo)
         }
@@ -170,8 +170,6 @@ priv fn agent_preset_pill(s: island.State, assets: island.Assets, mut v: ui.View
             v.rect("avail", ui.Box { w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 5.0 }, style: dot_st })
         }
     }
-    v.on_click(.SetAgentPreset(preset))
-    v.describe_click_label(label)
 }
 
 priv fn command_changed(move change: ui.FieldChange) -> island.Msg { .CommandEdit { change: move change } }
@@ -180,7 +178,7 @@ priv fn command_changed(move change: ui.FieldChange) -> island.Msg { .CommandEdi
 priv fn custom_agent(s: island.State, mut v: ui.View<island.Msg>) {
     v.col("custom", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { left: 16.0, top: 4.0, right: 12.0, bottom: 8.0 } }) { mut v =>
         let words = type_style(mut v, 13.0, ui.FACE_REGULAR, island.BRIGHT)
-        v.text("label", "Command", words)
+        v.text("label", "Or type its command", words)
         let input = v.style(ui.Style {
             bg: .Some(island.gray(0x12))
             border: .Some(island.gray(0x2a))
@@ -202,7 +200,9 @@ priv fn custom_agent(s: island.State, mut v: ui.View<island.Msg>) {
         note(mut v, "hint", "Starts an agent that speaks ACP on standard input and output. Quote paths that have spaces.")
         v.row("state", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
             v.col("words", ui.Box { w: .Fill }) { mut v =>
-                let state: str = if !s.agent_error.is_empty() {
+                let state: str = if s.settings.agent_preset != .Custom {
+                    "Not connected"
+                } else if !s.agent_error.is_empty() {
                     island.core.ellipsize(s.agent_error, 200)
                 } else if s.agent_connecting {
                     "Connecting…"
@@ -218,66 +218,96 @@ priv fn custom_agent(s: island.State, mut v: ui.View<island.Msg>) {
     }
 }
 
+/// The installed agents, three to a row, and the way to add another.
+priv fn agents(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    v.col("agents", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets { left: 16.0, top: 10.0, right: 12.0, bottom: 10.0 } }) { mut v =>
+        let words = type_style(mut v, 13.0, ui.FACE_REGULAR, island.BRIGHT)
+        v.text("label", "Agent", words)
+        let all: [island.core.AgentPreset; 6] = [.OpenCode, .Antigravity, .Claude, .Codex, .Cursor, .Custom]
+        let shown: Vec<island.core.AgentPreset> = []
+        for preset in all {
+            if island.is_preset_available(s, preset) || s.settings.agent_preset == preset { shown.push(preset) }
+        }
+        v.col("grid", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            for row in 0..(shown.len() + 2) / 3 {
+                v.row("r${row}", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    for col in 0..3 {
+                        let at = row * 3 + col
+                        if at >= shown.len() {
+                            v.row("gap-${col}", ui.Box { w: .Fill }) { _ => }
+                            continue
+                        }
+                        let preset = shown[at]
+                        agent_preset_pill(s, assets, mut v, "p-${at}", agent_label(s, preset), preset)
+                    }
+                }
+            }
+        }
+        note(mut v, "hint", "Switch agents and models from the chat.")
+        let label: str = if s.agent_add_open { "Close" } else { "Add agent" }
+        button(mut v, "add", label, .Secondary, .AgentToggleAdd)
+    }
+    if s.agent_add_open {
+        v.col("catalog", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { left: 16.0, top: 0.0, right: 12.0, bottom: 8.0 } }) { mut v =>
+            for (name, command) in island.core.agent_catalog() {
+                catalog_row(s, assets, mut v, name, command)
+            }
+        }
+        custom_agent(s, mut v)
+    }
+}
+
+priv fn agent_label(s: island.State, preset: island.core.AgentPreset) -> str {
+    match preset {
+        .OpenCode => "OpenCode"
+        .Antigravity => "AGY"
+        .Claude => "Claude"
+        .Codex => "Codex"
+        .Cursor => "Cursor"
+        .Custom => {
+            for (name, command) in island.core.agent_catalog() {
+                if command == s.settings.agent_command { return name.clone() }
+            }
+            "Custom"
+        }
+    }
+}
+
+priv fn catalog_row(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, name: str, command: str) {
+    let installed = false
+    for i in 0..s.agent_installed.len() {
+        if s.agent_installed[i] == command { installed = true }
+    }
+    let chosen = s.settings.agent_command == command
+    let st = v.style(ui.Style {
+        bg: if chosen { .Some(island.gray(0x2c)) } else { .Some(island.gray(0x12)) }
+        hover_bg: .Some(island.gray(0x22))
+        border: if chosen { .Some(island.gray(0x4a)) } else { .Some(island.gray(0x20)) }
+        border_w: 1.0
+        radius: 8.0
+        pad: ui.Insets.xy(10.0, 5.0)
+    })
+    v.row(name, ui.Box { w: .Fill, gap: 8.0, align: .Center, style: st }) { mut v =>
+        let t = type_style(mut v, 12.0, ui.FACE_MEDIUM, island.BRIGHT)
+        let logo = assets.catalog_logo(command)
+        if !logo.is_none() { v.image("logo", ui.Size { w: 13.0, h: 13.0 }, logo) }
+        v.text("name", name.clone(), t)
+        v.space()
+        let how: str = if installed { "Installed" } else { "Not installed" }
+        note(mut v, "how", how)
+    }
+    v.on_click(.AgentAdd(command.clone()))
+    v.describe_click_label(name.clone())
+}
+
 priv fn agent_page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     title(mut v, "Agent")
     group(mut v, "what") { mut v =>
         option(mut v, "on", "Show Agent tab on the island", s.settings.agent, .Agent)
         option(mut v, "in-search", "Offer Ask Agent inside Search", s.settings.agent_in_search, .AgentInSearch)
     }
-    group(mut v, "provider") { mut v =>
-        v.col("agents", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets { left: 16.0, top: 10.0, right: 12.0, bottom: 10.0 } }) { mut v =>
-            let words = type_style(mut v, 13.0, ui.FACE_REGULAR, island.BRIGHT)
-            v.text("label", "Agent", words)
-            v.col("grid", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                v.row("r1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    agent_preset_pill(s, assets, mut v, "opencode", "OpenCode", .OpenCode)
-                    agent_preset_pill(s, assets, mut v, "agy", "AGY", .Antigravity)
-                    agent_preset_pill(s, assets, mut v, "claude", "Claude", .Claude)
-                }
-                v.row("r2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    agent_preset_pill(s, assets, mut v, "codex", "Codex", .Codex)
-                    agent_preset_pill(s, assets, mut v, "cursor", "Cursor", .Cursor)
-                    agent_preset_pill(s, assets, mut v, "custom", "Custom", .Custom)
-                }
-            }
-        }
-        if s.settings.agent_preset == .Custom { custom_agent(s, mut v) }
-        if s.agent_models.is_empty() {
-            line(mut v, "model", "Model") { mut v =>
-                let words: str = if s.agent_connected { "This agent offers no choice" } else { "Open Agent tab to load models" }
-                note(mut v, "none", words)
-            }
-        } else {
-            v.col("model", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { left: 16.0, top: 6.0, right: 12.0, bottom: 10.0 } }) { mut v =>
-                let words = type_style(mut v, 13.0, ui.FACE_REGULAR, island.BRIGHT)
-                v.text("label", "Model", words)
-                let shown = std.num.min(s.agent_models.len(), 6)
-                for i in 0..shown {
-                    let m = s.agent_models[i].clone()
-                    let chosen = s.settings.agent_model == m.id
-                    let st = v.style(ui.Style {
-                        bg: if chosen { .Some(island.gray(0x2c)) } else { .Some(island.gray(0x12)) }
-                        hover_bg: .Some(island.gray(0x22))
-                        border: if chosen { .Some(island.gray(0x4a)) } else { .Some(island.gray(0x20)) }
-                        border_w: 1.0
-                        radius: 8.0
-                        pad: ui.Insets.xy(10.0, 5.0)
-                    })
-                    v.row("m-${i}", ui.Box { w: .Fill, align: .Center, style: st }) { mut v =>
-                        let t = type_style(mut v, 12.0, if chosen { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if chosen { island.BRIGHT } else { island.SECONDARY })
-                        v.text("name", island.core.ellipsize(m.name, 46), t)
-                        v.space()
-                        if chosen {
-                            let chk = type_style(mut v, 11.5, ui.FACE_SEMIBOLD, island.BRIGHT)
-                            v.text("check", "✓", chk)
-                        }
-                    }
-                    v.on_click(.SetAgentModel(m.id))
-                    v.describe_click_label(m.name)
-                }
-            }
-        }
-    }
+    // The agent and its model are picked in the chat. Only a custom one is set up here.
+    group(mut v, "provider") { mut v => agents(s, assets, mut v) }
     if s.mac {
         group(mut v, "shortcuts") { mut v =>
             line(mut v, "toggle", "Open / close Agent") { mut v =>

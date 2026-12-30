@@ -41,6 +41,23 @@ pub enum SearchShortcut { Off, OptionSpace, ControlSpace, ShiftCommandK }
 @derive(Copy, Eq, Show)
 pub enum AgentPreset { OpenCode, Antigravity, Claude, Codex, Cursor, Custom }
 
+/// Other agents that speak ACP, as (name, command): what "Add agent" in the settings offers.
+/// The arguments are those of the ACP registry (agentclientprotocol.com).
+pub fn agent_catalog() -> [(str, str); 10] {
+    [
+        ("Gemini CLI", "gemini --acp"),
+        ("GitHub Copilot", "copilot --acp"),
+        ("Qwen Code", "qwen --acp"),
+        ("Goose", "goose acp"),
+        ("Kimi Code", "kimi acp"),
+        ("Kiro", "kiro-cli acp"),
+        ("Cline", "cline --acp"),
+        ("Kilo", "kilo acp"),
+        ("Mistral Vibe", "vibe-acp"),
+        ("Auggie", "auggie --acp"),
+    ]
+}
+
 /// Global hotkey that toggles the Agent chat tab open/closed (macOS).
 @derive(Copy, Eq, Show)
 pub enum AgentShortcut { Off, OptionJ, ControlJ, ShiftCommandJ }

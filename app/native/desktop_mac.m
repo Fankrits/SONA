@@ -181,6 +181,116 @@ uint64_t sona_read_text_input(uint32_t mode, uint8_t *out, uint64_t cap) {
     }
 }
 
+static BOOL paste_attach_on;
+
+static BOOL is_http_url_text(NSString *text) {
+    NSString *trimmed = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!trimmed.length) return YES;
+    if ([trimmed rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound) {
+        return NO;
+    }
+    NSURL *url = [NSURL URLWithString:trimmed];
+    NSString *scheme = url.scheme.lowercaseString;
+    return url && url.host.length > 0 && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]);
+}
+
+// Pastes files or a standalone image from `board` as agent attachments. Returns YES when handled.
+BOOL sona_paste_board(NSPasteboard *board) {
+    if (!board) return NO;
+    // Password managers mark what they copy; never read or attach it.
+    NSArray<NSPasteboardType> *types = board.types;
+    if ([types containsObject:@"org.nspasteboard.ConcealedType"]) return NO;
+
+    NSArray<NSURL *> *files = [board readObjectsForClasses:@[ NSURL.class ]
+                                                   options:@{ NSPasteboardURLReadingFileURLsOnlyKey: @YES }];
+    NSMutableArray<NSURL *> *usable = [NSMutableArray arrayWithCapacity:files.count];
+    for (NSURL *url in files) {
+        NSString *path = url.filePathURL.path;
+        if (path.length && ![path containsString:@"\0"]) [usable addObject:url];
+    }
+    if (usable.count) {
+        push_paths(@"picked", @"agent", usable);
+        return YES;
+    }
+
+    BOOL has_png = [types containsObject:NSPasteboardTypePNG];
+    BOOL has_tiff = [types containsObject:NSPasteboardTypeTIFF];
+    if (!has_png && !has_tiff) return NO;
+
+    // Image plus ordinary text lets the text field paste normally; a URL alone still attaches the image.
+    NSString *text = [board stringForType:NSPasteboardTypeString];
+    if (text && !is_http_url_text(text)) return NO;
+
+    if (!drops_dir.length) return NO;
+    NSData *png = has_png ? [board dataForType:NSPasteboardTypePNG] : nil;
+    if (!png.length && has_tiff) {
+        NSData *tiff = [board dataForType:NSPasteboardTypeTIFF];
+        NSBitmapImageRep *rep = tiff.length ? [NSBitmapImageRep imageRepWithData:tiff] : nil;
+        png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    }
+    if (!png.length) return NO;
+
+    // A folder of its own, like a promised file, so it is pruned once nothing points at it.
+    NSString *folder = [drops_dir stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    if (![NSFileManager.defaultManager createDirectoryAtPath:folder
+                                 withIntermediateDirectories:YES
+                                                  attributes:nil
+                                                       error:nil]) return NO;
+    NSDateFormatter *clock = [[NSDateFormatter alloc] init];
+    clock.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    clock.dateFormat = @"HH.mm.ss";
+    NSString *name = [NSString stringWithFormat:@"Pasted %@.png", [clock stringFromDate:NSDate.date]];
+    NSString *path = [folder stringByAppendingPathComponent:name];
+    if (![png writeToFile:path options:NSDataWritingAtomic error:nil]) return NO;
+    push_paths(@"picked", @"agent", @[ [NSURL fileURLWithPath:path] ]);
+    return YES;
+}
+
+// Blood UI never hands a key down to -sendEvent:, so a local event monitor cannot see it. It does
+// offer Cmd chords to the main menu first, menu by menu, and stops at Edit on Cmd+V. So a hidden
+// menu in front of Edit claims plain Cmd+V while the island has a file or a picture to attach;
+// otherwise the text field pastes.
+@interface SonaPasteClaim : NSObject <NSMenuDelegate>
+@end
+
+@implementation SonaPasteClaim
+- (BOOL)menuHasKeyEquivalent:(NSMenu *)menu forEvent:(NSEvent *)event target:(id *)target action:(SEL *)action {
+    NSWindow *window = event.window;
+    NSEventModifierFlags mods = event.modifierFlags &
+        (NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl);
+    // The Cmd layer, as Blood UI reads it: Latin on layouts that type another script.
+    if (!paste_attach_on || mods != NSEventModifierFlagCommand ||
+        ![window isKindOfClass:[NSPanel class]] || window.level != NSStatusWindowLevel ||
+        ![[event charactersByApplyingModifiers:NSEventModifierFlagCommand].lowercaseString
+            isEqualToString:@"v"]) return NO;
+    // A held key attaches once, and one that pastes text goes on repeating.
+    static BOOL claimed;
+    if (!event.isARepeat) claimed = sona_paste_board(NSPasteboard.generalPasteboard);
+    if (!claimed) return NO;
+    *target = self;
+    *action = @selector(claimed:);
+    return YES;
+}
+- (void)claimed:(id)sender {}
+@end
+
+void sona_set_paste_attach(uint32_t on) {
+    paste_attach_on = on != 0;
+    static SonaPasteClaim *claim;
+    static NSMenuItem *item;
+    NSMenu *bar = NSApp.mainMenu;
+    if (!paste_attach_on || !bar || item.menu == bar) return;
+    if (!item) {
+        claim = [SonaPasteClaim new];
+        item = [[NSMenuItem alloc] init];
+        item.hidden = YES;
+        item.submenu = [[NSMenu alloc] initWithTitle:@""];
+        item.submenu.delegate = claim; // a menu does not retain its delegate
+    }
+    [item.menu removeItem:item];
+    [bar insertItem:item atIndex:MIN(1, bar.numberOfItems)]; // after the app menu, before Edit
+}
+
 int32_t sona_start(const uint8_t *drops, uint64_t len) {
     if (events) return wake[0];
     drops_dir = text_of(drops, len);
@@ -542,9 +652,11 @@ void sona_choose_files(uint32_t zone) {
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.allowsMultipleSelection = YES;
         panel.canChooseDirectories = YES;
-        panel.message = zone == 1 ? @"Choose files to send with AirDrop" : @"Choose files for the shelf";
-        panel.prompt = zone == 1 ? @"Send" : @"Add";
-        NSString *word = zone == 1 ? @"airdrop" : @"shelf";
+        panel.message = zone == 2 ? @"Choose files to attach to the chat"
+                      : zone == 1 ? @"Choose files to send with AirDrop"
+                                  : @"Choose files for the shelf";
+        panel.prompt = zone == 2 ? @"Attach" : zone == 1 ? @"Send" : @"Add";
+        NSString *word = zone == 2 ? @"agent" : zone == 1 ? @"airdrop" : @"shelf";
         [panel beginWithCompletionHandler:^(NSModalResponse response) {
             if (response == NSModalResponseOK) push_paths(@"picked", word, panel.URLs);
         }];

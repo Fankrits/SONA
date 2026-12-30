@@ -14,6 +14,7 @@ extern char **environ;
 
 int32_t sona_start(const uint8_t *drops, uint64_t len) { (void)drops; (void)len; return -1; }
 void sona_accept_drops(uint32_t on) { (void)on; }
+void sona_set_paste_attach(uint32_t on) { (void)on; }
 void sona_set_key_window(uint32_t on) { (void)on; }
 void sona_set_search_hotkey(uint32_t kind) { (void)kind; }
 void sona_set_agent_hotkey(uint32_t kind) { (void)kind; }

@@ -75,20 +75,27 @@ pub fn drop_missing(mut shelf: island.core.Shelf) needs { std.sys.Fs } {
     shelf.files = files
 }
 
-/// Removes the folders of promised files that the shelf no longer points into.
-pub fn prune_drops(drops: str, shelf: island.core.Shelf) needs { std.sys.Fs } {
+/// Removes the folders of promised and pasted files that neither the shelf nor a saved chat
+/// still points into.
+pub fn prune_drops(drops: str, shelf: island.core.Shelf, chats: [island.core.Conversation]) needs { std.sys.Fs } {
     let .Some(entries) = (try std.sys.Fs.list(drops)).ok() else { return }
+    let wanted: Vec<str> = shelf.files.clone()
+    for c in 0..chats.len() {
+        for m in 0..chats[c].messages.len() {
+            for f in 0..chats[c].messages[m].files.len() { wanted.push(chats[c].messages[m].files[f].clone()) }
+        }
+    }
     for entry in entries {
         if entry.kind != .Dir { continue }
         let folder = std.path.join(drops, entry.name)
-        if island.points_into(shelf, "${folder}/") { continue }
+        if island.points_into(wanted, "${folder}/") { continue }
         if (try std.sys.Fs.remove_tree(folder)).is_err() { continue }
     }
 }
 
-priv fn points_into(shelf: island.core.Shelf, prefix: str) -> bool {
-    for i in 0..shelf.files.len() {
-        if shelf.files[i].starts_with(prefix) { return true }
+priv fn points_into(files: [str], prefix: str) -> bool {
+    for i in 0..files.len() {
+        if files[i].starts_with(prefix) { return true }
     }
     false
 }

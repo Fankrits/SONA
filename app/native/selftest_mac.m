@@ -1,11 +1,14 @@
 // Checks desktop_mac.m without showing a window, opening a menu or moving the pointer: drags
 // are played by a stand-in NSDraggingInfo. Run it with packaging/macos/selftest.sh.
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #include <poll.h>
 #include <sys/stat.h>
 
 int32_t sona_start(const uint8_t *drops, uint64_t len);
 void sona_accept_drops(uint32_t on);
+void sona_set_paste_attach(uint32_t on);
+BOOL sona_paste_board(NSPasteboard *board);
 uint64_t sona_next_event(uint8_t *out, uint64_t cap);
 void sona_drag_file(const uint8_t *path, uint64_t len);
 uint64_t sona_thumbnail(const uint8_t *path, uint64_t len, uint8_t *out, uint64_t cap);
@@ -32,6 +35,11 @@ int32_t sona_updater_status(void);
 
 static int failures;
 static int pipe_end;
+static NSPasteboard *stand_in;
+
+static NSPasteboard *stand_in_board(id self, SEL _cmd) {
+    return stand_in;
+}
 
 static void expect(BOOL ok, NSString *what) {
     if (ok) return;
@@ -205,6 +213,123 @@ int main(void) {
             [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
             expect(next() == nil, @"failed thumbnail does not loop");
         }
+
+        // Paste-to-attach cases, always using isolated pasteboards.
+        [NSFileManager.defaultManager removeItemAtPath:drops error:nil];
+        NSData *png_data = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        NSData *tiff_data = [rep representationUsingType:NSBitmapImageFileTypeTIFF properties:@{}];
+        const uint8_t png_magic[8] = { 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
+        NSString *picked_prefix = [NSString stringWithFormat:@"picked|agent|%@/", drops];
+
+        // 1. File URLs.
+        NSPasteboard *pb_files = [NSPasteboard pasteboardWithUniqueName];
+        [pb_files writeObjects:@[ [NSURL fileURLWithPath:file] ]];
+        expect(sona_paste_board(pb_files), @"paste file URLs handled");
+        expect_event([NSString stringWithFormat:@"picked|agent|%@", file]);
+        [pb_files releaseGlobally];
+
+        // 2. PNG only.
+        NSPasteboard *pb_png = [NSPasteboard pasteboardWithUniqueName];
+        [pb_png declareTypes:@[ NSPasteboardTypePNG ] owner:nil];
+        [pb_png setData:png_data forType:NSPasteboardTypePNG];
+        expect(sona_paste_board(pb_png), @"paste PNG handled");
+        NSString *ev_png = next();
+        expect([ev_png hasPrefix:picked_prefix] && [ev_png hasSuffix:@".png"],
+               [NSString stringWithFormat:@"PNG event %@", ev_png]);
+        NSString *png_out = [ev_png substringFromIndex:@"picked|agent|".length];
+        NSData *written_png = [NSData dataWithContentsOfFile:png_out];
+        expect(written_png.length >= 8 && memcmp(written_png.bytes, png_magic, 8) == 0,
+               @"PNG paste writes valid PNG file");
+        [pb_png releaseGlobally];
+
+        // 3. TIFF only.
+        NSPasteboard *pb_tiff = [NSPasteboard pasteboardWithUniqueName];
+        [pb_tiff declareTypes:@[ NSPasteboardTypeTIFF ] owner:nil];
+        [pb_tiff setData:tiff_data forType:NSPasteboardTypeTIFF];
+        expect(sona_paste_board(pb_tiff), @"paste TIFF handled");
+        NSString *ev_tiff = next();
+        expect([ev_tiff hasPrefix:picked_prefix] && [ev_tiff hasSuffix:@".png"],
+               [NSString stringWithFormat:@"TIFF event %@", ev_tiff]);
+        NSString *tiff_out = [ev_tiff substringFromIndex:@"picked|agent|".length];
+        NSData *written_tiff = [NSData dataWithContentsOfFile:tiff_out];
+        expect(written_tiff.length >= 8 && memcmp(written_tiff.bytes, png_magic, 8) == 0,
+               @"TIFF paste writes valid PNG file");
+        expect(![tiff_out isEqualToString:png_out], @"pasted images get unique names");
+        [pb_tiff releaseGlobally];
+
+        // 4. Text only (not handled).
+        NSPasteboard *pb_text = [NSPasteboard pasteboardWithUniqueName];
+        [pb_text declareTypes:@[ NSPasteboardTypeString ] owner:nil];
+        [pb_text setString:@"hello world" forType:NSPasteboardTypeString];
+        expect(!sona_paste_board(pb_text), @"paste text only not handled");
+        expect(next() == nil, @"text only emits no event");
+        [pb_text releaseGlobally];
+
+        // 5. Image plus ordinary text (not handled).
+        NSPasteboard *pb_img_text = [NSPasteboard pasteboardWithUniqueName];
+        [pb_img_text declareTypes:@[ NSPasteboardTypePNG, NSPasteboardTypeString ] owner:nil];
+        [pb_img_text setData:png_data forType:NSPasteboardTypePNG];
+        [pb_img_text setString:@"caption text" forType:NSPasteboardTypeString];
+        expect(!sona_paste_board(pb_img_text), @"paste image plus ordinary text not handled");
+        expect(next() == nil, @"image plus ordinary text emits no event");
+        [pb_img_text releaseGlobally];
+
+        // 6. Image plus http(s) URL text (handled).
+        NSPasteboard *pb_img_url = [NSPasteboard pasteboardWithUniqueName];
+        [pb_img_url declareTypes:@[ NSPasteboardTypePNG, NSPasteboardTypeString ] owner:nil];
+        [pb_img_url setData:png_data forType:NSPasteboardTypePNG];
+        [pb_img_url setString:@"https://example.com/photo.png" forType:NSPasteboardTypeString];
+        expect(sona_paste_board(pb_img_url), @"paste image plus URL text handled");
+        NSString *ev_img_url = next();
+        expect([ev_img_url hasPrefix:picked_prefix] && [ev_img_url hasSuffix:@".png"],
+               [NSString stringWithFormat:@"image+URL event %@", ev_img_url]);
+        [pb_img_url releaseGlobally];
+
+        // 7. Concealed clipboard (not handled, even with file and image data).
+        NSPasteboard *pb_concealed = [NSPasteboard pasteboardWithUniqueName];
+        [pb_concealed declareTypes:@[ @"org.nspasteboard.ConcealedType", NSPasteboardTypePNG, NSPasteboardTypeFileURL ] owner:nil];
+        [pb_concealed setData:png_data forType:NSPasteboardTypePNG];
+        [pb_concealed setString:[NSURL fileURLWithPath:file].absoluteString forType:NSPasteboardTypeFileURL];
+        expect(!sona_paste_board(pb_concealed), @"concealed clipboard not handled");
+        expect(next() == nil, @"concealed clipboard emits no event");
+        [pb_concealed releaseGlobally];
+
+        // 8. Files plus text (files win).
+        NSPasteboard *pb_files_text = [NSPasteboard pasteboardWithUniqueName];
+        [pb_files_text declareTypes:@[ NSPasteboardTypeFileURL, NSPasteboardTypeString ] owner:nil];
+        [pb_files_text setString:[NSURL fileURLWithPath:file].absoluteString forType:NSPasteboardTypeFileURL];
+        [pb_files_text setString:@"note.txt" forType:NSPasteboardTypeString];
+        expect(sona_paste_board(pb_files_text), @"paste files plus text handled");
+        expect_event([NSString stringWithFormat:@"picked|agent|%@", file]);
+        [pb_files_text releaseGlobally];
+
+        // Cmd+V reaches the app through the main menu. The clipboard is a stand-in all the while.
+        stand_in = [NSPasteboard pasteboardWithUniqueName];
+        Method general = class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard));
+        IMP real_general = method_setImplementation(general, (IMP)stand_in_board);
+        NSApp.mainMenu = [NSMenu new]; // Blood UI's: the app menu, then Edit
+        [NSApp.mainMenu addItem:[NSMenuItem new]];
+        [NSApp.mainMenu addItem:[NSMenuItem new]];
+        sona_set_paste_attach(1);
+        sona_set_paste_attach(1); // again adds nothing
+        expect(NSApp.mainMenu.numberOfItems == 3 && NSApp.mainMenu.itemArray[1].hidden,
+               @"one hidden menu claims Cmd+V, ahead of Edit");
+        NSMenu *claim = NSApp.mainMenu.itemArray[1].submenu;
+        NSEvent *cmd_v = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+            modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:panel.windowNumber context:nil
+            characters:@"v" charactersIgnoringModifiers:@"v" isARepeat:NO keyCode:9];
+        [stand_in clearContents];
+        [stand_in setString:@"hello" forType:NSPasteboardTypeString];
+        expect(![claim performKeyEquivalent:cmd_v], @"Cmd+V with text is left to the text field");
+        expect(next() == nil, @"and attaches nothing");
+        [stand_in clearContents];
+        [stand_in writeObjects:@[ [NSURL fileURLWithPath:file] ]];
+        expect([claim performKeyEquivalent:cmd_v], @"Cmd+V with a file is claimed");
+        expect_event([NSString stringWithFormat:@"picked|agent|%@", file]);
+        sona_set_paste_attach(0);
+        expect(![claim performKeyEquivalent:cmd_v] && next() == nil, @"Cmd+V is left alone without an agent");
+        method_setImplementation(general, real_general);
+        [stand_in releaseGlobally];
 
         // A drag off the shelf with no press to start it ends at once.
         sona_drag_file((const uint8_t *)file.UTF8String, strlen(file.UTF8String));

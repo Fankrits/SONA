@@ -557,6 +557,8 @@ priv fn sources_trace(s: island.State, assets: island.Assets, mut v: ui.View<isl
 priv fn context_pill(s: island.State, mut v: ui.View<island.Msg>) {
     if s.agent_ctx_size == 0 { return }
     let pct: u64 = std.num.min(s.agent_ctx_used * 100 / s.agent_ctx_size, 100)
+    // "0%" tells nothing.
+    if pct == 0 { return }
     let dot_col = if pct >= 90 {
         island.rgb(island.core.Rgb { r: 235, g: 92, b: 92 })
     } else if pct >= 70 {

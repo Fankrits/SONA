@@ -75,7 +75,7 @@ pub fn decode_shelf(text: str) -> Option<island.core.Shelf> {
 
 /// Where dragged files can be let go on the open island.
 @derive(Copy, Eq, Show)
-pub enum DropZone { Shelf, AirDrop }
+pub enum DropZone { Shelf, AirDrop, Agent }
 
 /// The open island's side padding, and the drop zones laid out inside it. The views use the
 /// same numbers, so a drop lands in the zone that is drawn.
@@ -88,12 +88,19 @@ pub const DROP_GAP: f32 = 10.0
 pub struct Zones {
     pub shelf: bool = true
     pub airdrop: bool = true
+    pub agent: bool = false
 }
 
-/// The zone at `dx` points right of the island's center, or `.None` when both are off.
+/// The zone at `dx` points right of the island's center, or `.None` when all are off.
 pub fn drop_zone(dx: f32, on: island.core.Zones) -> Option<island.core.DropZone> {
     // The middle of the gap between the two zones.
     let edge = island.core.OPEN_NOTCH.w / 2.0 - CONTENT_INSET - AIRDROP_W - DROP_GAP / 2.0
+    if on.agent {
+        if dx < edge { return .Some(.Agent) }
+        if on.shelf { return .Some(.Shelf) }
+        if on.airdrop { return .Some(.AirDrop) }
+        return .Some(.Agent)
+    }
     if on.airdrop && (!on.shelf || dx >= edge) { return .Some(.AirDrop) }
     if on.shelf { return .Some(.Shelf) }
     .None
