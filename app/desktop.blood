@@ -7,37 +7,37 @@ namespace island
 
 pub extern service Desktop {
     /// Starts collecting events, keeping promised files under `drops`. The pipe to watch, or -1.
-    fn start(drops: [u8]) -> i32 = "blood_island_start";
+    fn start(drops: [u8]) -> i32 = "sona_start";
     /// Lets files be dropped on the island's window, or with 0 refuses them. Safe to call again.
-    fn accept_drops(on: u32) = "blood_island_accept_drops";
-    fn set_key_window(on: u32) = "blood_island_set_key_window";
-    fn set_search_hotkey(kind: u32) = "blood_island_set_search_hotkey";
-    fn set_agent_hotkey(kind: u32) = "blood_island_set_agent_hotkey";
-    fn set_send_hotkey(kind: u32) = "blood_island_set_send_hotkey";
-    fn read_text_input(mode: u32, mut buf: [u8]) -> u64 = "blood_island_read_text_input";
+    fn accept_drops(on: u32) = "sona_accept_drops";
+    fn set_key_window(on: u32) = "sona_set_key_window";
+    fn set_search_hotkey(kind: u32) = "sona_set_search_hotkey";
+    fn set_agent_hotkey(kind: u32) = "sona_set_agent_hotkey";
+    fn set_send_hotkey(kind: u32) = "sona_set_send_hotkey";
+    fn read_text_input(mode: u32, mut buf: [u8]) -> u64 = "sona_read_text_input";
     /// Copies the next event into `out` and returns its length, or 0 when none waits.
-    fn next_event(mut out: [u8]) -> u64 = "blood_island_next_event";
+    fn next_event(mut out: [u8]) -> u64 = "sona_next_event";
     /// Drags the file from the pointer. A `dragend` event follows.
-    fn drag_file(path: [u8]) = "blood_island_drag_file";
+    fn drag_file(path: [u8]) = "sona_drag_file";
     /// Shows the menu bar item as `State.menu_flags` says. Safe to call again.
-    fn menu(flags: u32) = "blood_island_menu";
+    fn menu(flags: u32) = "sona_menu";
     /// Sends the files, NUL separated, by AirDrop.
-    fn airdrop(paths: [u8]) = "blood_island_airdrop";
+    fn airdrop(paths: [u8]) = "sona_airdrop";
     /// A file panel for the shelf (0) or AirDrop (1), answered by a `picked` event.
-    fn choose_files(zone: u32) = "blood_island_choose_files";
+    fn choose_files(zone: u32) = "sona_choose_files";
     /// Opens a file, a folder, an https address or `login-items` (System Settings).
-    fn open_target(target: [u8]) = "blood_island_open";
+    fn open_target(target: [u8]) = "sona_open";
     /// A 96 by 96 straight-alpha RGBA picture of the file, or of the app for an empty path.
     /// 1 when `rgba` was filled.
-    fn thumbnail(path: [u8], mut rgba: [u8]) -> u64 = "blood_island_thumbnail";
+    fn thumbnail(path: [u8], mut rgba: [u8]) -> u64 = "sona_thumbnail";
     /// The system's full-colour 96 by 96 straight-alpha RGBA AirDrop icon. 1 when `rgba` was filled.
-    fn airdrop_icon(mut rgba: [u8]) -> u64 = "blood_island_airdrop_icon";
-    fn chime() = "blood_island_chime";
+    fn airdrop_icon(mut rgba: [u8]) -> u64 = "sona_airdrop_icon";
+    fn chime() = "sona_chime";
     /// -1 not available, 0 off, 1 on, 2 waiting for approval in System Settings.
-    fn login_status() -> i32 = "blood_island_login_status";
-    fn set_login(on: u32) -> i32 = "blood_island_set_login";
+    fn login_status() -> i32 = "sona_login_status";
+    fn set_login(on: u32) -> i32 = "sona_set_login";
     /// -1 no updater, 0 checks when asked, 1 checks on its own.
-    fn updater_status() -> i32 = "blood_island_updater_status";
-    fn check_updates() = "blood_island_check_updates";
-    fn set_auto_updates(on: u32) = "blood_island_set_auto_updates";
+    fn updater_status() -> i32 = "sona_updater_status";
+    fn check_updates() = "sona_check_updates";
+    fn set_auto_updates(on: u32) = "sona_set_auto_updates";
 }

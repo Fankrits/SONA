@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Blood Island
+Name=SONA
 Comment=Timer and music controls in a notch at the top of the screen
-Exec=blood-island
-Icon=blood-island
+Exec=sona
+Icon=sona
 Terminal=false
 Categories=Utility;
 Keywords=notch;island;music;timer;

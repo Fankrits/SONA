@@ -1,6 +1,6 @@
 namespace island
 
-const SETTINGS_FILE: str = "/home/ada/.config/blood-island/settings.json"
+const SETTINGS_FILE: str = "/home/ada/.config/sona/settings.json"
 
 /// Writes an empty-ish file, making its folders.
 priv fn put(path: str) needs { std.sys.Fs } {
@@ -12,7 +12,7 @@ priv fn put(path: str) needs { std.sys.Fs } {
 
 test "the shelf is kept in a file beside the settings" {
     provide { std.sys.MemFs } {
-        assert shelf_path(SETTINGS_FILE) == std.path.join("/home/ada/.config/blood-island", "shelf.json")
+        assert shelf_path(SETTINGS_FILE) == std.path.join("/home/ada/.config/sona", "shelf.json")
         assert load_shelf(shelf_path(SETTINGS_FILE)) == .Some(island.core.Shelf {})
         let shelf = island.core.Shelf {}
         shelf.add(["/tmp/a", "/tmp/b"])

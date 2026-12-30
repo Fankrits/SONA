@@ -4,7 +4,7 @@ test "the system side fills buffers and takes strings" {
     provide { island.Desktop } {
         let pixels: Vec<u8> = []
         pixels.resize_u8(96 * 96 * 4, 0u8)
-        let name = std.bytes.of_str("packaging/icon/blood-island.png")
+        let name = std.bytes.of_str("packaging/icon/sona.png")
         let got = island.Desktop.thumbnail(name.view_of(), mut pixels.view_of_mut())
         if std.os.target() is .MacOs {
             assert got == 1

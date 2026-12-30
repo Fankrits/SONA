@@ -9,14 +9,46 @@ priv enum MdNode {
     TableRow { text: str, header: bool }
 }
 
-/// Converts inline Markdown tokens into clean display text (no raw `**`, `` ` ``, `*`, `~~`).
-priv fn flatten_inline(bytes: [u8], mut inlines: md.Inlines) -> str {
+pub struct MdSource {
+    pub label: str
+    pub url: str
+}
+
+priv fn push_unique_source(mut out: Vec<island.view.MdSource>, label: str, url: str) {
+    let clean = url.trim()
+    if !clean.starts_with("https://") && !clean.starts_with("http://") { return }
+    for i in 0..out.len() {
+        if out[i].url == clean { return }
+    }
+    if out.len() < 12 {
+        out.push(island.view.MdSource { label: label.trim().clone(), url: clean.clone() })
+    }
+}
+
+/// Converts inline Markdown tokens into clean display text and collects safe http(s) sources.
+priv fn flatten_inline(bytes: [u8], mut inlines: md.Inlines, mut sources: Vec<island.view.MdSource>) -> str {
     let out = std.bytes.Bytes.new()
     inlines.parse(bytes, |tok| {
         match tok {
             .Text { text } => out.push_bytes(text)
             .Code { text } => out.push_bytes(text)
-            .Autolink { text, .. } => out.push_bytes(text)
+            .Autolink { kind, text, safe } => {
+                out.push_bytes(text)
+                if safe {
+                    let raw = std.text.from_utf8_lossy(text)
+                    let url: str = match kind {
+                        .Www => "https://${raw}"
+                        _ => raw.clone()
+                    }
+                    push_unique_source(mut sources, island.core.url_host(url), url)
+                }
+            }
+            .Link { dest, safe, .. } => {
+                if safe {
+                    let url = std.text.from_utf8_lossy(dest)
+                    push_unique_source(mut sources, island.core.url_host(url), url)
+                }
+            }
             .Break { kind } => {
                 if kind is .Hard { out.push_str("\n") } else { out.push_str(" ") }
             }
@@ -26,9 +58,10 @@ priv fn flatten_inline(bytes: [u8], mut inlines: md.Inlines) -> str {
     out.into_str_lossy()
 }
 
-/// Parses a Markdown string (including incomplete streaming blocks) into flat renderable nodes.
-priv fn parse_md_nodes(src: str) -> Vec<island.view.MdNode> {
+/// Parses a Markdown string (including incomplete streaming blocks) into flat renderable nodes and sources.
+priv fn parse_md_nodes(src: str) -> (Vec<island.view.MdNode>, Vec<island.view.MdSource>) {
     let nodes: Vec<island.view.MdNode> = []
+    let sources: Vec<island.view.MdSource> = []
     let quote_depth: u64 = 0
     let list_depth: u64 = 0
     let next_order: Vec<u64> = []
@@ -81,11 +114,11 @@ priv fn parse_md_nodes(src: str) -> Vec<island.view.MdNode> {
                     item_first_para = false
                 }
                 .Heading { level, text } => {
-                    let clean = flatten_inline(text.slice(batch.text), mut inlines)
+                    let clean = flatten_inline(text.slice(batch.text), mut inlines, mut sources)
                     nodes.push(.Heading { level, text: clean })
                 }
                 .Para { text, .. } => {
-                    let clean = flatten_inline(text.slice(batch.text), mut inlines)
+                    let clean = flatten_inline(text.slice(batch.text), mut inlines, mut sources)
                     let bullet = if item_first_para {
                         item_first_para = false
                         active_bullet.clone()
@@ -119,7 +152,7 @@ priv fn parse_md_nodes(src: str) -> Vec<island.view.MdNode> {
                     for c in layout.start..layout.end {
                         if c > layout.start { hdr.push_str("  │  ") }
                         let cell = batch.columns[c].cell.slice(tbl)
-                        hdr.push_str(flatten_inline(cell, mut inlines))
+                        hdr.push_str(flatten_inline(cell, mut inlines, mut sources))
                     }
                     nodes.push(.TableRow { text: hdr.into_str_lossy(), header: true })
                     let at: u64 = layout.body
@@ -131,7 +164,7 @@ priv fn parse_md_nodes(src: str) -> Vec<island.view.MdNode> {
                         let line = std.bytes.Bytes.new()
                         for k in 0u64..cells.len() {
                             if k > 0u64 { line.push_str("  │  ") }
-                            line.push_str(flatten_inline(cells[k].slice(row), mut inlines))
+                            line.push_str(flatten_inline(cells[k].slice(row), mut inlines, mut sources))
                         }
                         nodes.push(.TableRow { text: line.into_str_lossy(), header: false })
                         at = if nl < tbl.len { nl + 1u64 } else { tbl.len }
@@ -140,22 +173,41 @@ priv fn parse_md_nodes(src: str) -> Vec<island.view.MdNode> {
             }
         }
     })
-    nodes
+    (nodes, sources)
 }
 
-/// Renders one assistant Markdown message inside `msg-{index}` using native Blood UI controls.
-priv fn markdown_message(assets: island.Assets, mut v: ui.View<island.Msg>, index: u64, src: str) {
-    let nodes = parse_md_nodes(src)
-    v.col("msg-${index}", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
-        if nodes.is_empty() {
-            let txt = type_style(mut v, 13.0, ui.FACE_REGULAR, 0xe4)
-            v.text("raw", src, txt)
-            return
+/// Renders one assistant Markdown message inside `msg-{index}` with extracted Sources and hover copy action underneath.
+priv fn markdown_message(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, index: u64, src: str, is_last: bool) {
+    let (nodes, sources) = parse_md_nodes(src)
+    let row_st = v.style(ui.Style {
+        hover_bg: .Some(island.gray(0x0b))
+        radius: 8.0
+    })
+    v.col("msg-${index}", ui.Box { w: .Fill, gap: 4.0, style: row_st }) { mut v =>
+        let hovered = v.hover_within(v.scope_id())
+        v.col("body", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+            if nodes.is_empty() {
+                let txt = type_style(mut v, 13.0, ui.FACE_REGULAR, 0xe4)
+                v.text("raw", src, txt)
+            } else {
+                for i in 0..nodes.len() {
+                    render_md_node(assets, mut v, i, nodes[i].clone())
+                }
+            }
+            sources_trace(s, assets, mut v, index, sources)
         }
-        for i in 0..nodes.len() {
-            render_md_node(assets, mut v, i, nodes[i].clone())
+        let show_copy = hovered && (!is_last || !s.agent_busy) && !src.trim().is_empty()
+        if !src.trim().is_empty() {
+            let act_st = v.style(ui.Style { opacity: if show_copy { 1.0 } else { 0.0 } })
+            v.row("actions", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 }, gap: 4.0, align: .Center, style: act_st }) { mut v =>
+                let act = island.view.Button { side: 18.0, glyph: 10.5, ink: 0.72 }
+                hover_icon_button(mut v, assets, "copy", "Copy reply", .Copy, act, show_copy, .AgentCopyCode(src.clone()))
+                let hint = type_style(mut v, 10.5, ui.FACE_MEDIUM, 0x90)
+                v.text("hint", "Copy", hint)
+            }
         }
     }
+    v.on_input { move _ => .Pass }
 }
 
 priv fn render_md_node(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64, move node: island.view.MdNode) {
@@ -194,6 +246,7 @@ priv fn render_md_node(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64
         .Code { lang, text } => {
             let card = v.style(ui.Style {
                 bg: .Some(island.gray(0x14))
+                hover_bg: .Some(island.gray(0x14))
                 border: .Some(island.gray(0x28))
                 border_w: 1.0
                 radius: 8.0
@@ -201,16 +254,18 @@ priv fn render_md_node(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64
             })
             let label: str = if lang.is_empty() { "code" } else { lang }
             v.col("md-${i}", ui.Box { w: .Fill, gap: 4.0, style: card }) { mut v =>
+                let hovered = v.hover_within(v.scope_id())
                 v.row("head", ui.Box { h: .Fixed { pt: 18.0 }, align: .Center }) { mut v =>
                     let l_st = type_style(mut v, 10.0, ui.FACE_TABULAR_MONO, island.SECONDARY)
                     v.text("lang", label, l_st)
                     v.space()
                     let cp = island.view.Button { side: 18.0, glyph: 11.0, ink: island.ICON_DIM }
-                    icon_button(mut v, assets, "copy", "Copy code", .Copy, cp, .AgentCopyCode(text.clone()))
+                    hover_icon_button(mut v, assets, "copy", "Copy code", .Copy, cp, hovered, .AgentCopyCode(text.clone()))
                 }
                 let code_st = type_style(mut v, 11.5, ui.FACE_MONO, 0xe8)
                 v.text("body", text, code_st)
             }
+            v.on_input { move _ => .Pass }
         }
         .Rule => {
             let line = v.style(ui.Style { bg: .Some(island.gray(0x2c)) })

@@ -15,7 +15,7 @@ test "acp_initialize_line encodes valid JSON-RPC request with trailing newline" 
     assert (try fs.bool_or("readTextFile", true)).ok() == .Some(false)
     assert (try fs.bool_or("writeTextFile", true)).ok() == .Some(false)
     let .Some(info) = (try params.opt_field("clientInfo")).ok() ?? .None else { assert false; return }
-    assert (try info.str_or("name", "")).ok() == .Some("blood-island")
+    assert (try info.str_or("name", "")).ok() == .Some("sona")
     assert (try info.str_or("version", "")).ok() == .Some("0.1.0")
 }
 
@@ -125,11 +125,22 @@ test "parse_acp_line parses session/update variants and ignores unknown ones" {
     let thought = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Thinking...\"}}}}"
     assert parse_acp_line(thought, 1, 2, 3) == .Some(.ThoughtChunk { text: "Thinking..." })
 
-    let tool = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t1\",\"title\":\"Read file\",\"kind\":\"read\",\"status\":\"in_progress\"}}}"
-    assert parse_acp_line(tool, 1, 2, 3) == .Some(.ToolUpdated { id: "t1", title: "Read file", kind: "read", status: "in_progress" })
+    let tool = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t1\",\"title\":\"Read file\",\"kind\":\"read\",\"status\":\"in_progress\",\"rawInput\":{\"path\":\"app/main.blood\"},\"locations\":[{\"path\":\"app/main.blood\"}]}}}"
+    assert parse_acp_line(tool, 1, 2, 3) == .Some(.ToolUpdated { id: "t1", title: "Read file", kind: "read", status: "in_progress", detail: "app/main.blood", files: ["app/main.blood"] })
 
-    let tool_upd = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"t1\",\"title\":\"Read file\",\"kind\":\"read\",\"status\":\"completed\"}}}"
-    assert parse_acp_line(tool_upd, 1, 2, 3) == .Some(.ToolUpdated { id: "t1", title: "Read file", kind: "read", status: "completed" })
+    let tool_upd = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"t1\",\"title\":\"Read file\",\"kind\":\"read\",\"status\":\"completed\",\"rawOutput\":{\"output\":\"ok\"}}}}"
+    assert parse_acp_line(tool_upd, 1, 2, 3) == .Some(.ToolUpdated { id: "t1", title: "Read file", kind: "read", status: "completed", detail: "ok", files: [] })
+
+    let plan_upd = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"plan\",\"entries\":[{\"content\":\"Inspect files\",\"status\":\"completed\",\"priority\":\"high\"},{\"content\":\"Edit view\",\"status\":\"in_progress\"}]}}}"
+    assert parse_acp_line(plan_upd, 1, 2, 3) == .Some(.PlanUpdated {
+        entries: [
+            PlanEntry { content: "Inspect files", status: "completed", priority: "high" },
+            PlanEntry { content: "Edit view", status: "in_progress", priority: "medium" },
+        ]
+    })
+
+    let usage_upd = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":24500,\"size\":128000}}}"
+    assert parse_acp_line(usage_upd, 1, 2, 3) == .Some(.UsageUpdated { used: 24500, size: 128000 })
 
     let info = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"session_info_update\",\"title\":\"Fix bug\"}}}"
     assert parse_acp_line(info, 1, 2, 3) == .Some(.SessionTitle { title: "Fix bug" })
@@ -235,4 +246,126 @@ test "history encode/decode round-trips and enforces caps" {
     assert decoded[0].messages.len() == 40
     assert decoded[0].messages[0].text == "msg-10"
     assert decoded[0].messages[39].text == "msg-49"
+
+    // Rich fields (plan, tool detail/files, thought duration) round-trip cleanly.
+    let rich: Vec<Conversation> = [
+        Conversation {
+            id: "c-rich"
+            title: "Rich"
+            messages: [
+                ChatMessage { role: .Thought, text: "planning", duration_s: 4 },
+                ChatMessage { role: .Tool, text: "Edit file", meta: "completed", id: "t1", kind: "edit", detail: "updated", files: ["app/view/agent.blood"] },
+            ]
+            plan: [
+                PlanEntry { content: "Refactor", status: "completed", priority: "high" },
+            ]
+        },
+    ]
+    assert decode_history(encode_history(rich)) == rich
+    // Legacy JSON without new fields still decodes cleanly.
+    let legacy = "{\"conversations\":[{\"id\":\"old\",\"title\":\"Old\",\"messages\":[{\"role\":\"user\",\"text\":\"hi\"}]}]}"
+    let leg_dec = decode_history(legacy)
+    assert leg_dec.len() == 1 && leg_dec[0].plan.is_empty() && leg_dec[0].messages[0].files.is_empty()
+}
+
+test "format_tokens and url_host produce compact display strings" {
+    assert format_tokens(850) == "850"
+    assert format_tokens(12400) == "12.4k"
+    assert format_tokens(128000) == "128k"
+    assert url_host("https://www.ui.shadcn.com/docs/ai-elements") == "ui.shadcn.com"
+    assert url_host("http://example.org/path?a=1") == "example.org"
+}
+
+test "model grouping collapses thinking-level variants and preserves preferred level" {
+    let models: Vec<AcpModel> = [
+        AcpModel { id: "g-hi", name: "Gemini Helium (High)" }
+        AcpModel { id: "g-xhi", name: "Gemini Helium (XHigh)" }
+        AcpModel { id: "g-med", name: "Gemini Helium (Medium)" }
+        AcpModel { id: "g-low", name: "Gemini Helium (Low)" }
+        AcpModel { id: "n-hi", name: "Gemini Neon (High)" }
+        AcpModel { id: "n-low", name: "Gemini Neon (Low)" }
+        AcpModel { id: "plain", name: "Claude Sonnet" }
+    ]
+    let (b, lv) = split_model_level("Gemini Helium (XHigh)")
+    assert b == "Gemini Helium" && lv == "XHigh"
+    let (bp, lvp) = split_model_level("Claude Sonnet")
+    assert bp == "Claude Sonnet" && lvp == ""
+
+    let groups = group_models(models)
+    assert groups.len() == 3
+    assert groups[0].base == "Gemini Helium" && groups[0].variants.len() == 4
+    // Variants are always sorted Low -> Medium -> High -> XHigh.
+    assert groups[0].variants[0].level == "Low"
+    assert groups[0].variants[1].level == "Medium"
+    assert groups[0].variants[2].level == "High"
+    assert groups[0].variants[3].level == "XHigh"
+    assert groups[1].base == "Gemini Neon" && groups[1].variants.len() == 2
+    assert groups[1].variants[0].level == "Low"
+    assert groups[1].variants[1].level == "High"
+    assert groups[2].base == "Claude Sonnet" && groups[2].variants.len() == 1
+
+    let .Some((active_g, active_idx)) = active_model_group(models, "g-hi") else { assert false; return }
+    assert active_g.base == "Gemini Helium" && active_idx == 2
+    assert pick_variant_for_level(groups[1], "High") == "n-hi"
+    assert pick_variant_for_level(groups[1], "Medium") == "n-low"
+}
+
+test "parse_claude_line decodes init models, streaming deltas, tools, and result" {
+    let init = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"init-1\",\"response\":{\"models\":[{\"value\":\"opus\",\"displayName\":\"Opus 5.5\",\"supportedEffortLevels\":[\"low\",\"medium\",\"high\"]},{\"value\":\"old\",\"displayName\":\"Old\",\"overflow\":true}]}}}"
+    let evs = parse_claude_line(init, "init-1")
+    assert evs.len() == 2
+    assert evs[0] == .Initialized { protocol: 1, can_load_session: false, agent_name: "Claude Code" }
+    match evs[1].clone() {
+        .SessionReady { models, .. } => {
+            assert models.len() == 3
+            assert models[0].id == "opus::low" && models[0].name == "Opus 5.5 (Low)"
+            assert models[2].id == "opus::high" && models[2].name == "Opus 5.5 (High)"
+        }
+        _ => assert false
+    }
+
+    let delta = "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello!\"}}}"
+    assert parse_claude_line(delta, "init-1") == [.MessageChunk { message_id: "", text: "Hello!" }]
+
+    let think = "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Hmm\"}}}"
+    assert parse_claude_line(think, "init-1") == [.ThoughtChunk { text: "Hmm" }]
+
+    let tool = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"tu1\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]}}"
+    assert parse_claude_line(tool, "init-1") == [.ToolUpdated { id: "tu1", title: "Bash", kind: "execute", status: "in_progress", detail: "ls", files: [] }]
+
+    let tres = "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"tu1\",\"content\":\"README.md\",\"is_error\":false}]}}"
+    assert parse_claude_line(tres, "init-1") == [.ToolUpdated { id: "tu1", title: "", kind: "", status: "completed", detail: "README.md", files: [] }]
+
+    let done = "{\"type\":\"result\",\"is_error\":false}"
+    assert parse_claude_line(done, "init-1") == [.TurnDone { stop_reason: "end_turn" }]
+}
+
+test "parse_codex_line decodes init, models, thread, streaming deltas, tools, and turn completion" {
+    let init = "{\"id\":1,\"result\":{\"userAgent\":\"test\"}}"
+    assert parse_codex_line(init, 1, 2, 3) is .NeedInitDone
+
+    let models = "{\"id\":2,\"result\":{\"data\":[{\"id\":\"gpt-6.3-astra\",\"displayName\":\"GPT-6.3-Astra\",\"hidden\":false,\"supportedReasoningEfforts\":[{\"reasoningEffort\":\"low\"},{\"reasoningEffort\":\"high\"}]}]}}"
+    match parse_codex_line(models, 1, 2, 3) {
+        .Models(ms) => {
+            assert ms.len() == 2
+            assert ms[0].id == "gpt-6.3-astra::low" && ms[0].name == "GPT-6.3-Astra (Low)"
+            assert ms[1].id == "gpt-6.3-astra::high" && ms[1].name == "GPT-6.3-Astra (High)"
+        }
+        _ => assert false
+    }
+
+    let th = "{\"id\":3,\"result\":{\"thread\":{\"id\":\"th-1\"}}}"
+    assert parse_codex_line(th, 1, 2, 3) is .Acp(.SessionReady { .. })
+
+    let delta = "{\"method\":\"item/agentMessage/delta\",\"params\":{\"delta\":\"Hi\"}}"
+    assert parse_codex_line(delta, 1, 2, 3) is .Acp(.MessageChunk { .. })
+
+    let cmd = "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"commandExecution\",\"id\":\"c1\",\"command\":\"git status\",\"aggregatedOutput\":\"clean\",\"exitCode\":0}}}"
+    assert parse_codex_line(cmd, 1, 2, 3) is .Acp(.ToolUpdated { .. })
+
+    let done = "{\"method\":\"turn/completed\",\"params\":{}}"
+    assert parse_codex_line(done, 1, 2, 3) is .Acp(.TurnDone { .. })
+
+    let (m, e) = split_model_effort_id("gpt-6.3-astra::high")
+    assert m == "gpt-6.3-astra" && e == "high"
 }

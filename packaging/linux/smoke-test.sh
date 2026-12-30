@@ -17,7 +17,7 @@ apt_install() {
         imagemagick mesa-vulkan-drivers x11-xserver-utils xvfb "$@"
 }
 
-run=(blood-island)
+run=(sona)
 case $package in
     *.deb) apt_install "$package" ;;
     *.rpm)
@@ -52,7 +52,7 @@ app=$!
 sleep 8
 if ! kill -0 "$app" 2>/dev/null; then
     cat "$log"
-    echo "Blood Island exited" >&2
+    echo "SONA exited" >&2
     exit 1
 fi
 import -window root "$shot"
@@ -64,4 +64,4 @@ if [[ $top != 000000* || $side != 2F4F6F* ]]; then
     echo "the island is missing (centre $top, side $side)" >&2
     exit 1
 fi
-echo "Blood Island is running, with the island at the top centre"
+echo "SONA is running, with the island at the top centre"

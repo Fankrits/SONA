@@ -7,10 +7,16 @@ namespace island.media
 pub const MACOS_SCRIPT: str = r#"
 tab=$(printf '\t')
 sep=$(printf '\037')
-cache=$HOME/Library/Caches/blood-island
+cache=$HOME/Library/Caches/sona
 # The adapter sits in the app bundle, next to this helper's parent: the app itself.
 program=$(ps -o comm= -p $PPID)
-contents=${BLOOD_ISLAND_CONTENTS:-$(dirname "$program")/..}
+contents=${SONA_CONTENTS:-$(dirname "$program")/..}
+# `blood run` builds into its cache, with no bundle around: use the checkout's built adapter.
+case ${SONA_CONTENTS:-$program} in */.cache/blood/*)
+    dir=$PWD
+    while [ "$dir" != / ] && [ ! -d "$dir/dist/adapter" ]; do dir=$(dirname "$dir"); done
+    contents=$dir/dist/adapter ;;
+esac
 adapter_script=$contents/Resources/mediaremote-adapter.pl
 framework=$contents/Frameworks/MediaRemoteAdapter.framework
 adapter() { /usr/bin/perl "$adapter_script" "$framework" "$@" 2>/dev/null; }

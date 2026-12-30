@@ -1,4 +1,4 @@
-// The macOS side of Blood Island: file drag and drop, the menu bar item, AirDrop, file panels,
+// The macOS side of SONA: file drag and drop, the menu bar item, AirDrop, file panels,
 // thumbnails, login items and updates. desktop.blood declares the calls and core/native.blood
 // reads the events. Everything runs on the main thread, where Blood's event loop runs.
 #import <AppKit/AppKit.h>
@@ -131,25 +131,27 @@ static void register_all_hotkeys(void) {
     }
 }
 
-void blood_island_set_search_hotkey(uint32_t kind) {
+void sona_set_search_hotkey(uint32_t kind) {
     if (kind == current_hotkeys[0]) return;
     register_hotkey(1, kind);
 }
 
-void blood_island_set_agent_hotkey(uint32_t kind) {
+void sona_set_agent_hotkey(uint32_t kind) {
     if (kind == current_hotkeys[1]) return;
     register_hotkey(2, kind);
 }
 
-void blood_island_set_send_hotkey(uint32_t kind) {
+void sona_set_send_hotkey(uint32_t kind) {
     if (kind == current_hotkeys[2]) return;
     register_hotkey(3, kind);
 }
 
-uint64_t blood_island_read_text_input(uint32_t mode, uint8_t *out, uint64_t cap) {
+uint64_t sona_read_text_input(uint32_t mode, uint8_t *out, uint64_t cap) {
     if (!out || cap == 0) return 0;
     @autoreleasepool {
+        NSPasteboard *board = NSPasteboard.generalPasteboard;
         if (mode == 1 && AXIsProcessTrusted()) {
+            NSInteger before = board.changeCount;
             CGEventRef down = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)8, true);
             CGEventRef up = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)8, false);
             if (down && up) {
@@ -160,12 +162,16 @@ uint64_t blood_island_read_text_input(uint32_t mode, uint8_t *out, uint64_t cap)
                 CFRelease(down);
                 CFRelease(up);
                 usleep(80000);
+                // Nothing was selected: what is on the clipboard already was not asked for.
+                if (board.changeCount == before) return 0;
             } else {
                 if (down) CFRelease(down);
                 if (up) CFRelease(up);
             }
         }
-        NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+        // Password managers mark what they copy; it is never sent to an agent.
+        if ([board.types containsObject:@"org.nspasteboard.ConcealedType"]) return 0;
+        NSString *text = [board stringForType:NSPasteboardTypeString];
         if (!text.length) return 0;
         NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
         if (!utf8.length) return 0;
@@ -175,7 +181,7 @@ uint64_t blood_island_read_text_input(uint32_t mode, uint8_t *out, uint64_t cap)
     }
 }
 
-int32_t blood_island_start(const uint8_t *drops, uint64_t len) {
+int32_t sona_start(const uint8_t *drops, uint64_t len) {
     if (events) return wake[0];
     drops_dir = text_of(drops, len);
     events = [NSMutableArray array];
@@ -192,7 +198,7 @@ int32_t blood_island_start(const uint8_t *drops, uint64_t len) {
     return wake[0];
 }
 
-uint64_t blood_island_next_event(uint8_t *out, uint64_t cap) {
+uint64_t sona_next_event(uint8_t *out, uint64_t cap) {
     char drain[64];
     while (wake[0] >= 0 && read(wake[0], drain, sizeof drain) > 0) {}
     while (events.count) {
@@ -224,10 +230,10 @@ static void release_button(NSWindow *window) {
     [NSApp postEvent:up atStart:NO];
 }
 
-@interface BloodIslandDragSource : NSObject <NSDraggingSource>
+@interface SonaDragSource : NSObject <NSDraggingSource>
 @end
 
-@implementation BloodIslandDragSource
+@implementation SonaDragSource
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session
     sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
     // Copies only, so dragging off the shelf never moves or deletes the original.
@@ -242,7 +248,7 @@ static void release_button(NSWindow *window) {
 }
 @end
 
-void blood_island_drag_file(const uint8_t *path, uint64_t len) {
+void sona_drag_file(const uint8_t *path, uint64_t len) {
     NSString *file = text_of(path, len);
     NSWindow *window = press.window;
     // With the button already up, a new drag session would drop at once, wherever the pointer is.
@@ -250,8 +256,8 @@ void blood_island_drag_file(const uint8_t *path, uint64_t len) {
         push(@[ @"dragend", @"0" ]);
         return;
     }
-    static BloodIslandDragSource *source;
-    if (!source) source = [BloodIslandDragSource new];
+    static SonaDragSource *source;
+    if (!source) source = [SonaDragSource new];
     NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:[NSURL fileURLWithPath:file]];
     NSPoint at = [window.contentView convertPoint:press.locationInWindow fromView:nil];
     [item setDraggingFrame:NSMakeRect(at.x - 24, at.y - 24, 48, 48)
@@ -269,7 +275,7 @@ static CGFloat over_dx;
 static BOOL wanted(id<NSDraggingInfo> info) {
     if (!taking) return NO;
     // A tile dragged off the shelf and back again is not a new file.
-    if ([info.draggingSource isKindOfClass:[BloodIslandDragSource class]]) return NO;
+    if ([info.draggingSource isKindOfClass:[SonaDragSource class]]) return NO;
     return [info.draggingPasteboard canReadObjectForClasses:@[ NSURL.class, NSFilePromiseReceiver.class ]
                                                     options:@{ NSPasteboardURLReadingFileURLsOnlyKey: @YES }];
 }
@@ -355,7 +361,7 @@ static BOOL perform_drag(id self, SEL cmd, id<NSDraggingInfo> info) {
     return YES;
 }
 
-void blood_island_accept_drops(uint32_t on) {
+void sona_accept_drops(uint32_t on) {
     taking = on != 0;
     static char accepting;
     for (NSWindow *window in NSApp.windows) {
@@ -385,7 +391,7 @@ static BOOL island_can_become_key(id self, SEL _cmd) {
     return search_key_on;
 }
 
-void blood_island_set_key_window(uint32_t on) {
+void sona_set_key_window(uint32_t on) {
     BOOL want = on != 0;
     if (want == search_key_on) return;
     search_key_on = want;
@@ -413,27 +419,66 @@ void blood_island_set_key_window(uint32_t on) {
 
 // ---- The menu bar item ----
 
-@interface BloodIslandMenu : NSObject
+@interface SonaMenu : NSObject
 @end
 
-@implementation BloodIslandMenu
+@implementation SonaMenu
 - (void)choose:(NSMenuItem *)item {
     push(@[ @"menu", item.representedObject ]);
 }
 @end
 
 static void add_item(NSMenu *menu, NSString *title, NSString *word, NSString *key, BOOL enabled) {
-    static BloodIslandMenu *target;
-    if (!target) target = [BloodIslandMenu new];
+    static SonaMenu *target;
+    if (!target) target = [SonaMenu new];
     NSMenuItem *item = [menu addItemWithTitle:title action:@selector(choose:) keyEquivalent:key];
     item.target = target;
     item.representedObject = word;
     item.enabled = enabled;
 }
 
+// The logo (packaging/icon/sona.svg) without its tile. It is here so a run without the bundle has it.
+static const char mark_svg[] =
+    "<svg xmlns='http://www.w3.org/2000/svg' width='220' height='110'><path d='M51.4 109.5C35.0 108.8 20."
+    "3 100.9 10.4 87.6C8.8 85.4 7.4 83.1 6.1 80.6C4.6 77.6 4.6 77.6 6.4 79.3C8.4 81.2 9.7 82.2 12.1 83.8C"
+    "22.4 90.7 34.8 92.7 46.5 89.5C51.2 88.2 56.9 85.4 61.5 81.9C66.1 78.5 67.2 77.5 76.9 67.7C81.6 63.1 "
+    "85.4 59.4 85.5 59.4C85.7 59.4 105.8 79.5 105.7 79.7C105.7 80.0 94.7 91.0 91.7 93.9C87.0 98.4 83.0 10"
+    "1.3 78.1 103.8C69.6 108.1 60.9 109.9 51.4 109.5ZM159.2 109.4C149.7 108.3 140.3 104.3 132.6 97.8C130."
+    "1 95.7 127.4 93.1 96.8 62.5C81.8 47.6 69.2 35.1 68.7 34.6C67.1 33.2 65.6 32.3 63.5 31.3C59.8 29.5 57"
+    ".1 28.9 52.6 29.0C47.6 29.2 44.0 30.3 40.0 33.0C33.5 37.2 29.1 44.7 28.6 52.5C28.5 53.3 28.4 53.9 28"
+    ".4 53.9C28.1 53.9 26.5 49.7 25.8 47.3C24.6 43.5 24.2 39.9 24.3 35.3C24.5 29.7 25.3 26.1 27.5 21.0C32"
+    ".1 10.3 42.6 1.7 52.9 0.2C55.0 -0.1 60.0 0.0 62.5 0.4C70.6 1.6 78.1 4.8 84.8 9.9C87.5 12.0 90.3 14.7"
+    " 108.1 32.5C137.5 61.9 150.2 74.6 151.7 75.8C158.9 81.5 168.3 82.4 176.8 78.3C181.2 76.2 184.7 73.1 "
+    "187.5 68.9C189.7 65.5 191.1 61.3 191.6 57.0L191.7 56.0L192.0 56.6C193.2 59.0 194.8 64.3 195.3 67.9C1"
+    "95.7 70.5 195.7 76.3 195.3 78.8C194.0 87.3 190.5 94.2 184.6 100.0C183.7 100.9 182.6 102.0 182.1 102."
+    "4C179.1 104.8 175.0 107.1 171.9 108.2C168.8 109.2 167.5 109.4 163.8 109.5C162.0 109.5 159.9 109.4 15"
+    "9.2 109.4ZM188.9 103.5C194.6 97.9 198.1 91.6 200.0 83.8C202.6 73.3 201.2 62.2 196.1 52.0C192.4 44.7 "
+    "186.3 37.3 180.9 33.8C176.7 31.0 171.9 29.4 167.3 29.3C166.6 29.3 165.9 29.2 165.9 29.1C165.7 28.9 1"
+    "70.2 27.0 172.6 26.2C177.0 24.7 180.7 24.2 185.7 24.3C192.8 24.5 198.9 26.4 204.8 30.2C208.9 32.8 21"
+    "3.5 37.3 215.9 41.1C217.7 43.9 219.1 47.4 219.6 50.5C220.0 52.5 220.0 58.7 219.7 61.3C218.9 68.1 217"
+    ".2 73.8 214.1 79.9C209.3 89.5 201.7 97.5 192.5 102.8C190.8 103.8 187.4 105.5 187.1 105.5C187.1 105.5"
+    " 187.9 104.6 188.9 103.5ZM33.4 85.4C26.8 85.0 19.9 82.7 14.9 79.2C6.9 73.6 2.1 67.0 0.5 59.4C-0.2 56"
+    ".5 -0.1 50.1 0.6 45.8C1.3 40.9 3.0 35.5 5.1 31.1C10.0 20.8 17.5 12.7 27.5 6.8C29.0 5.9 31.9 4.5 32.6"
+    " 4.3C32.9 4.2 32.5 4.7 31.2 6.0C30.3 7.0 29.2 8.1 28.8 8.5C23.6 14.7 20.3 22.1 19.0 30.7C18.7 33.0 1"
+    "8.6 39.2 18.9 41.7C20.0 50.2 23.4 58.3 29.1 65.9C31.9 69.6 35.7 73.6 38.0 75.3C41.8 78.1 46.5 80.1 5"
+    "1.0 80.5C54.0 80.9 53.9 80.8 52.1 81.7C46.0 84.6 39.9 85.8 33.4 85.4ZM124.1 40.5L114.0 30.4L114.5 29"
+    ".8C115.7 28.5 127.4 16.7 129.6 14.7C136.8 7.9 144.3 3.7 153.2 1.5C161.2 -0.5 170.5 -0.5 178.5 1.4C19"
+    "2.1 4.7 204.3 13.5 211.7 25.3C212.6 26.7 215.2 31.7 215.1 31.7C215.1 31.7 214.6 31.2 213.9 30.6C208."
+    "0 24.9 199.8 20.7 191.7 19.3C184.7 18.1 176.8 18.7 170.4 21.1C166.9 22.4 162.2 24.9 159.0 27.2C154.9"
+    " 30.2 152.8 32.1 143.5 41.4C138.4 46.5 134.2 50.6 134.2 50.6C134.2 50.6 129.7 46.1 124.1 40.5Z'/></s"
+    "vg>";
+
+static NSImage *mark(void) {
+    NSImage *image = [[NSImage alloc] initWithData:[NSData dataWithBytes:mark_svg length:sizeof mark_svg - 1]];
+    image.size = NSMakeSize(22, 22.0 * 110 / 220);
+    image.template = YES; // black on a light menu bar, white on a dark one
+    image.accessibilityDescription = @"SONA";
+    return image;
+}
+
 // `flags` (State.menu_flags): 1 show the item, 2 shelf on, 4 AirDrop on, 8 files on the shelf,
 // 16 an updater.
-void blood_island_menu(uint32_t flags) {
+void sona_menu(uint32_t flags) {
     static NSStatusItem *item;
     static uint32_t shown = UINT32_MAX;
     if (flags == shown) return;
@@ -444,11 +489,10 @@ void blood_island_menu(uint32_t flags) {
         return;
     }
     if (!item) {
-        item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-        item.button.image = [NSImage imageWithSystemSymbolName:@"capsule.fill"
-                                      accessibilityDescription:@"Blood Island"];
+        item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+        item.button.image = mark();
     }
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Blood Island"];
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"SONA"];
     menu.autoenablesItems = NO;
     add_item(menu, @"Agent Chat", @"agent", @"", YES);
     add_item(menu, @"Send Clipboard to Agent", @"send-agent", @"", YES);
@@ -463,15 +507,15 @@ void blood_island_menu(uint32_t flags) {
     if (flags & 6) [menu addItem:NSMenuItem.separatorItem];
     add_item(menu, @"Settings…", @"settings", @",", YES);
     if (flags & 16) add_item(menu, @"Check for Updates…", @"updates", @"", YES);
-    add_item(menu, @"About Blood Island", @"about", @"", YES);
+    add_item(menu, @"About SONA", @"about", @"", YES);
     [menu addItem:NSMenuItem.separatorItem];
-    add_item(menu, @"Quit Blood Island", @"quit", @"q", YES);
+    add_item(menu, @"Quit SONA", @"quit", @"q", YES);
     item.menu = menu;
 }
 
 // ---- AirDrop, file panels, opening, thumbnails, sound ----
 
-void blood_island_airdrop(const uint8_t *paths, uint64_t len) {
+void sona_airdrop(const uint8_t *paths, uint64_t len) {
     NSMutableArray<NSURL *> *files = [NSMutableArray array];
     for (NSString *path in [text_of(paths, len) componentsSeparatedByString:@"\0"]) {
         if (path.length) [files addObject:[NSURL fileURLWithPath:path]];
@@ -486,7 +530,7 @@ void blood_island_airdrop(const uint8_t *paths, uint64_t len) {
     [service performWithItems:files];
 }
 
-void blood_island_choose_files(uint32_t zone) {
+void sona_choose_files(uint32_t zone) {
     static NSOpenPanel *open;
     static uint32_t open_zone;
     // A panel left open for the other zone would send the files to the wrong place.
@@ -511,13 +555,19 @@ void blood_island_choose_files(uint32_t zone) {
     [open makeKeyAndOrderFront:nil];
 }
 
-void blood_island_open(const uint8_t *target, uint64_t len) {
+void sona_open(const uint8_t *target, uint64_t len) {
     NSString *text = text_of(target, len);
     if ([text isEqualToString:@"login-items"]) {
         [SMAppService openSystemSettingsLoginItems];
         return;
     }
     if (!text.length) return;
+    // Shows a file in Finder without opening it, so it never runs.
+    if ([text hasPrefix:@"reveal:"]) {
+        NSURL *file = [NSURL fileURLWithPath:[text substringFromIndex:7]];
+        [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ file ]];
+        return;
+    }
     NSURL *url = ([text hasPrefix:@"https://"] || [text hasPrefix:@"http://"])
         ? [NSURL URLWithString:text]
         : [NSURL fileURLWithPath:text];
@@ -627,7 +677,7 @@ static void request_quicklook(NSString *file, NSURL *url) {
 // A SIDE by SIDE straight-alpha RGBA picture of `path`: the image itself, a cached QuickLook
 // thumbnail, or else the icon Finder shows (starting QuickLook in the background for regular
 // non-image files). An empty path asks for the app's own icon.
-uint64_t blood_island_thumbnail(const uint8_t *path, uint64_t len, uint8_t *out, uint64_t cap) {
+uint64_t sona_thumbnail(const uint8_t *path, uint64_t len, uint8_t *out, uint64_t cap) {
     if (cap < SIDE * SIDE * 4) return 0;
     @autoreleasepool {
         NSString *file = text_of(path, len);
@@ -656,7 +706,7 @@ uint64_t blood_island_thumbnail(const uint8_t *path, uint64_t len, uint8_t *out,
     }
 }
 
-uint64_t blood_island_airdrop_icon(uint8_t *out, uint64_t cap) {
+uint64_t sona_airdrop_icon(uint8_t *out, uint64_t cap) {
     if (cap < SIDE * SIDE * 4) return 0;
     @autoreleasepool {
         NSImage *icon = [NSSharingService sharingServiceNamed:NSSharingServiceNameSendViaAirDrop].image;
@@ -664,7 +714,7 @@ uint64_t blood_island_airdrop_icon(uint8_t *out, uint64_t cap) {
     }
 }
 
-void blood_island_chime(void) {
+void sona_chime(void) {
     [[NSSound soundNamed:@"Glass"] play];
 }
 
@@ -674,7 +724,7 @@ static BOOL bundled(void) {
     return [NSBundle.mainBundle.bundlePath.pathExtension isEqualToString:@"app"];
 }
 
-int32_t blood_island_login_status(void) {
+int32_t sona_login_status(void) {
     if (!bundled()) return -1;
     switch (SMAppService.mainAppService.status) {
     case SMAppServiceStatusEnabled: return 1;
@@ -683,19 +733,19 @@ int32_t blood_island_login_status(void) {
     }
 }
 
-int32_t blood_island_set_login(uint32_t on) {
+int32_t sona_set_login(uint32_t on) {
     if (!bundled()) return -1;
     NSError *error = nil;
     BOOL ok = on ? [SMAppService.mainAppService registerAndReturnError:&error]
                  : [SMAppService.mainAppService unregisterAndReturnError:&error];
-    if (!ok) NSLog(@"blood-island: login item: %@", error.localizedDescription);
-    return blood_island_login_status();
+    if (!ok) NSLog(@"sona: login item: %@", error.localizedDescription);
+    return sona_login_status();
 }
 
 // ---- Updates, by Sparkle (MIT), loaded from the app bundle ----
 
 // The parts of Sparkle's classes used here, so nothing links against it.
-@interface NSObject (BloodIslandSparkle)
+@interface NSObject (SonaSparkle)
 - (instancetype)initWithStartingUpdater:(BOOL)start updaterDelegate:(id)delegate userDriverDelegate:(id)driver;
 - (void)checkForUpdates:(id)sender;
 - (id)updater;
@@ -718,16 +768,16 @@ static id sparkle(void) {
     return controller;
 }
 
-int32_t blood_island_updater_status(void) {
+int32_t sona_updater_status(void) {
     if (!sparkle()) return -1;
     return [[sparkle() updater] automaticallyChecksForUpdates] ? 1 : 0;
 }
 
-void blood_island_check_updates(void) {
+void sona_check_updates(void) {
     [NSApp activate];
     [sparkle() checkForUpdates:nil];
 }
 
-void blood_island_set_auto_updates(uint32_t on) {
+void sona_set_auto_updates(uint32_t on) {
     [[sparkle() updater] setAutomaticallyChecksForUpdates:on != 0];
 }

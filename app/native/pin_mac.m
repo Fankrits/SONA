@@ -18,7 +18,7 @@ static void pin_all(void) {
     for (NSWindow *window in NSApp.windows) pin(window);
 }
 
-void blood_island_pin_top(float inset) {
+void sona_pin_top(float inset) {
     top_inset = inset;
     static dispatch_once_t once;
     dispatch_once(&once, ^{

@@ -1,6 +1,6 @@
 # The .deb, .rpm and Arch packages. package.sh runs nfpm inside its staged usr/ tree.
 # playerctl reads and controls the music player; curl fetches covers kept on a server.
-name: blood-island
+name: sona
 arch: amd64
 platform: linux
 version: ${VERSION}
@@ -8,23 +8,23 @@ section: utils
 priority: optional
 maintainer: Fankrits <Fankrits@users.noreply.github.com>
 description: A notch or island at the top of the screen with a timer and music controls.
-homepage: https://github.com/Fankrits/blood-island
+homepage: https://github.com/Fankrits/SONA
 
 archlinux:
   packager: Fankrits <Fankrits@users.noreply.github.com>
 
 # Listed one by one, so no package claims system directories such as the icon theme's.
 contents:
-  - src: usr/bin/blood-island
-    dst: /usr/bin/blood-island
-  - src: usr/share/applications/blood-island.desktop
-    dst: /usr/share/applications/blood-island.desktop
-  - src: usr/share/icons/hicolor/scalable/apps/blood-island.svg
-    dst: /usr/share/icons/hicolor/scalable/apps/blood-island.svg
-  - src: usr/share/icons/hicolor/256x256/apps/blood-island.png
-    dst: /usr/share/icons/hicolor/256x256/apps/blood-island.png
-  - src: usr/share/doc/blood-island/
-    dst: /usr/share/doc/blood-island/
+  - src: usr/bin/sona
+    dst: /usr/bin/sona
+  - src: usr/share/applications/sona.desktop
+    dst: /usr/share/applications/sona.desktop
+  - src: usr/share/icons/hicolor/scalable/apps/sona.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/sona.svg
+  - src: usr/share/icons/hicolor/256x256/apps/sona.png
+    dst: /usr/share/icons/hicolor/256x256/apps/sona.png
+  - src: usr/share/doc/sona/
+    dst: /usr/share/doc/sona/
     type: tree
 
 overrides:

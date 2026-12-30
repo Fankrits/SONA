@@ -43,19 +43,19 @@ public static class ProcessWindows {
 $install = Start-Process $Setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
 if ($install.ExitCode -ne 0) { throw "setup failed ($($install.ExitCode))" }
 
-$exe = "$env:LOCALAPPDATA\Programs\Blood Island\BloodIsland.exe"
+$exe = "$env:LOCALAPPDATA\Programs\SONA\SONA.exe"
 $out = New-TemporaryFile
 $err = New-TemporaryFile
 $app = Start-Process $exe -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
 Start-Sleep -Seconds 10
 if ($app.HasExited) {
     Get-Content $out, $err
-    throw "Blood Island exited with $($app.ExitCode)"
+    throw "SONA exited with $($app.ExitCode)"
 }
 $windows = [ProcessWindows]::Of($app.Id)
 $windows | ForEach-Object { Write-Host "window: left $($_.Left) top $($_.Top) right $($_.Right) bottom $($_.Bottom)" }
 if (-not ($windows | Where-Object { $_.Top -eq 0 })) {
-    throw 'Blood Island has no window at the top of the screen'
+    throw 'SONA has no window at the top of the screen'
 }
 
 # A build machine may have no desktop to capture, which is not the app's fault.
@@ -70,4 +70,4 @@ try {
     Write-Warning "could not capture the screen: $_"
 }
 Stop-Process -Id $app.Id
-Write-Host "Blood Island is running"
+Write-Host "SONA is running"

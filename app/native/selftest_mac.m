@@ -4,14 +4,14 @@
 #include <poll.h>
 #include <sys/stat.h>
 
-int32_t blood_island_start(const uint8_t *drops, uint64_t len);
-void blood_island_accept_drops(uint32_t on);
-uint64_t blood_island_next_event(uint8_t *out, uint64_t cap);
-void blood_island_drag_file(const uint8_t *path, uint64_t len);
-uint64_t blood_island_thumbnail(const uint8_t *path, uint64_t len, uint8_t *out, uint64_t cap);
-uint64_t blood_island_airdrop_icon(uint8_t *out, uint64_t cap);
-int32_t blood_island_login_status(void);
-int32_t blood_island_updater_status(void);
+int32_t sona_start(const uint8_t *drops, uint64_t len);
+void sona_accept_drops(uint32_t on);
+uint64_t sona_next_event(uint8_t *out, uint64_t cap);
+void sona_drag_file(const uint8_t *path, uint64_t len);
+uint64_t sona_thumbnail(const uint8_t *path, uint64_t len, uint8_t *out, uint64_t cap);
+uint64_t sona_airdrop_icon(uint8_t *out, uint64_t cap);
+int32_t sona_login_status(void);
+int32_t sona_updater_status(void);
 
 // Stands in for Blood UI's window delegate.
 @interface WindowDelegate : NSObject <NSWindowDelegate>
@@ -47,7 +47,7 @@ static BOOL readable(void) {
 // The next event with its NULs shown as '|', or nil.
 static NSString *next(void) {
     uint8_t buffer[4096];
-    uint64_t len = blood_island_next_event(buffer, sizeof buffer);
+    uint64_t len = sona_next_event(buffer, sizeof buffer);
     if (!len) return nil;
     NSString *event = [[NSString alloc] initWithBytes:buffer length:len encoding:NSUTF8StringEncoding];
     return [event stringByReplacingOccurrencesOfString:@"\0" withString:@"|"];
@@ -61,7 +61,7 @@ static void expect_event(NSString *want) {
 
 static uint64_t thumbnail(NSString *path, uint8_t *out, uint64_t cap) {
     const char *utf8 = path.UTF8String;
-    return blood_island_thumbnail((const uint8_t *)utf8, strlen(utf8), out, cap);
+    return sona_thumbnail((const uint8_t *)utf8, strlen(utf8), out, cap);
 }
 
 @interface Promiser : NSObject <NSFilePromiseProviderDelegate>
@@ -84,7 +84,7 @@ int main(void) {
         [NSFileManager.defaultManager createDirectoryAtPath:work withIntermediateDirectories:YES
                                                  attributes:nil error:nil];
         NSString *drops = [work stringByAppendingPathComponent:@"drops"];
-        pipe_end = blood_island_start((const uint8_t *)drops.UTF8String, strlen(drops.UTF8String));
+        pipe_end = sona_start((const uint8_t *)drops.UTF8String, strlen(drops.UTF8String));
         expect(pipe_end >= 0 && !readable(), @"start gives an empty pipe");
 
         // The window is never ordered front.
@@ -94,8 +94,8 @@ int main(void) {
         panel.level = NSStatusWindowLevel;
         WindowDelegate *delegate = [WindowDelegate new];
         panel.delegate = delegate;
-        blood_island_accept_drops(1);
-        blood_island_accept_drops(1); // again is harmless
+        sona_accept_drops(1);
+        sona_accept_drops(1); // again is harmless
 
         NSString *file = [work stringByAppendingPathComponent:@"note.txt"];
         [@"hello" writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
@@ -125,10 +125,10 @@ int main(void) {
         [window draggingEnded:info];
         expect(next() == nil, @"no leave after a drop");
 
-        blood_island_accept_drops(0);
+        sona_accept_drops(0);
         expect([window draggingEntered:info] == NSDragOperationNone, @"refused with no drop zone on");
         expect(next() == nil, @"a refused drag makes no event");
-        blood_island_accept_drops(1);
+        sona_accept_drops(1);
 
         // A promised drop with nowhere to be written is refused, and the island is told to let go.
         [@"in the way" writeToFile:drops atomically:YES encoding:NSUTF8StringEncoding error:nil];
@@ -143,14 +143,14 @@ int main(void) {
         expect_event(@"leave");
         drag.draggingPasteboard = board;
 
-        drag.draggingSource = [NSClassFromString(@"BloodIslandDragSource") new];
+        drag.draggingSource = [NSClassFromString(@"SonaDragSource") new];
         expect([window draggingEntered:info] == NSDragOperationNone, @"its own tile is refused");
         expect(next() == nil, @"its own tile makes no event");
 
         // Menu entries become events.
         NSMenuItem *entry = [NSMenuItem new];
         entry.representedObject = @"settings";
-        id menu = [NSClassFromString(@"BloodIslandMenu") new];
+        id menu = [NSClassFromString(@"SonaMenu") new];
         [menu performSelector:@selector(choose:) withObject:entry];
         expect_event(@"menu|settings");
 
@@ -174,9 +174,9 @@ int main(void) {
         expect(thumbnail(file, pixels, 16) == 0, @"a short buffer is refused");
 
         // The real AirDrop icon is available and full-colour.
-        expect(blood_island_airdrop_icon(pixels, sizeof pixels) == 1, @"AirDrop has an icon");
+        expect(sona_airdrop_icon(pixels, sizeof pixels) == 1, @"AirDrop has an icon");
         expect(pixels[(48 * 96 + 48) * 4 + 3] > 0, @"the AirDrop icon is drawn");
-        expect(blood_island_airdrop_icon(pixels, 16) == 0, @"a short buffer is refused for AirDrop icon");
+        expect(sona_airdrop_icon(pixels, 16) == 0, @"a short buffer is refused for AirDrop icon");
 
         // A non-regular file (FIFO) returns an icon without blocking or requesting QuickLook.
         NSString *fifo = [work stringByAppendingPathComponent:@"pipe"];
@@ -207,12 +207,12 @@ int main(void) {
         }
 
         // A drag off the shelf with no press to start it ends at once.
-        blood_island_drag_file((const uint8_t *)file.UTF8String, strlen(file.UTF8String));
+        sona_drag_file((const uint8_t *)file.UTF8String, strlen(file.UTF8String));
         expect_event(@"dragend|0");
 
         // Outside an app bundle there is no login item and no updater.
-        expect(blood_island_login_status() == -1, @"no login item outside a bundle");
-        expect(blood_island_updater_status() == -1, @"no updater outside a bundle");
+        expect(sona_login_status() == -1, @"no login item outside a bundle");
+        expect(sona_updater_status() == -1, @"no updater outside a bundle");
 
         [board releaseGlobally];
         [NSFileManager.defaultManager removeItemAtPath:work error:nil];

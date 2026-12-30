@@ -81,9 +81,9 @@ jobs:
           name: Build and package
           command: |
             version=$(bash packaging/ci/version.sh)
-            blood build island.main -o dist/bin/blood-island
+            blood build island.main -o dist/bin/sona
             bash packaging/ci/notices.sh dist/notices
-            bash packaging/linux/package.sh dist/bin/blood-island "$version" dist/notices dist/packages
+            bash packaging/linux/package.sh dist/bin/sona "$version" dist/notices dist/packages
       - run:
           name: Install and run each package on a clean system
           command: |
@@ -114,11 +114,11 @@ jobs:
           name: Build and package
           command: |
             version=$(bash packaging/ci/version.sh)
-            blood build island.main -o dist/bin/blood-island
+            blood build island.main -o dist/bin/sona
             bash packaging/ci/notices.sh dist/notices
             bash packaging/macos/build-adapter.sh dist/adapter
             bash packaging/macos/build-sparkle.sh dist/sparkle
-            bash packaging/macos/package.sh dist/bin/blood-island "$version" dist/notices dist/adapter dist/sparkle dist/packages
+            bash packaging/macos/package.sh dist/bin/sona "$version" dist/notices dist/adapter dist/sparkle dist/packages
       - run:
           name: Install and run the app
           command: bash packaging/macos/smoke-test.sh dist/packages/*.dmg dist/screenshots
@@ -186,11 +186,11 @@ workflows:
           requires: [version]
           filters: *build
       - appcast:
-          context: blood-island-sparkle
+          context: sona-sparkle
           requires: [macos]
           filters: pipeline.git.tag matches /^v.*/
       - publish:
           # Holds GH_TOKEN, so only this job can write to the repository.
-          context: blood-island-release
+          context: sona-release
           requires: [linux, macos, windows, appcast]
           filters: pipeline.git.tag matches /^v.*/

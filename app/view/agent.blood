@@ -11,6 +11,7 @@ priv fn agent_changed(move change: ui.FieldChange) -> island.Msg {
 priv fn agent(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     v.col("agent-tab", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
         agent_toolbar(s, assets, mut v)
+        context_strip(s, mut v)
         let picker_t = v.spring("model-picker", if s.agent_model_picker_open { 1.0 } else { 0.0 }, island.motion_token(s.settings.animation))
         let body_alpha = unit(1.0 - picker_t * 1.4)
         let picker_alpha = unit(picker_t)
@@ -29,7 +30,7 @@ priv fn agent(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>
             if picker_t > 0.02 {
                 let offset_top = (1.0 - unit(picker_t)) * 12.0
                 v.col("picker-layer", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: offset_top, right: 0.0, bottom: 0.0 }, style: picker_fade }) { mut v =>
-                    agent_model_picker(s, mut v)
+                    agent_model_picker(s, assets, mut v)
                 }
             }
         }
@@ -101,6 +102,7 @@ priv fn agent_toolbar(s: island.State, assets: island.Assets, mut v: ui.View<isl
             }
         }
         v.space()
+        context_pill(s, mut v)
         let act = island.view.Button { side: 24.0, glyph: 13.0, fill: 0x1a, ink: island.ICON_DIM }
         icon_button(mut v, assets, "new", "New chat", .Plus, act, .AgentNewChat)
         icon_button(mut v, assets, "history", "Chat history", .History, act, .AgentToggleHistory)
@@ -122,23 +124,45 @@ priv fn agent_body(s: island.State, assets: island.Assets, mut v: ui.View<island
         pad: ui.Insets.xy(12.0, 10.0)
     })
     v.col("body-card", ui.Box { h: .Fill, gap: 6.0, style: card }) { mut v =>
-        if s.agent_current.messages.is_empty() && s.agent_error.is_empty() && s.agent_permission is .None {
+        if s.agent_current.messages.is_empty() && s.agent_current.plan.is_empty() && s.agent_error.is_empty() && s.agent_permission is .None {
             v.col("empty", ui.Box { h: .Fill, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
                 glyph(mut v, assets, "icon", .Agent, 20.0, 0.4)
                 let h = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.BRIGHT)
                 let sub = type_style(mut v, 11.5, ui.FACE_REGULAR, island.SECONDARY)
                 v.text("heading", "Ask ${island.preset_name(s.settings.agent_preset)}", h)
                 v.text("hint", "Start a conversation or send from Search with ⌘↵", sub)
+                suggestion_chips(mut v)
             }
             return
         }
+        plan_trace(s, assets, mut v)
         v.scroll("messages", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-            for i in 0..s.agent_current.messages.len() {
-                chat_row(s, assets, mut v, i)
+            let i: u64 = 0
+            let n = s.agent_current.messages.len()
+            while i < n {
+                let role = s.agent_current.messages[i].role
+                if role == .Thought || role == .Tool {
+                    let start = i
+                    let group_indices: Vec<u64> = []
+                    while i < n && (s.agent_current.messages[i].role == .Thought || s.agent_current.messages[i].role == .Tool) {
+                        let r = s.agent_current.messages[i].role
+                        if (r == .Thought && s.settings.agent_show_thoughts) || (r == .Tool && s.settings.agent_show_tools) {
+                            group_indices.push(i)
+                        }
+                        i += 1
+                    }
+                    let files = changed_files_in_range(s, start, i)
+                    let group_running = s.agent_busy && i == n
+                    chain_of_thought_group(s, assets, mut v, group_indices, group_running)
+                    files_changed_trace(s, assets, mut v, "files-${start}", files)
+                } else {
+                    chat_row(s, assets, mut v, i, i == n - 1)
+                    i += 1
+                }
             }
         }
         if s.agent_permission is .Some(perm) {
-            permission_card(mut v, perm)
+            confirmation_card(assets, mut v, perm)
         }
         if !s.agent_error.is_empty() {
             error_banner(mut v, s.agent_error, s.agent_auth_url)
@@ -146,111 +170,35 @@ priv fn agent_body(s: island.State, assets: island.Assets, mut v: ui.View<island
     }
 }
 
-priv fn chat_row(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, index: u64) {
+priv fn chat_row(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, index: u64, is_last: bool) {
     let msg = s.agent_current.messages[index].clone()
     match msg.role {
         .User => {
+            let row_st = v.style(ui.Style {
+                hover_bg: .Some(island.gray(0x0b))
+                radius: 12.0
+            })
             let bubble = v.style(ui.Style {
                 bg: .Some(island.gray(0x1f))
                 radius: 12.0
                 pad: ui.Insets.xy(10.0, 6.0)
             })
-            v.row("msg-${index}", ui.Box { w: .Fill, justify: .End }) { mut v =>
+            v.row("msg-${index}", ui.Box { w: .Fill, gap: 6.0, align: .Center, justify: .End, style: row_st }) { mut v =>
+                let hovered = v.hover_within(v.scope_id())
+                if s.agent_current.messages.len() > 1 {
+                    let cp = island.view.Button { side: 20.0, glyph: 10.5, ink: 0.62 }
+                    hover_icon_button(mut v, assets, "ckpt", "Restore checkpoint", .Reset, cp, hovered, .AgentRestoreCheckpoint(index))
+                }
                 v.col("bubble", ui.Box { w: .Hug, style: bubble }) { mut v =>
                     let txt = type_style(mut v, 13.0, ui.FACE_REGULAR, island.BRIGHT)
                     v.text("text", msg.text, txt)
                 }
             }
+            v.on_input { move _ => .Pass }
         }
-        .Assistant => markdown_message(assets, mut v, index, msg.text)
-        .Thought => {
-            if !s.settings.agent_show_thoughts { return }
-            let expanded = s.agent_open_thoughts.contains(index)
-            let box_st = v.style(ui.Style {
-                bg: .Some(island.gray(0x13))
-                border: .Some(island.gray(0x24))
-                border_w: 1.0
-                radius: 8.0
-                pad: ui.Insets.xy(8.0, 4.0)
-            })
-            let label: str = if expanded { "▾ Thinking" } else { "▸ Thinking" }
-            v.col("msg-${index}", ui.Box { w: .Fill, gap: 4.0, style: box_st }) { mut v =>
-                let hdr = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.SECONDARY)
-                v.text("hdr", label, hdr)
-                if expanded {
-                    let body = type_style(mut v, 11.5, ui.FACE_REGULAR, 0xaa)
-                    v.text("body", msg.text.trim(), body)
-                }
-            }
-            v.on_click(.AgentToggleThought(index))
-            v.describe_click_label("Toggle thinking")
-        }
-        .Tool => {
-            if !s.settings.agent_show_tools { return }
-            let dot_col = if msg.meta == "completed" {
-                island.rgb(island.core.Rgb { r: 74, g: 210, b: 128 })
-            } else if msg.meta == "failed" {
-                island.rgb(island.core.Rgb { r: 235, g: 92, b: 92 })
-            } else if msg.meta == "in_progress" {
-                accent(s, assets)
-            } else {
-                island.rgb(island.core.Rgb { r: 245, g: 178, b: 66 })
-            }
-            let dot_st = v.style(ui.Style { bg: .Some(dot_col), corners: .Circle })
-            let pill = v.style(ui.Style {
-                bg: .Some(island.gray(0x15))
-                border: .Some(island.gray(0x25))
-                border_w: 1.0
-                radius: 8.0
-                pad: ui.Insets.xy(8.0, 4.0)
-            })
-            v.row("msg-${index}", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: pill }) { mut v =>
-                v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot_st })
-                let label = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.BRIGHT - 20)
-                v.text("text", island.core.ellipsize(msg.text, 48), label)
-                if !msg.meta.is_empty() {
-                    let meta = type_style(mut v, 10.5, ui.FACE_TABULAR_MONO, island.SECONDARY)
-                    v.text("meta", msg.meta, meta)
-                }
-            }
-        }
-    }
-}
-
-priv fn permission_card(mut v: ui.View<island.Msg>, perm: island.PendingPermission) {
-    let box_st = v.style(ui.Style {
-        bg: .Some(island.rgb(island.core.Rgb { r: 38, g: 30, b: 16 }))
-        border: .Some(island.rgb(island.core.Rgb { r: 180, g: 128, b: 42 }))
-        border_w: 1.0
-        radius: 10.0
-        pad: ui.Insets.xy(10.0, 8.0)
-    })
-    v.col("permission", ui.Box { w: .Fill, gap: 6.0, style: box_st }) { mut v =>
-        let title = type_style(mut v, 12.0, ui.FACE_SEMIBOLD, island.BRIGHT)
-        v.text("title", "Permission: ${island.core.ellipsize(perm.title, 44)}", title)
-        v.row("options", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            for i in 0..perm.options.len() {
-                let opt = perm.options[i].clone()
-                let is_allow = opt.kind.starts_with("allow")
-                let kind: ui.kit.ButtonKind = if is_allow { .Primary } else { .Secondary }
-                button(
-                    mut v,
-                    "opt-${i}",
-                    opt.name,
-                    kind,
-                    .AgentPermission { request_id: perm.request_id.clone(), option_id: opt.option_id },
-                )
-            }
-            if perm.options.is_empty() {
-                button(
-                    mut v,
-                    "cancel",
-                    "Cancel",
-                    .Secondary,
-                    .AgentPermission { request_id: perm.request_id.clone(), option_id: "" },
-                )
-            }
-        }
+        .Assistant => markdown_message(s, assets, mut v, index, msg.text, is_last)
+        .Thought => reasoning_trace(s, assets, mut v, index, msg, s.agent_busy && is_last)
+        .Tool => tool_trace(s, assets, mut v, index, msg)
     }
 }
 
@@ -272,48 +220,174 @@ priv fn error_banner(mut v: ui.View<island.Msg>, message: str, auth_url: str) {
     }
 }
 
-priv fn agent_model_picker(s: island.State, mut v: ui.View<island.Msg>) {
+priv fn picker_provider_pill(
+    s: island.State,
+    assets: island.Assets,
+    mut v: ui.View<island.Msg>,
+    key: str,
+    label: str,
+    preset: island.core.AgentPreset,
+) {
+    let selected = s.settings.agent_preset == preset
+    let st = v.style(ui.Style {
+        bg: if selected { .Some(island.gray(0x28)) } else { .Some(island.gray(0x14)) }
+        hover_bg: .Some(island.gray(0x22))
+        border: if selected { .Some(island.gray(0x4a)) } else { .Some(island.gray(0x22)) }
+        border_w: 1.0
+        corners: .Capsule
+        pad: if selected { ui.Insets.xy(9.0, 4.0) } else { ui.Insets.xy(8.0, 4.0) }
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, justify: .Center, style: st }) { mut v =>
+        let logo = assets.agent_logo(preset)
+        if !logo.is_none() {
+            v.image("logo", ui.Size { w: 12.0, h: 12.0 }, logo)
+        }
+        if selected || logo.is_none() {
+            let t = type_style(mut v, 11.0, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, if selected { island.BRIGHT } else { island.SECONDARY })
+            v.text("label", label, t)
+        }
+    }
+    v.on_click(.AgentSwitchProvider(preset))
+    v.describe_click_label(label)
+}
+
+priv fn short_level(level: str) -> str {
+    if level == "Medium" {
+        "Med"
+    } else if level == "Minimal" {
+        "Min"
+    } else {
+        level.clone()
+    }
+}
+
+priv fn agent_model_picker(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     let card = v.style(ui.Style {
-        bg: .Some(island.gray(0x0b))
-        border: .Some(island.gray(0x24))
+        bg: .Some(island.gray(0x0d))
+        border: .Some(island.gray(0x2a))
         border_w: 1.0
         radius: 16.0
-        pad: ui.Insets.xy(8.0, 8.0)
+        pad: ui.Insets.xy(10.0, 10.0)
     })
-    v.col("models", ui.Box { h: .Fill, gap: 4.0, style: card }) { mut v =>
-        v.row("top", ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-            let h = type_style(mut v, 12.0, ui.FACE_SEMIBOLD, island.BRIGHT)
-            v.text("title", "Select model", h)
+    let divider = v.style(ui.Style { bg: .Some(island.gray(0x22)) })
+    let groups = island.core.group_models(s.agent_models)
+    let active_info = island.core.active_model_group(s.agent_models, s.settings.agent_model)
+    let current_base = match active_info {
+        .Some((g, _)) => g.base.clone()
+        .None => ""
+    }
+    let current_level = match active_info {
+        .Some((g, idx)) => {
+            if idx < g.variants.len() { g.variants[idx].level.clone() } else { "" }
         }
-        if s.agent_models.is_empty() {
-            v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        .None => ""
+    }
+    v.col("models", ui.Box { h: .Fill, gap: 8.0, style: card }) { mut v =>
+        // Provider switcher row: show only available ACP providers, plus Setup.
+        v.row("providers", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+            let all: [island.core.AgentPreset; 6] = [.OpenCode, .Antigravity, .Claude, .Codex, .Cursor, .Custom]
+            for i in 0..all.len() {
+                let p = all[i]
+                let show = island.is_preset_available(s, p) || s.settings.agent_preset == p
+                if !show { continue }
+                let (key, label) = match p {
+                    .OpenCode => ("opencode", "OpenCode")
+                    .Antigravity => ("agy", "AGY")
+                    .Claude => ("claude", "Claude")
+                    .Codex => ("codex", "Codex")
+                    .Cursor => ("cursor", "Cursor")
+                    .Custom => ("custom", "Custom")
+                }
+                picker_provider_pill(s, assets, mut v, key, label, p)
+            }
+            v.space()
+            let setup_st = v.style(ui.Style {
+                bg: .Some(island.gray(0x14))
+                hover_bg: .Some(island.gray(0x22))
+                border: .Some(island.gray(0x24))
+                border_w: 1.0
+                corners: .Capsule
+                pad: ui.Insets.xy(8.0, 4.0)
+            })
+            v.row("setup", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 4.0, align: .Center, style: setup_st }) { mut v =>
+                glyph(mut v, assets, "g", .Gear, 11.0, island.ICON_DIM)
+                let st = type_style(mut v, 10.5, ui.FACE_MEDIUM, island.SECONDARY)
+                v.text("label", "Setup", st)
+            }
+            v.on_click(.ShowSettings(.Agent))
+            v.describe_click_label("Configure ACP agents")
+        }
+        v.rect("div-top", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: divider })
+        if groups.is_empty() {
+            v.col("empty", ui.Box { h: .Fill, gap: 4.0, align: .Center, justify: .Center }) { mut v =>
                 let sub = type_style(mut v, 12.0, ui.FACE_REGULAR, island.SECONDARY)
                 v.text("none", "Loading models from ${island.preset_name(s.settings.agent_preset)}…", sub)
+                if !s.agent_error.is_empty() {
+                    let err_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_REGULAR), color: .Some(island.rgb(island.core.Rgb { r: 235, g: 92, b: 92 })) })
+                    v.text("err", island.core.ellipsize(s.agent_error, 56), err_st)
+                }
             }
             return
         }
         v.scroll("items", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
-            for i in 0..s.agent_models.len() {
-                let m = s.agent_models[i].clone()
-                let chosen = s.settings.agent_model == m.id
+            for i in 0..groups.len() {
+                let g = groups[i].clone()
+                let chosen = g.base == current_base
+                let target_id = island.core.pick_variant_for_level(g.clone(), current_level)
                 let row_st = v.style(ui.Style {
                     bg: if chosen { .Some(island.gray(0x22)) } else { .None }
-                    hover_bg: .Some(island.gray(0x1c))
+                    hover_bg: .Some(island.gray(0x1b))
                     corners: .Capsule
-                    pad: ui.Insets.xy(12.0, 6.0)
+                    pad: ui.Insets.xy(12.0, 5.0)
                 })
-                v.row("model-${i}", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, style: row_st }) { mut v =>
-                    let t = type_style(mut v, 13.0, if chosen { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if chosen { island.BRIGHT } else { 0xd0 })
-                    v.text("label", island.core.ellipsize(m.name, 42), t)
+                v.row("model-${i}", ui.Box { h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, style: row_st }) { mut v =>
+                    let t = type_style(mut v, 12.5, if chosen { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if chosen { island.BRIGHT } else { 0xd0 })
+                    v.text("label", island.core.ellipsize(g.base, 36), t)
                     v.space()
+                    if g.variants.len() > 1 && chosen && !current_level.is_empty() {
+                        let lv_st = type_style(mut v, 10.5, ui.FACE_TABULAR_MONO, island.SECONDARY)
+                        v.text("lv", current_level, lv_st)
+                    }
                     if chosen {
                         let mark = type_style(mut v, 12.0, ui.FACE_SEMIBOLD, island.BRIGHT)
                         v.text("check", "✓", mark)
                     }
                 }
-                v.on_click(.SetAgentModel(m.id))
-                v.describe_click_label(m.name)
+                v.on_click(.SetAgentModel(target_id))
+                v.describe_click_label(g.base)
             }
+        }
+        // Thinking level slider when the active model has multiple reasoning-effort variants.
+        match active_info {
+            .Some((g, active_idx)) if g.variants.len() > 1 => {
+                v.rect("div-bot", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: divider })
+                v.col("thinking", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(4.0, 2.0) }) { mut v =>
+                    v.row("hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                        let lbl = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.SECONDARY)
+                        v.text("title", "Thinking level", lbl)
+                        v.space()
+                        let lv = if active_idx < g.variants.len() { g.variants[active_idx].level.clone() } else { "" }
+                        let val = type_style(mut v, 11.0, ui.FACE_SEMIBOLD, island.BRIGHT)
+                        v.text("value", lv, val)
+                    }
+                    let max_idx = (g.variants.len() - 1).to_f32()
+                    let spec = ui.kit.SliderSpec { min: 0.0, max: max_idx, step: 1.0, width: 372.0 }
+                    let variants = g.variants.clone()
+                    ui.kit.slider(mut v, "slider", "Thinking level", active_idx.to_f32(), spec, .Dark) { value =>
+                        let idx = std.num.min(std.f32.round(std.f32.max(value, 0.0)).to_u64(), variants.len() - 1)
+                        .SetAgentThinkingModel(variants[idx].id.clone())
+                    }
+                    v.row("ticks", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                        for k in 0..g.variants.len() {
+                            if k > 0 { v.space() }
+                            let is_cur = k == active_idx
+                            let tk = type_style(mut v, 10.0, if is_cur { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if is_cur { island.BRIGHT } else { 0x6e })
+                            v.text("t-${k}", short_level(g.variants[k].level), tk)
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -422,11 +496,21 @@ priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<is
             hover_bg: .Some(island.gray(0x36))
             pressed_bg: .Some(island.gray(island.PRESSED))
             corners: .Capsule
-            pad: ui.Insets.xy(11.0, 0.0)
+            pad: ui.Insets.xy(10.0, 0.0)
         })
-        v.row("model-pill", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 4.0, align: .Center, style: mchip }) { mut v =>
+        let (pill_base, pill_level) = island.core.split_model_level(island.active_model_label(s))
+        let pill_text: str = if pill_level.is_empty() {
+            "${island.core.ellipsize(pill_base, 18)} ▾"
+        } else {
+            "${island.core.ellipsize(pill_base, 14)} · ${short_level(pill_level)} ▾"
+        }
+        v.row("model-pill", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, gap: 5.0, align: .Center, style: mchip }) { mut v =>
+            let mlogo = assets.agent_logo(s.settings.agent_preset)
+            if !mlogo.is_none() {
+                v.image("logo", ui.Size { w: 11.0, h: 11.0 }, mlogo)
+            }
             let mlabel = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.BRIGHT)
-            v.text("m", "${island.core.ellipsize(island.active_model_label(s), 18)} ▾", mlabel)
+            v.text("m", pill_text, mlabel)
         }
         v.on_click(.AgentToggleModelPicker)
         v.describe_click_label("Select model")

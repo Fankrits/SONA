@@ -66,6 +66,34 @@ priv fn icon_button(mut v: ui.View<island.Msg>, assets: island.Assets, key: str,
     v.describe_click_label(label)
 }
 
+/// A round icon button that stays hidden and non-interactive until `visible` (e.g. on message hover).
+priv fn hover_icon_button(
+    mut v: ui.View<island.Msg>,
+    assets: island.Assets,
+    key: str,
+    label: str,
+    icon: island.Icon,
+    look: island.view.Button,
+    visible: bool,
+    move msg: island.Msg,
+) {
+    let base = pressable_tinted(look.tint, look.fill, ui.Insets.zero())
+    let style = v.style(ui.Style {
+        bg: if visible { base.bg } else { .None }
+        hover_bg: if visible { base.hover_bg } else { .None }
+        pressed_bg: if visible { base.pressed_bg } else { .None }
+        corners: .Capsule
+        pad: base.pad
+        opacity: if visible { 1.0 } else { 0.0 }
+    })
+    let size = ui.Box { w: .Fixed { pt: look.side }, h: .Fixed { pt: look.side }, align: .Center, justify: .Center, style }
+    v.col(key, size) { mut v => glyph(mut v, assets, "glyph", icon, look.glyph, look.ink) }
+    if visible {
+        v.on_click(move msg)
+        v.describe_click_label(label)
+    }
+}
+
 /// A capsule button with words, and an icon before them when one is given.
 priv fn chip(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, label: str, icon: Option<island.Icon>, fill: u8, move msg: island.Msg) {
     let style = v.style(pressable(fill, ui.Insets.xy(16.0, 6.0)))

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Puts the built macOS program into "Blood Island.app" on a disk image.
+# Puts the built macOS program into "SONA.app" on a disk image.
 #   packaging/macos/package.sh BINARY VERSION NOTICES ADAPTER SPARKLE OUTDIR
 # NOTICES is the directory packaging/ci/notices.sh wrote, ADAPTER the one build-adapter.sh wrote,
 # SPARKLE the one build-sparkle.sh wrote.
@@ -25,9 +25,9 @@ if [ "$minos" != 15.0 ]; then
     exit 1
 fi
 
-app="$work/image/Blood Island.app"
+app="$work/image/SONA.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-install -m 755 "$binary" "$app/Contents/MacOS/blood-island"
+install -m 755 "$binary" "$app/Contents/MacOS/sona"
 sed "s/@VERSION@/$version/g" "$here/Info.plist" >"$app/Contents/Info.plist"
 install -m 644 "$notices"/* "$app/Contents/Resources/"
 install -m 644 "$adapter/Resources/mediaremote-adapter.pl" "$app/Contents/Resources/"
@@ -42,7 +42,7 @@ fi
 
 iconset=$work/AppIcon.iconset
 mkdir "$iconset"
-resize() { sips -z "$1" "$1" "$root/packaging/icon/blood-island.png" --out "$iconset/$2.png" >/dev/null; }
+resize() { sips -z "$1" "$1" "$root/packaging/icon/sona.png" --out "$iconset/$2.png" >/dev/null; }
 for size in 16 32 128 256 512; do
     resize "$size" "icon_${size}x$size"
     resize $((size * 2)) "icon_${size}x$size@2x"
@@ -56,10 +56,10 @@ codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 
 ln -s /Applications "$work/image/Applications"
-image=$out/blood-island-$version-macos-arm64.dmg
+image=$out/sona-$version-macos-arm64.dmg
 # hdiutil now and then reports "Resource busy" on build machines, so try a few times.
 for attempt in 1 2 3; do
-    if hdiutil create -volname "Blood Island" -srcfolder "$work/image" -ov -format UDZO "$image"; then
+    if hdiutil create -volname "SONA" -srcfolder "$work/image" -ov -format UDZO "$image"; then
         break
     fi
     [ "$attempt" = 3 ] && exit 1

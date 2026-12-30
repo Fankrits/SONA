@@ -4,5 +4,5 @@
 namespace island
 
 pub extern service Pin {
-    fn pin_top(inset: f32) = "blood_island_pin_top";
+    fn pin_top(inset: f32) = "sona_pin_top";
 }

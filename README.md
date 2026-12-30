@@ -1,4 +1,4 @@
-# Blood Island
+# SONA
 
 A notch / island for the desktop, written in [Blood](https://github.com/anomalyco/blood) with its native `ui` library.
 Inspired by [rustyisland](https://github.com/CHEYCKIT/rustyisland) (MIT). No code is copied from it.
@@ -6,7 +6,7 @@ Inspired by [rustyisland](https://github.com/CHEYCKIT/rustyisland) (MIT). No cod
 ## Install
 
 Download the package for your system from
-[Releases](https://github.com/Fankrits/blood-island/releases): a setup program or portable zip for
+[Releases](https://github.com/Fankrits/SONA/releases): a setup program or portable zip for
 Windows, a `.dmg` for macOS, and `.deb`, `.rpm`, Arch and AppImage packages for Linux. The release
 notes say how to install each and what the system asks at first start.
 
@@ -82,7 +82,7 @@ included, build the adapter (needs CMake) and point the app at it:
 
 ```sh
 bash packaging/macos/build-adapter.sh dist/adapter
-BLOOD_ISLAND_CONTENTS="$PWD/dist/adapter" blood run island.main
+blood run island.main
 ```
 
 A run from source has no login item and no updater: those need the app bundle.
@@ -103,11 +103,11 @@ Set up once:
 1. In CircleCI, add this repository as a project.
 2. On GitHub, create a fine-grained token for this repository only, with **Contents: Read and write**.
 3. In CircleCI, under **Organization Settings** > **Contexts**, create the context
-   `blood-island-release` and add the variable `GH_TOKEN` holding that token.
-4. Make the key that signs updates, once, on a Mac of yours. `bash packaging/macos/build-sparkle.sh dist/sparkle`,
+   `sona-release` and add the variable `GH_TOKEN` holding that token.
+4. Make the key that signs updates, once, on a Mac of yours (done: `Info.plist` has the public one). `bash packaging/macos/build-sparkle.sh dist/sparkle`,
    then `dist/sparkle/bin/generate_keys` keeps the private key in your Keychain and prints the public
    one: put that in `SUPublicEDKey` in [`packaging/macos/Info.plist`](packaging/macos/Info.plist).
-5. Create a second context, `blood-island-sparkle`, with the variable `SPARKLE_ED_PRIVATE_KEY`
+5. Create a second context, `sona-sparkle`, with the variable `SPARKLE_ED_PRIVATE_KEY`
    holding the private key: `dist/sparkle/bin/generate_keys -x key.txt` writes it to a file.
    Paste it, then delete the file. Keep the key: without it installed apps refuse new versions.
 
@@ -118,7 +118,8 @@ Then, for each release:
 
 The pipeline builds on Ubuntu 22.04, macOS 15 and Windows Server 2025, installs and starts every
 package, and publishes them as a pre-release. It signs the macOS update feed and puts it on the
-release named `updates`, which installed apps read. Other pushes run nothing. To build and test without
+release named `updates`, which installed apps read. They read it without signing in, so it works only
+while the repository is public. Other pushes run nothing. To build and test without
 publishing, trigger a pipeline by hand with the parameter `package` set to `true`. macOS minutes
 cost the most credits.
 
@@ -126,8 +127,8 @@ cost the most credits.
 
 | What | Linux | Windows | macOS |
 |---|---|---|---|
-| Settings | `~/.config/blood-island/settings.json` | `%APPDATA%\blood-island\settings.json` | `~/Library/Application Support/blood-island/settings.json` |
-| Cover cache | `~/.cache/blood-island/` | `%LOCALAPPDATA%\blood-island\` | `~/Library/Caches/blood-island/` |
+| Settings | `~/.config/sona/settings.json` | `%APPDATA%\sona\settings.json` | `~/Library/Application Support/sona/settings.json` |
+| Cover cache | `~/.cache/sona/` | `%LOCALAPPDATA%\sona\` | `~/Library/Caches/sona/` |
 | File shelf | | | `shelf.json` beside the settings |
 | Promised files (from Photos, Mail) | | | `drops/` beside the settings |
 

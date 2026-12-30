@@ -9,6 +9,6 @@ work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 clang -fobjc-arc -mmacosx-version-min=15.0 -Wall -Wno-unused-parameter \
     "$root/app/native/desktop_mac.m" "$root/app/native/selftest_mac.m" \
-    -framework AppKit -framework ImageIO -framework QuickLookThumbnailing \
+    -framework AppKit -framework ApplicationServices -framework Carbon -framework ImageIO -framework QuickLookThumbnailing \
     -framework ServiceManagement -framework UniformTypeIdentifiers -o "$work/selftest"
 "$work/selftest"

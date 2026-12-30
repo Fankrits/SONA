@@ -6,7 +6,7 @@ Package {
     entry: "island.main"
     // The Windows program is a desktop app, without a console window of its own.
     ffi: Ffi {
-        symbols: ["blood_island_*"]
+        symbols: ["sona_*"]
         macos: Link {
             c_sources: ["native/pin_mac.m", "native/desktop_mac.m"]
             c_flags: ["-fobjc-arc"]
@@ -20,9 +20,9 @@ Package {
         }
     }
     windows: Windows {
-        icon: "res/blood-island.ico"
-        product: "Blood Island"
-        description: "Blood Island"
+        icon: "res/sona.ico"
+        product: "SONA"
+        description: "SONA"
     }
     deps: [
         Dep { name: "island.core" }

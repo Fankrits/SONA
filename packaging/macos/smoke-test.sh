@@ -10,7 +10,7 @@ usage="usage: smoke-test.sh IMAGE.dmg SHOTS"
 image=${1:?$usage}
 shots=${2:?$usage}
 here=$(cd "$(dirname "$0")" && pwd)
-app="/Applications/Blood Island.app"
+app="/Applications/SONA.app"
 work=$(mktemp -d)
 log=$work/app.log
 mkdir -p "$shots"
@@ -23,7 +23,7 @@ fail() {
 
 mount=$(mktemp -d)
 hdiutil attach "$image" -mountpoint "$mount" -nobrowse -quiet
-cp -R "$mount/Blood Island.app" /Applications/
+cp -R "$mount/SONA.app" /Applications/
 hdiutil detach "$mount" -quiet
 
 # The player needs a bundle identifier to count as one, so it gets a bundle of its own.
@@ -35,7 +35,7 @@ plutil -insert CFBundleIdentifier -string io.github.fankrits.fake-player "$playe
 plutil -insert CFBundleExecutable -string fake-player "$player/Contents/Info.plist"
 plutil -insert CFBundlePackageType -string APPL "$player/Contents/Info.plist"
 codesign --force --sign - "$player"
-open "$player" --args "$here/../icon/blood-island.png"
+open "$player" --args "$here/../icon/sona.png"
 sleep 3
 
 now_playing=$(/usr/bin/perl "$app/Contents/Resources/mediaremote-adapter.pl" \
@@ -44,9 +44,9 @@ now_playing=$(/usr/bin/perl "$app/Contents/Resources/mediaremote-adapter.pl" \
 
 open --stdout "$log" --stderr "$log" "$app"
 sleep 10
-pid=$(pgrep -x blood-island) || fail "Blood Island is not running"
+pid=$(pgrep -x sona) || fail "SONA is not running"
 # The app keeps a copy of the cover once its helper has read the song.
-ls "$HOME"/Library/Caches/blood-island/art-* >/dev/null || fail "The app has not read the cover"
+ls "$HOME"/Library/Caches/sona/art-* >/dev/null || fail "The app has not read the cover"
 
 # Fails unless the app has a window of the given width, centred at the top of the screen.
 expect_window() {
@@ -73,6 +73,6 @@ swift "$here/move-pointer.swift" "$middle" 600
 sleep 3
 expect_window 212 closed-again
 
-pkill -x blood-island
+pkill -x sona
 pkill -x fake-player
-echo "Blood Island shows the song and stays centred"
+echo "SONA shows the song and stays centred"

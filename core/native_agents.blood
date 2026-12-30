@@ -1,0 +1,466 @@
+/// Native stdio codecs for Claude Code (`--print --input-format=stream-json --output-format=stream-json`)
+/// and Codex (`codex app-server`), translating both into `island.core.AcpEvent` so the Agent UI
+/// works identically across ACP, Claude Code, and Codex.
+namespace island.core
+
+/// Splits a combined `<model>::<effort>` ID into `(model, effort)`.
+pub fn split_model_effort_id(combined: str) -> (str, str) {
+    let at = combined.find("::") catch {
+        std.NotFound {} => return (combined.clone(), "")
+    }
+    (combined[0..at].clone(), combined[at + 2..combined.len()].clone())
+}
+
+priv fn capitalize_effort(effort: str) -> str {
+    if effort == "low" {
+        "Low"
+    } else if effort == "medium" {
+        "Medium"
+    } else if effort == "high" {
+        "High"
+    } else if effort == "xhigh" {
+        "XHigh"
+    } else if effort == "max" {
+        "Max"
+    } else if effort == "minimal" {
+        "Minimal"
+    } else {
+        effort.clone()
+    }
+}
+
+priv fn is_ui_effort(effort: str) -> bool {
+    effort == "minimal" || effort == "low" || effort == "medium" || effort == "high" || effort == "xhigh" || effort == "max"
+}
+
+// ---------------------------------------------------------------------------
+// Claude Code stream-json encoders & parser
+// ---------------------------------------------------------------------------
+
+pub fn claude_init_line(request_id: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(128)
+    out.push_str("{\"type\":\"control_request\",\"request_id\":")
+    std.json.push_str(mut out, request_id)
+    out.push_str(",\"request\":{\"subtype\":\"initialize\"}}\n")
+    out.into_str_lossy()
+}
+
+pub fn claude_prompt_line(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(128 + text.len())
+    out.push_str("{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":")
+    std.json.push_str(mut out, text)
+    out.push_str("}]}}\n")
+    out.into_str_lossy()
+}
+
+pub fn claude_set_model_line(request_id: str, model_id: str) -> str {
+    let (base, _) = island.core.split_model_effort_id(model_id)
+    let out = std.bytes.Bytes.with_capacity(128 + request_id.len() + base.len())
+    out.push_str("{\"type\":\"control_request\",\"request_id\":")
+    std.json.push_str(mut out, request_id)
+    out.push_str(",\"request\":{\"subtype\":\"set_model\",\"model\":")
+    std.json.push_str(mut out, base)
+    out.push_str("}}\n")
+    out.into_str_lossy()
+}
+
+pub fn claude_interrupt_line(request_id: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(128)
+    out.push_str("{\"type\":\"control_request\",\"request_id\":")
+    std.json.push_str(mut out, request_id)
+    out.push_str(",\"request\":{\"subtype\":\"interrupt\"}}\n")
+    out.into_str_lossy()
+}
+
+priv fn claude_tool_kind(name: str) -> str {
+    if name == "Bash" || name == "Shell" {
+        "execute"
+    } else if name == "Read" {
+        "read"
+    } else if name == "Edit" || name == "Write" || name == "MultiEdit" {
+        "edit"
+    } else if name == "Grep" || name == "Glob" || name == "WebSearch" {
+        "search"
+    } else if name == "WebFetch" {
+        "fetch"
+    } else {
+        "other"
+    }
+}
+
+priv fn claude_parse_models(resp: std.json.Cursor) -> Vec<island.core.AcpModel> {
+    let models: Vec<island.core.AcpModel> = []
+    let .Some(arr) = (try resp.opt_field("models")).ok() ?? .None else { return models }
+    let cur = arr
+    while models.len() < 40 {
+        let .Some(item) = (try cur.next_elem()).ok() ?? .None else { break }
+        let overflow = (try item.bool_or("overflow", false)).ok() ?? false
+        if overflow { continue }
+        let value = (try item.str_or("value", "")).ok() ?? ""
+        let display = (try item.str_or("displayName", value)).ok() ?? value
+        if value.is_empty() { continue }
+        let levels: Vec<str> = []
+        let opt_eff = (try item.opt_field("supportedEffortLevels")).ok() ?? .None
+        if opt_eff is .Some(eff_arr) {
+            let ecur = eff_arr
+            while true {
+                let .Some(ec) = (try ecur.next_elem()).ok() ?? .None else { break }
+                let lv = (try ec.as_str()).ok() ?? ""
+                if island.core.is_ui_effort(lv) { levels.push(lv) }
+            }
+        }
+        if levels.is_empty() {
+            models.push(island.core.AcpModel { id: value, name: display })
+        } else {
+            for k in 0..levels.len() {
+                let lv = levels[k].clone()
+                models.push(island.core.AcpModel {
+                    id: "${value}::${lv}"
+                    name: "${display} (${island.core.capitalize_effort(lv)})"
+                })
+            }
+        }
+    }
+    models
+}
+
+/// Parses one JSONL line from `claude --print --output-format=stream-json --verbose --include-partial-messages`.
+pub fn parse_claude_line(line: str, init_req_id: str) -> Vec<island.core.AcpEvent> {
+    let events: Vec<island.core.AcpEvent> = []
+    let trimmed = line.trim()
+    if trimmed.is_empty() || !trimmed.starts_with("{") { return events }
+    let root = std.json.Cursor.new(std.bytes.of_str(trimmed))
+    let .Ok(kind) = try root.kind() else { return events }
+    if !(kind is .Object) { return events }
+    let msg_type = (try root.str_or("type", "")).ok() ?? ""
+
+    if msg_type == "control_response" {
+        let .Some(resp_wrap) = (try root.opt_field("response")).ok() ?? .None else { return events }
+        let req_id = (try resp_wrap.str_or("request_id", "")).ok() ?? ""
+        let subtype = (try resp_wrap.str_or("subtype", "")).ok() ?? ""
+        if subtype == "error" {
+            let err_msg = (try resp_wrap.str_or("error", "Claude error")).ok() ?? "Claude error"
+            events.push(.RpcError { message: err_msg })
+            return events
+        }
+        if req_id == init_req_id {
+            let models: Vec<island.core.AcpModel> = []
+            let opt_inner = (try resp_wrap.opt_field("response")).ok() ?? .None
+            if opt_inner is .Some(inner) {
+                models = island.core.claude_parse_models(inner)
+            }
+            events.push(.Initialized { protocol: 1, can_load_session: false, agent_name: "Claude Code" })
+            let current = if models.is_empty() { "" } else { models[0].id.clone() }
+            events.push(.SessionReady { session_id: "claude", models, current_model: current })
+        }
+        return events
+    }
+
+    if msg_type == "stream_event" {
+        let .Some(ev) = (try root.opt_field("event")).ok() ?? .None else { return events }
+        let ev_type = (try ev.str_or("type", "")).ok() ?? ""
+        if ev_type == "content_block_delta" {
+            let .Some(delta) = (try ev.opt_field("delta")).ok() ?? .None else { return events }
+            let d_type = (try delta.str_or("type", "")).ok() ?? ""
+            if d_type == "text_delta" {
+                let text = (try delta.str_or("text", "")).ok() ?? ""
+                if !text.is_empty() { events.push(.MessageChunk { message_id: "", text }) }
+            } else if d_type == "thinking_delta" {
+                let text = (try delta.str_or("thinking", "")).ok() ?? ""
+                if !text.is_empty() { events.push(.ThoughtChunk { text }) }
+            }
+        }
+        return events
+    }
+
+    if msg_type == "assistant" {
+        let .Some(msg) = (try root.opt_field("message")).ok() ?? .None else { return events }
+        let .Some(arr) = (try msg.opt_field("content")).ok() ?? .None else { return events }
+        let cur = arr
+        while true {
+            let .Some(item) = (try cur.next_elem()).ok() ?? .None else { break }
+            let ctype = (try item.str_or("type", "")).ok() ?? ""
+            if ctype == "tool_use" {
+                let id = (try item.str_or("id", "")).ok() ?? ""
+                let name = (try item.str_or("name", "tool")).ok() ?? "tool"
+                let tkind = island.core.claude_tool_kind(name)
+                let detail = ""
+                let files: Vec<str> = []
+                let opt_in = (try item.opt_field("input")).ok() ?? .None
+                if opt_in is .Some(inp) {
+                    let cmd = (try inp.str_or("command", "")).ok() ?? ""
+                    let path = (try inp.str_or("file_path", "")).ok() ?? ""
+                    let pat = (try inp.str_or("pattern", "")).ok() ?? ""
+                    let query = (try inp.str_or("query", "")).ok() ?? ""
+                    if !cmd.is_empty() {
+                        detail = cmd
+                    } else if !path.is_empty() {
+                        detail = path.clone()
+                        files.push(path)
+                    } else if !pat.is_empty() {
+                        detail = pat
+                    } else if !query.is_empty() {
+                        detail = query
+                    }
+                }
+                events.push(.ToolUpdated { id, title: name, kind: tkind, status: "in_progress", detail, files })
+            }
+        }
+        return events
+    }
+
+    if msg_type == "user" {
+        let .Some(msg) = (try root.opt_field("message")).ok() ?? .None else { return events }
+        let .Some(arr) = (try msg.opt_field("content")).ok() ?? .None else { return events }
+        let cur = arr
+        while true {
+            let .Some(item) = (try cur.next_elem()).ok() ?? .None else { break }
+            let ctype = (try item.str_or("type", "")).ok() ?? ""
+            if ctype == "tool_result" {
+                let id = (try item.str_or("tool_use_id", "")).ok() ?? ""
+                let is_err = (try item.bool_or("is_error", false)).ok() ?? false
+                let detail = ""
+                let opt_c = (try item.opt_field("content")).ok() ?? .None
+                if opt_c is .Some(cval) {
+                    let .Ok(ck) = try cval.kind() else { continue }
+                    if ck is .Str {
+                        detail = (try cval.as_str()).ok() ?? ""
+                    }
+                }
+                let trimmed_d = if detail.len() > 800 { "${detail[0..800]}…" } else { detail }
+                events.push(.ToolUpdated {
+                    id
+                    title: ""
+                    kind: ""
+                    status: if is_err { "failed" } else { "completed" }
+                    detail: trimmed_d
+                    files: []
+                })
+            }
+        }
+        return events
+    }
+
+    if msg_type == "result" {
+        let is_err = (try root.bool_or("is_error", false)).ok() ?? false
+        if is_err {
+            let msg = (try root.str_or("result", "Claude request failed")).ok() ?? "Claude request failed"
+            events.push(.RpcError { message: msg })
+        } else {
+            events.push(.TurnDone { stop_reason: "end_turn" })
+        }
+        return events
+    }
+
+    events
+}
+
+// ---------------------------------------------------------------------------
+// Codex app-server JSON-RPC 2.0 encoders & parser
+// ---------------------------------------------------------------------------
+
+pub fn codex_init_line(id: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(160)
+    out.push_str("{\"id\":")
+    out.push_u64(id)
+    out.push_str(",\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"sona\",\"version\":\"0.1.0\"}}}\n")
+    out.into_str_lossy()
+}
+
+pub fn codex_initialized_line() -> str {
+    "{\"method\":\"initialized\",\"params\":{}}\n"
+}
+
+pub fn codex_model_list_line(id: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(64)
+    out.push_str("{\"id\":")
+    out.push_u64(id)
+    out.push_str(",\"method\":\"model/list\",\"params\":{}}\n")
+    out.into_str_lossy()
+}
+
+pub fn codex_thread_start_line(id: u64, cwd: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(96 + cwd.len())
+    out.push_str("{\"id\":")
+    out.push_u64(id)
+    out.push_str(",\"method\":\"thread/start\",\"params\":{\"cwd\":")
+    std.json.push_str(mut out, cwd)
+    out.push_str("}}\n")
+    out.into_str_lossy()
+}
+
+pub fn codex_turn_start_line(id: u64, thread_id: str, text: str, model_combined: str) -> str {
+    let (model, effort) = island.core.split_model_effort_id(model_combined)
+    let out = std.bytes.Bytes.with_capacity(160 + thread_id.len() + text.len() + model.len() + effort.len())
+    out.push_str("{\"id\":")
+    out.push_u64(id)
+    out.push_str(",\"method\":\"turn/start\",\"params\":{\"threadId\":")
+    std.json.push_str(mut out, thread_id)
+    out.push_str(",\"input\":[{\"type\":\"text\",\"text\":")
+    std.json.push_str(mut out, text)
+    out.push_str("}]")
+    if !model.is_empty() {
+        out.push_str(",\"model\":")
+        std.json.push_str(mut out, model)
+    }
+    if !effort.is_empty() {
+        out.push_str(",\"effort\":")
+        std.json.push_str(mut out, effort)
+    }
+    out.push_str("}}\n")
+    out.into_str_lossy()
+}
+
+pub fn codex_turn_interrupt_line(id: u64, thread_id: str, turn_id: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(128 + thread_id.len() + turn_id.len())
+    out.push_str("{\"id\":")
+    out.push_u64(id)
+    out.push_str(",\"method\":\"turn/interrupt\",\"params\":{\"threadId\":")
+    std.json.push_str(mut out, thread_id)
+    out.push_str(",\"turnId\":")
+    std.json.push_str(mut out, turn_id)
+    out.push_str("}}\n")
+    out.into_str_lossy()
+}
+
+priv fn codex_parse_models(result: std.json.Cursor) -> Vec<island.core.AcpModel> {
+    let models: Vec<island.core.AcpModel> = []
+    let .Some(arr) = (try result.opt_field("data")).ok() ?? .None else { return models }
+    let cur = arr
+    while models.len() < 80 {
+        let .Some(item) = (try cur.next_elem()).ok() ?? .None else { break }
+        let hidden = (try item.bool_or("hidden", false)).ok() ?? false
+        if hidden { continue }
+        let mid = (try item.str_or("id", "")).ok() ?? ""
+        let display = (try item.str_or("displayName", mid)).ok() ?? mid
+        if mid.is_empty() { continue }
+        let efforts: Vec<str> = []
+        let opt_eff = (try item.opt_field("supportedReasoningEfforts")).ok() ?? .None
+        if opt_eff is .Some(earr) {
+            let ecur = earr
+            while true {
+                let .Some(ec) = (try ecur.next_elem()).ok() ?? .None else { break }
+                let lv = (try ec.str_or("reasoningEffort", "")).ok() ?? ""
+                if island.core.is_ui_effort(lv) { efforts.push(lv) }
+            }
+        }
+        if efforts.is_empty() {
+            models.push(island.core.AcpModel { id: mid, name: display })
+        } else {
+            for k in 0..efforts.len() {
+                let lv = efforts[k].clone()
+                models.push(island.core.AcpModel {
+                    id: "${mid}::${lv}"
+                    name: "${display} (${island.core.capitalize_effort(lv)})"
+                })
+            }
+        }
+    }
+    models
+}
+
+/// Event decoded from a Codex `app-server` line, including `models` / `turn_id` signals for the bridge.
+pub enum CodexParsed {
+    None
+    NeedInitDone
+    Models(Vec<island.core.AcpModel>)
+    TurnStarted(str)
+    Acp(island.core.AcpEvent)
+}
+
+/// Parses one JSON-RPC line from `codex app-server`.
+pub fn parse_codex_line(line: str, init_id: u64, models_id: u64, thread_id: u64) -> island.core.CodexParsed {
+    let trimmed = line.trim()
+    if trimmed.is_empty() || !trimmed.starts_with("{") { return .None }
+    let root = std.json.Cursor.new(std.bytes.of_str(trimmed))
+    let .Ok(kind) = try root.kind() else { return .None }
+    if !(kind is .Object) { return .None }
+
+    let opt_err = (try root.opt_field("error")).ok() ?? .None
+    if opt_err is .Some(err_cur) {
+        let msg = (try err_cur.str_or("message", "Codex error")).ok() ?? "Codex error"
+        return .Acp(.RpcError { message: msg })
+    }
+
+    let method = (try root.str_or("method", "")).ok() ?? ""
+    if !method.is_empty() {
+        let .Some(params) = (try root.opt_field("params")).ok() ?? .None else { return .None }
+        if method == "item/agentMessage/delta" {
+            let delta = (try params.str_or("delta", "")).ok() ?? ""
+            if delta.is_empty() { return .None }
+            return .Acp(.MessageChunk { message_id: "", text: delta })
+        }
+        if method == "item/reasoning/summaryTextDelta" || method == "item/reasoning/textDelta" {
+            let delta = (try params.str_or("delta", "")).ok() ?? ""
+            if delta.is_empty() { return .None }
+            return .Acp(.ThoughtChunk { text: delta })
+        }
+        if method == "turn/started" {
+            let opt_t = (try params.opt_field("turn")).ok() ?? .None
+            if opt_t is .Some(t) {
+                let tid = (try t.str_or("id", "")).ok() ?? ""
+                if !tid.is_empty() { return .TurnStarted(tid) }
+            }
+            return .None
+        }
+        if method == "turn/completed" {
+            return .Acp(.TurnDone { stop_reason: "end_turn" })
+        }
+        if method == "item/started" || method == "item/completed" {
+            let status: str = if method == "item/started" { "in_progress" } else { "completed" }
+            let .Some(item) = (try params.opt_field("item")).ok() ?? .None else { return .None }
+            let itype = (try item.str_or("type", "")).ok() ?? ""
+            let id = (try item.str_or("id", "")).ok() ?? ""
+            if itype == "commandExecution" {
+                let cmd = (try item.str_or("command", "Command")).ok() ?? "Command"
+                let out = (try item.str_or("aggregatedOutput", "")).ok() ?? ""
+                let exit_code = (try item.i64_or("exitCode", 0)).ok() ?? 0
+                let st: str = if method == "item/completed" && exit_code != 0 { "failed" } else { status }
+                return .Acp(.ToolUpdated { id, title: cmd, kind: "execute", status: st, detail: out, files: [] })
+            }
+            if itype == "fileChange" {
+                let files: Vec<str> = []
+                let opt_ch = (try item.opt_field("changes")).ok() ?? .None
+                if opt_ch is .Some(ch) {
+                    let c = ch
+                    while files.len() < 16 {
+                        let .Some(e) = (try c.next_elem()).ok() ?? .None else { break }
+                        let p = (try e.str_or("path", "")).ok() ?? ""
+                        if !p.is_empty() { files.push(p) }
+                    }
+                }
+                return .Acp(.ToolUpdated { id, title: "File change", kind: "edit", status, detail: "", files })
+            }
+            if itype == "webSearch" {
+                let q = (try item.str_or("query", "Search")).ok() ?? "Search"
+                return .Acp(.ToolUpdated { id, title: q, kind: "search", status, detail: "", files: [] })
+            }
+            if itype == "mcpToolCall" {
+                let tool = (try item.str_or("tool", "Tool")).ok() ?? "Tool"
+                return .Acp(.ToolUpdated { id, title: tool, kind: "other", status, detail: "", files: [] })
+            }
+            return .None
+        }
+        return .None
+    }
+
+    let .Some(id) = (try root.opt_u64("id")).ok() ?? .None else { return .None }
+    let .Some(result) = (try root.opt_field("result")).ok() ?? .None else { return .None }
+    if id == init_id {
+        return .NeedInitDone
+    }
+    if id == models_id {
+        return .Models(island.core.codex_parse_models(result))
+    }
+    if id == thread_id {
+        let opt_th = (try result.opt_field("thread")).ok() ?? .None
+        if opt_th is .Some(th) {
+            let sid = (try th.str_or("id", "")).ok() ?? ""
+            if !sid.is_empty() {
+                return .Acp(.SessionReady { session_id: sid, models: [], current_model: "" })
+            }
+        }
+        return .None
+    }
+    .None
+}

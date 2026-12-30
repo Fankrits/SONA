@@ -12,9 +12,9 @@ $ErrorActionPreference = 'Stop'
 
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
-$stage = Join-Path ([IO.Path]::GetTempPath()) "blood-island-$([Guid]::NewGuid().ToString('N'))"
+$stage = Join-Path ([IO.Path]::GetTempPath()) "sona-$([Guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Force (Join-Path $stage 'licenses') | Out-Null
-Copy-Item $Exe (Join-Path $stage 'BloodIsland.exe')
+Copy-Item $Exe (Join-Path $stage 'SONA.exe')
 Copy-Item (Join-Path $Notices '*') (Join-Path $stage 'licenses')
 
 # Any Visual C++ runtime DLL the program needs ships beside it, so a fresh Windows can run it.
@@ -29,7 +29,7 @@ foreach ($dll in $runtime) {
     Write-Host "bundled $dll"
 }
 
-$zip = Join-Path $OutDir "blood-island-$Version-windows-x64-portable.zip"
+$zip = Join-Path $OutDir "sona-$Version-windows-x64-portable.zip"
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
 
 & ISCC.exe /Qp "/DAppVersion=$Version" "/DStageDir=$stage" "/O$OutDir" (Join-Path $PSScriptRoot 'installer.iss')

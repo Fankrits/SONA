@@ -4,7 +4,7 @@ namespace island.media
 pub const LINUX_SCRIPT: str = r#"
 tab=$(printf '\t')
 sep=$(printf '\037')
-cache=${XDG_CACHE_HOME:-$HOME/.cache}/blood-island
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/sona
 if ! command -v playerctl >/dev/null 2>&1; then
     printf 'error\tInstall playerctl to control music\t\t0\t0\t\n'
     exit 0

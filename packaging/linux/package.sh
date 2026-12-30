@@ -23,16 +23,16 @@ fetch() { # URL SHA256 FILE
 
 # One tree of installed files, shared by every format.
 tree=$work/tree
-install -D -m 755 "$binary" "$tree/usr/bin/blood-island"
-patchelf --remove-rpath "$tree/usr/bin/blood-island"
-strip "$tree/usr/bin/blood-island"
-install -D -m 644 "$here/blood-island.desktop" "$tree/usr/share/applications/blood-island.desktop"
+install -D -m 755 "$binary" "$tree/usr/bin/sona"
+patchelf --remove-rpath "$tree/usr/bin/sona"
+strip "$tree/usr/bin/sona"
+install -D -m 644 "$here/sona.desktop" "$tree/usr/share/applications/sona.desktop"
 icons=$tree/usr/share/icons/hicolor
-install -D -m 644 "$root/packaging/icon/blood-island.svg" "$icons/scalable/apps/blood-island.svg"
+install -D -m 644 "$root/packaging/icon/sona.svg" "$icons/scalable/apps/sona.svg"
 mkdir -p "$icons/256x256/apps"
-rsvg-convert -w 256 -h 256 "$root/packaging/icon/blood-island.svg" -o "$icons/256x256/apps/blood-island.png"
-mkdir -p "$tree/usr/share/doc/blood-island"
-install -m 644 "$notices"/* "$tree/usr/share/doc/blood-island/"
+rsvg-convert -w 256 -h 256 "$root/packaging/icon/sona.svg" -o "$icons/256x256/apps/sona.png"
+mkdir -p "$tree/usr/share/doc/sona"
+install -m 644 "$notices"/* "$tree/usr/share/doc/sona/"
 
 fetch https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_x86_64.tar.gz \
     494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15 "$work/nfpm.tar.gz"
@@ -42,11 +42,11 @@ for format in deb rpm archlinux; do
         --packager "$format" --target "$out/")
 done
 
-appdir=$work/BloodIsland.AppDir
+appdir=$work/SONA.AppDir
 cp -a "$tree" "$appdir"
-ln -s usr/bin/blood-island "$appdir/AppRun"
-cp "$here/blood-island.desktop" "$root/packaging/icon/blood-island.svg" "$appdir/"
-cp "$icons/256x256/apps/blood-island.png" "$appdir/.DirIcon"
+ln -s usr/bin/sona "$appdir/AppRun"
+cp "$here/sona.desktop" "$root/packaging/icon/sona.svg" "$appdir/"
+cp "$icons/256x256/apps/sona.png" "$appdir/.DirIcon"
 fetch https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage \
     ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 "$work/appimagetool"
 fetch https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 \
@@ -54,6 +54,6 @@ fetch https://github.com/AppImage/type2-runtime/releases/download/20251108/runti
 chmod +x "$work/appimagetool"
 # appimagetool is itself an AppImage; extract-and-run lets it work where FUSE is missing.
 ARCH=x86_64 "$work/appimagetool" --appimage-extract-and-run --no-appstream \
-    --runtime-file "$work/runtime" "$appdir" "$out/blood-island-$version-x86_64.AppImage"
+    --runtime-file "$work/runtime" "$appdir" "$out/sona-$version-x86_64.AppImage"
 
 ls -l "$out"

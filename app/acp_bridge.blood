@@ -29,8 +29,8 @@ pub fn preset_command_args(preset: island.core.AgentPreset, custom_cmd: str, cus
     match preset {
         .OpenCode => ("opencode", ["acp"])
         .Antigravity => ("agy", ["acp"])
-        .Claude => ("claude-agent-acp", [])
-        .Codex => ("codex-acp", [])
+        .Claude => ("claude", ["--print", "--input-format=stream-json", "--output-format=stream-json", "--verbose", "--include-partial-messages"])
+        .Codex => ("codex", ["app-server"])
         .Cursor => ("cursor-agent", ["acp"])
         .Custom => {
             let cmd_parts = island.split_ws(custom_cmd)
@@ -76,18 +76,50 @@ pub fn resolve_binary(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs 
     .None
 }
 
+/// Detects which ACP agent presets have their CLI binary installed on this machine.
+pub fn detect_available_presets(custom_cmd: str, custom_args: str) -> Vec<island.core.AgentPreset> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<island.core.AgentPreset> = []
+    let presets: [island.core.AgentPreset; 6] = [.OpenCode, .Antigravity, .Claude, .Codex, .Cursor, .Custom]
+    for preset in presets {
+        let (cmd, _) = island.preset_command_args(preset, custom_cmd, custom_args)
+        if !cmd.is_empty() && island.resolve_binary(cmd) is .Some(_) {
+            out.push(preset)
+        }
+    }
+    out
+}
+
 priv fn build_preset_key(preset: island.core.AgentPreset, custom_cmd: str, custom_args: str, cwd: str) -> str {
     "${island.preset_name(preset)}\n${custom_cmd.trim()}\n${custom_args.trim()}\n${cwd.trim()}"
 }
 
-/// Owns at most one live ACP subprocess, buffering partial stdout lines between polls.
+@derive(Copy, Eq, Show)
+priv enum BridgeProtocol { Acp, ClaudeStream, CodexAppServer }
+
+priv fn preset_protocol(preset: island.core.AgentPreset) -> island.BridgeProtocol {
+    match preset {
+        .Claude => .ClaudeStream
+        .Codex => .CodexAppServer
+        _ => .Acp
+    }
+}
+
+/// Owns at most one live agent subprocess (ACP, native Claude stream-json, or native Codex app-server),
+/// buffering partial stdout lines between polls.
 pub linear struct AcpBridge {
     child: Option<std.sys.IoChild>
     buffer: std.bytes.Bytes
+    proto: island.BridgeProtocol
     next_id: u64
     init_id: u64
     new_session_id: u64
+    codex_models_id: u64
     prompt_id: u64
+    claude_init_req: str
+    codex_turn_id: str
+    codex_models: Vec<island.core.AcpModel>
+    active_model: str
+    cwd: str
     pub session_id: str
     pub preset_key: str
     pub ready: bool
@@ -97,10 +129,17 @@ pub fn AcpBridge.new() -> island.AcpBridge {
     island.AcpBridge {
         child: .None
         buffer: std.bytes.Bytes.new()
+        proto: .Acp
         next_id: 1
         init_id: 0
         new_session_id: 0
+        codex_models_id: 0
         prompt_id: 0
+        claude_init_req: ""
+        codex_turn_id: ""
+        codex_models: []
+        active_model: ""
+        cwd: ""
         session_id: ""
         preset_key: ""
         ready: false
@@ -109,6 +148,17 @@ pub fn AcpBridge.new() -> island.AcpBridge {
 
 pub fn AcpBridge.is_running(b: island.AcpBridge) -> bool {
     b.child is .Some(_)
+}
+
+/// Returns true when the bridge is currently running the exact same preset, command, args, and cwd.
+pub fn AcpBridge.matches(
+    b: island.AcpBridge,
+    preset: island.core.AgentPreset,
+    custom_cmd: str,
+    custom_args: str,
+    cwd: str,
+) -> bool {
+    b.is_running() && b.preset_key == island.build_preset_key(preset, custom_cmd, custom_args, cwd)
 }
 
 priv fn write_line(mut b: island.AcpBridge, line: str) needs { std.sys.Process } {
@@ -148,20 +198,6 @@ pub fn AcpBridge.ensure_started(
     if island.resolve_binary(raw_cmd) is .Some(resolved) {
         bin = resolved
         args = raw_args
-    } else if preset is .Claude {
-        if island.resolve_binary("npx") is .Some(npx) {
-            bin = npx
-            args = ["-y", "@zed-industries/claude-agent-acp"]
-        } else {
-            return .Err("Could not find claude-agent-acp or npx")
-        }
-    } else if preset is .Codex {
-        if island.resolve_binary("npx") is .Some(npx) {
-            bin = npx
-            args = ["-y", "@zed-industries/codex-acp"]
-        } else {
-            return .Err("Could not find codex-acp or npx")
-        }
     } else {
         return .Err("Could not find '${raw_cmd}' in PATH or common install directories")
     }
@@ -188,23 +224,54 @@ pub fn AcpBridge.ensure_started(
     }
 
     b.preset_key = key
+    b.proto = island.preset_protocol(preset)
+    b.cwd = clean_cwd.clone()
     b.ready = false
     b.session_id = ""
+    b.codex_turn_id = ""
+    b.codex_models = []
+    b.codex_models_id = 0
     b.buffer.clear()
     let id = b.next_id
     b.next_id = b.next_id + 1
     b.init_id = id
-    island.write_line(mut b, island.core.acp_initialize_line(id))
+    match b.proto {
+        .Acp => island.write_line(mut b, island.core.acp_initialize_line(id))
+        .ClaudeStream => {
+            b.claude_init_req = "init-${id}"
+            island.write_line(mut b, island.core.claude_init_line(b.claude_init_req))
+        }
+        .CodexAppServer => island.write_line(mut b, island.core.codex_init_line(id))
+    }
     .Ok(())
 }
 
-/// Requests a fresh ACP session in `cwd`.
+/// Requests a fresh session in `cwd`.
 pub fn AcpBridge.request_new_session(mut b: island.AcpBridge, cwd: str) needs { std.sys.Process } {
     if !b.is_running() { return }
-    let id = b.next_id
-    b.next_id = b.next_id + 1
-    b.new_session_id = id
-    island.write_line(mut b, island.core.acp_new_session_line(id, cwd))
+    b.cwd = cwd.trim().clone()
+    match b.proto {
+        .Acp => {
+            let id = b.next_id
+            b.next_id = b.next_id + 1
+            b.new_session_id = id
+            island.write_line(mut b, island.core.acp_new_session_line(id, cwd))
+        }
+        .ClaudeStream => {
+            if !b.ready {
+                let id = b.next_id
+                b.next_id = b.next_id + 1
+                b.claude_init_req = "init-${id}"
+                island.write_line(mut b, island.core.claude_init_line(b.claude_init_req))
+            }
+        }
+        .CodexAppServer => {
+            let id = b.next_id
+            b.next_id = b.next_id + 1
+            b.new_session_id = id
+            island.write_line(mut b, island.core.codex_thread_start_line(id, cwd))
+        }
+    }
 }
 
 /// Sends a user prompt to the active session.
@@ -213,30 +280,56 @@ pub fn AcpBridge.send_prompt(mut b: island.AcpBridge, text: str) needs { std.sys
     let id = b.next_id
     b.next_id = b.next_id + 1
     b.prompt_id = id
-    island.write_line(mut b, island.core.acp_prompt_line(id, b.session_id, text))
+    match b.proto {
+        .Acp => island.write_line(mut b, island.core.acp_prompt_line(id, b.session_id, text))
+        .ClaudeStream => island.write_line(mut b, island.core.claude_prompt_line(text))
+        .CodexAppServer => island.write_line(mut b, island.core.codex_turn_start_line(id, b.session_id, text, b.active_model))
+    }
 }
 
-/// Switches the active model for the current ACP session.
+/// Switches the active model for the current session.
 pub fn AcpBridge.set_model(mut b: island.AcpBridge, model_id: str) needs { std.sys.Process } {
-    if !b.is_running() || b.session_id.is_empty() || model_id.is_empty() { return }
+    if model_id.is_empty() { return }
+    b.active_model = model_id.clone()
+    if !b.is_running() || b.session_id.is_empty() { return }
     let id = b.next_id
     b.next_id = b.next_id + 1
-    island.write_line(mut b, island.core.acp_set_model_line(id, b.session_id, model_id))
+    match b.proto {
+        .Acp => island.write_line(mut b, island.core.acp_set_model_line(id, b.session_id, model_id))
+        .ClaudeStream => island.write_line(mut b, island.core.claude_set_model_line("model-${id}", model_id))
+        .CodexAppServer => {}
+    }
 }
 
 /// Requests cancellation of the current turn in the active session.
 pub fn AcpBridge.send_cancel(mut b: island.AcpBridge) needs { std.sys.Process } {
     if !b.is_running() || b.session_id.is_empty() { return }
-    island.write_line(mut b, island.core.acp_cancel_line(b.session_id))
+    match b.proto {
+        .Acp => island.write_line(mut b, island.core.acp_cancel_line(b.session_id))
+        .ClaudeStream => {
+            let id = b.next_id
+            b.next_id = b.next_id + 1
+            island.write_line(mut b, island.core.claude_interrupt_line("int-${id}"))
+        }
+        .CodexAppServer => {
+            if !b.codex_turn_id.is_empty() {
+                let id = b.next_id
+                b.next_id = b.next_id + 1
+                island.write_line(mut b, island.core.codex_turn_interrupt_line(id, b.session_id, b.codex_turn_id))
+            }
+        }
+    }
 }
 
 /// Responds to a pending permission request with the chosen option id.
 pub fn AcpBridge.send_permission_reply(mut b: island.AcpBridge, request_id_json: str, option_id: str) needs { std.sys.Process } {
     if !b.is_running() { return }
-    island.write_line(mut b, island.core.acp_permission_reply_line(request_id_json, option_id))
+    if b.proto == .Acp {
+        island.write_line(mut b, island.core.acp_permission_reply_line(request_id_json, option_id))
+    }
 }
 
-/// Non-blockingly drains available stdout lines and parses complete JSON-RPC events.
+/// Non-blockingly drains available stdout lines and parses complete protocol events.
 pub fn AcpBridge.poll(mut b: island.AcpBridge) -> Vec<island.core.AcpEvent> needs { std.sys.Process } {
     let events: Vec<island.core.AcpEvent> = []
     let taken = std.mem.replace(mut b.child, .None)
@@ -257,13 +350,68 @@ pub fn AcpBridge.poll(mut b: island.AcpBridge) -> Vec<island.core.AcpEvent> need
     for i in 0..lines.len() - 1 {
         let line = lines[i].trim()
         if line.is_empty() { continue }
-        if island.core.parse_acp_line(line, b.init_id, b.new_session_id, b.prompt_id) is .Some(event) {
-            match event {
-                .Initialized { .. } => b.ready = true
-                .SessionReady { session_id, .. } => b.session_id = session_id.clone()
-                _ => {}
+        match b.proto {
+            .Acp => {
+                if island.core.parse_acp_line(line, b.init_id, b.new_session_id, b.prompt_id) is .Some(event) {
+                    match event {
+                        .Initialized { .. } => b.ready = true
+                        .SessionReady { session_id, .. } => b.session_id = session_id.clone()
+                        _ => {}
+                    }
+                    events.push(event)
+                }
             }
-            events.push(event)
+            .ClaudeStream => {
+                for ev in island.core.parse_claude_line(line, b.claude_init_req) {
+                    match ev {
+                        .Initialized { .. } => b.ready = true
+                        .SessionReady { session_id, .. } => b.session_id = session_id.clone()
+                        _ => {}
+                    }
+                    events.push(ev.clone())
+                }
+            }
+            .CodexAppServer => {
+                match island.core.parse_codex_line(line, b.init_id, b.codex_models_id, b.new_session_id) {
+                    .None => {}
+                    .NeedInitDone => {
+                        b.ready = true
+                        island.write_line(mut b, island.core.codex_initialized_line())
+                        let mid = b.next_id
+                        b.next_id = b.next_id + 1
+                        b.codex_models_id = mid
+                        island.write_line(mut b, island.core.codex_model_list_line(mid))
+                        let tid = b.next_id
+                        b.next_id = b.next_id + 1
+                        b.new_session_id = tid
+                        let use_cwd: str = if b.cwd.is_empty() { "." } else { b.cwd.clone() }
+                        island.write_line(mut b, island.core.codex_thread_start_line(tid, use_cwd))
+                        events.push(.Initialized { protocol: 1, can_load_session: false, agent_name: "Codex" })
+                    }
+                    .Models(models) => {
+                        b.codex_models = models.clone()
+                        if !b.session_id.is_empty() {
+                            let cur = if models.is_empty() { "" } else { models[0].id.clone() }
+                            events.push(.SessionReady { session_id: b.session_id.clone(), models, current_model: cur })
+                        }
+                    }
+                    .TurnStarted(tid) => b.codex_turn_id = tid
+                    .Acp(ev) => {
+                        match ev.clone() {
+                            .SessionReady { session_id, .. } => {
+                                b.session_id = session_id.clone()
+                                let cur = if b.codex_models.is_empty() { "" } else { b.codex_models[0].id.clone() }
+                                events.push(.SessionReady { session_id: session_id.clone(), models: b.codex_models.clone(), current_model: cur })
+                            }
+                            .TurnDone { .. } => {
+                                b.codex_turn_id = ""
+                                events.push(ev.clone())
+                            }
+                            _ => events.push(ev.clone())
+                        }
+                    }
+                }
+            }
         }
     }
     let tail = lines[lines.len() - 1].clone()
@@ -272,7 +420,7 @@ pub fn AcpBridge.poll(mut b: island.AcpBridge) -> Vec<island.core.AcpEvent> need
     events
 }
 
-/// Terminates the running ACP subprocess, if any, and resets bridge state.
+/// Terminates the running subprocess, if any, and resets bridge state.
 pub fn AcpBridge.stop(mut b: island.AcpBridge) needs { std.sys.Process } {
     let prev = std.mem.replace(mut b.child, .None)
     match move prev {
@@ -282,7 +430,11 @@ pub fn AcpBridge.stop(mut b: island.AcpBridge) needs { std.sys.Process } {
     b.buffer.clear()
     b.init_id = 0
     b.new_session_id = 0
+    b.codex_models_id = 0
     b.prompt_id = 0
+    b.claude_init_req = ""
+    b.codex_turn_id = ""
+    b.codex_models = []
     b.session_id = ""
     b.preset_key = ""
     b.ready = false

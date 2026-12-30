@@ -9,7 +9,7 @@ dir=${1:?usage: publish.sh DIR [FEED]}
 feed=${2:-}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 tag=${CIRCLE_TAG:?publish.sh only runs on a tag build}
-: "${GH_TOKEN:?add GH_TOKEN to the CircleCI context blood-island-release}"
+: "${GH_TOKEN:?add GH_TOKEN to the CircleCI context sona-release}"
 version=$(bash "$root/packaging/ci/version.sh")
 
 notes=$(mktemp)
@@ -22,7 +22,7 @@ if gh release view "$tag" >/dev/null 2>&1; then
     gh release upload "$tag" "$dir"/* --clobber
     gh release edit "$tag" --notes-file "$notes" --prerelease --draft=false
 else
-    gh release create "$tag" "$dir"/* --title "Blood Island $version" --notes-file "$notes" \
+    gh release create "$tag" "$dir"/* --title "SONA $version" --notes-file "$notes" \
         --prerelease --verify-tag
 fi
 

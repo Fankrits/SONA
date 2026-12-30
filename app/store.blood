@@ -6,18 +6,18 @@ pub fn settings_path() -> Option<str> needs { std.sys.Env } {
     let dir = match std.os.target() {
         .Windows => {
             let base = std.sys.Env.var_non_empty("APPDATA")?
-            "${base}/blood-island"
+            "${base}/sona"
         }
         .MacOs => {
             let home = std.sys.Env.var_non_empty("HOME")?
-            "${home}/Library/Application Support/blood-island"
+            "${home}/Library/Application Support/sona"
         }
         _ => {
             if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(base) {
-                "${base}/blood-island"
+                "${base}/sona"
             } else {
                 let home = std.sys.Env.var_non_empty("HOME")?
-                "${home}/.config/blood-island"
+                "${home}/.config/sona"
             }
         }
     }

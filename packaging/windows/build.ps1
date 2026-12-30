@@ -23,12 +23,12 @@ function Invoke-Checked {
 Invoke-Checked blood pkg fetch
 Invoke-Checked blood check
 Invoke-Checked blood test
-Invoke-Checked blood build island.main -o dist/bin/blood-island.exe
+Invoke-Checked blood build island.main -o dist/bin/sona.exe
 
-$headers = Invoke-Checked dumpbin /nologo /headers dist\bin\blood-island.exe
+$headers = Invoke-Checked dumpbin /nologo /headers dist\bin\sona.exe
 if (-not ($headers -match 'subsystem \(Windows GUI\)')) { throw 'not a windowless (GUI) program' }
 
 $bash = "$env:ProgramFiles\Git\bin\bash.exe"
 Invoke-Checked $bash packaging/ci/notices.sh dist/notices
 $version = Invoke-Checked $bash packaging/ci/version.sh
-.\packaging\windows\package.ps1 -Exe dist\bin\blood-island.exe -Version $version -Notices dist\notices -OutDir dist\packages
+.\packaging\windows\package.ps1 -Exe dist\bin\sona.exe -Version $version -Notices dist\notices -OutDir dist\packages

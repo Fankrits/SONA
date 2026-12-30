@@ -68,7 +68,7 @@ priv fn general_page(s: island.State, mut v: ui.View<island.Msg>) {
         line(mut v, "reset", "Restore every setting to its default") { mut v =>
             button(mut v, "reset", "Reset", .Danger, .ResetSettings)
         }
-        line(mut v, "quit", "Quit Blood Island") { mut v => button(mut v, "quit", "Quit", .Secondary, .Quit) }
+        line(mut v, "quit", "Quit SONA") { mut v => button(mut v, "quit", "Quit", .Secondary, .Quit) }
     }
 }
 
@@ -154,6 +154,11 @@ priv fn agent_preset_pill(s: island.State, assets: island.Assets, mut v: ui.View
         corners: .Capsule
         pad: ui.Insets.xy(10.0, 5.0)
     })
+    let installed = island.is_preset_available(s, preset)
+    let dot_st = v.style(ui.Style {
+        bg: .Some(if installed { island.rgb(island.core.Rgb { r: 74, g: 210, b: 128 }) } else { island.gray(0x46) })
+        corners: .Circle
+    })
     v.row(key, ui.Box { w: .Fill, gap: 6.0, align: .Center, justify: .Center, style: st }) { mut v =>
         let logo = assets.agent_logo(preset)
         if !logo.is_none() {
@@ -161,6 +166,9 @@ priv fn agent_preset_pill(s: island.State, assets: island.Assets, mut v: ui.View
         }
         let t = type_style(mut v, 12.0, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }, if selected { island.BRIGHT } else { island.SECONDARY })
         v.text("label", label, t)
+        if !s.agent_available.is_empty() {
+            v.rect("avail", ui.Box { w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 5.0 }, style: dot_st })
+        }
     }
     v.on_click(.SetAgentPreset(preset))
     v.describe_click_label(label)
@@ -449,7 +457,7 @@ priv fn about_page(s: island.State, assets: island.Assets, mut v: ui.View<island
         if !assets.app_icon.is_none() { v.image("icon", ui.Size { w: 72.0, h: 72.0 }, assets.app_icon) }
         v.col("words", ui.Box { gap: 4.0 }) { mut v =>
             let big = type_style(mut v, 22.0, ui.FACE_SEMIBOLD, island.BRIGHT)
-            v.text("name", "Blood Island", big)
+            v.text("name", "SONA", big)
             note(mut v, "version", "Version ${island.VERSION}")
             note(mut v, "what", "A notch and pill island for the desktop, written in Blood.")
         }

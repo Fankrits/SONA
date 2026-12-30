@@ -1,0 +1,694 @@
+/// AI Elements built on a unified Trace visual grammar for the compact 440pt Agent tab.
+/// Patterns inspired by shadcn/ui AI Elements (Trace, Chain of Thought, Reasoning, Tool,
+/// Terminal, Stack Trace, Plan, File Tree, Sources, Confirmation, Context, Suggestion).
+namespace island.view
+
+priv enum TraceStatus { Idle, Running, Done, Error, Pending }
+
+priv fn panel_is_open(s: island.State, key: str) -> bool {
+    for i in 0..s.agent_open_panels.len() {
+        if s.agent_open_panels[i] == key { return true }
+    }
+    false
+}
+
+priv fn tool_icon(kind: str) -> island.Icon {
+    if kind == "execute" {
+        .Terminal
+    } else if kind == "search" {
+        .Search
+    } else if kind == "fetch" {
+        .Globe
+    } else if kind == "edit" || kind == "write" || kind == "read" || kind == "delete" || kind == "move" {
+        .File
+    } else {
+        .Terminal
+    }
+}
+
+priv fn tool_status(meta: str) -> island.view.TraceStatus {
+    if meta == "failed" || meta == "error" {
+        .Error
+    } else if meta == "completed" || meta == "done" {
+        .Done
+    } else if meta == "in_progress" || meta == "running" {
+        .Running
+    } else {
+        .Pending
+    }
+}
+
+priv fn is_change_tool(kind: str) -> bool {
+    kind == "edit" || kind == "write" || kind == "delete" || kind == "move"
+}
+
+priv fn status_color(s: island.State, assets: island.Assets, status: island.view.TraceStatus) -> ui.Color {
+    match status {
+        .Running => accent(s, assets)
+        .Done => island.rgb(island.core.Rgb { r: 74, g: 210, b: 128 })
+        .Error => island.rgb(island.core.Rgb { r: 235, g: 92, b: 92 })
+        .Pending => island.rgb(island.core.Rgb { r: 245, g: 178, b: 66 })
+        .Idle => island.gray(0x88)
+    }
+}
+
+/// Renders the fixed 14pt icon/status marker column shared by every Trace line.
+priv fn trace_marker(
+    s: island.State,
+    assets: island.Assets,
+    mut v: ui.View<island.Msg>,
+    status: island.view.TraceStatus,
+    icon: island.Icon,
+) {
+    v.row("marker", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, align: .Center, justify: .Center }) { mut v =>
+        match status {
+            .Running => {
+                let ring = v.style(ui.Style { bg: .Some(island.gray(0x20)), corners: .Circle })
+                let dot = v.style(ui.Style { bg: .Some(accent(s, assets)), corners: .Circle })
+                v.row("ring", ui.Box { w: .Fixed { pt: 11.0 }, h: .Fixed { pt: 11.0 }, align: .Center, justify: .Center, style: ring }) { mut v =>
+                    v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot })
+                }
+            }
+            .Error => {
+                let tint = v.style(ui.Style { bg: .Some(island.rgb(island.core.Rgb { r: 62, g: 22, b: 22 })), corners: .Circle })
+                v.row("err", ui.Box { w: .Fixed { pt: 13.0 }, h: .Fixed { pt: 13.0 }, align: .Center, justify: .Center, style: tint }) { mut v =>
+                    glyph(mut v, assets, "i", .Warning, 11.0, 0.95)
+                }
+            }
+            .Pending => {
+                let ring = v.style(ui.Style {
+                    border: .Some(island.gray(0x52))
+                    border_w: 1.5
+                    corners: .Circle
+                })
+                v.rect("hole", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: ring })
+            }
+            .Done => glyph(mut v, assets, "i", icon, 11.5, 0.72)
+            .Idle => glyph(mut v, assets, "i", icon, 11.5, 0.56)
+        }
+    }
+}
+
+/// Renders an indented Trace body with a consistent vertical rail along the left edge.
+priv fn trace_rail_body(mut v: ui.View<island.Msg>, key: str, rail_color: ui.Color, body: (mut ui.View<island.Msg>) -> ()) {
+    let rail = v.style(ui.Style { bg: .Some(rail_color), radius: 1.0 })
+    v.row(key, ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets { left: 6.0, top: 2.0, right: 0.0, bottom: 2.0 } }) { mut v =>
+        v.rect("rail", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fill, style: rail })
+        v.col("body", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 1.0 } }) { mut v =>
+            body(mut v)
+        }
+    }
+}
+
+/// Renders a monospace detail/output block (used by Terminal, Tool, and Stack Trace).
+priv fn trace_code_box(
+    assets: island.Assets,
+    mut v: ui.View<island.Msg>,
+    key: str,
+    header: str,
+    text: str,
+    is_error: bool,
+) {
+    let bg = if is_error {
+        island.rgb(island.core.Rgb { r: 30, g: 14, b: 14 })
+    } else {
+        island.rgb(island.core.Rgb { r: 8, g: 9, b: 12 })
+    }
+    let bd = if is_error {
+        island.rgb(island.core.Rgb { r: 120, g: 48, b: 48 })
+    } else {
+        island.gray(0x26)
+    }
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(bg)
+        border: .Some(bd)
+        border_w: 1.0
+        radius: 8.0
+        pad: ui.Insets { left: 8.0, top: 5.0, right: 6.0, bottom: 6.0 }
+    })
+    v.col(key, ui.Box { w: .Fill, gap: 4.0, style: st }) { mut v =>
+        let hovered = v.hover_within(v.scope_id())
+        v.row("head", ui.Box { h: .Fixed { pt: 16.0 }, align: .Center }) { mut v =>
+            let h_col: u8 = if is_error { 0xe0 } else { island.SECONDARY }
+            let h_st = type_style(mut v, 9.5, ui.FACE_TABULAR_MONO, h_col)
+            v.text("lbl", header, h_st)
+            v.space()
+            let cp = island.view.Button { side: 16.0, glyph: 10.0, ink: island.ICON_DIM }
+            hover_icon_button(mut v, assets, "copy", "Copy output", .Copy, cp, hovered, .AgentCopyCode(text.clone()))
+        }
+        let body_col = if is_error {
+            island.rgb(island.core.Rgb { r: 246, g: 168, b: 168 })
+        } else {
+            island.gray(0xd8)
+        }
+        let c_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MONO), color: .Some(body_col) })
+        v.text("out", text, c_st)
+    }
+    v.on_input { move _ => .Pass }
+}
+
+/// Renders one Reasoning step (`Thinking…` with live elapsed seconds, or `Thought for Ns`).
+priv fn reasoning_trace(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, index: u64, msg: island.core.ChatMessage, live: bool) {
+    let expanded = s.agent_open_thoughts.contains(index)
+    let elapsed_s: u64 = if live && s.agent_thought_start_ns > 0 && s.now.mono_ns > s.agent_thought_start_ns {
+        (s.now.mono_ns - s.agent_thought_start_ns) / 1000000000
+    } else {
+        msg.duration_s
+    }
+    let title: str = if live {
+        if elapsed_s > 0 { "Thinking… ${elapsed_s}s" } else { "Thinking…" }
+    } else if elapsed_s > 0 {
+        "Thought for ${elapsed_s}s"
+    } else {
+        "Thought"
+    }
+    let st: island.view.TraceStatus = if live { .Running } else { .Idle }
+    let hdr_bg = v.style(ui.Style {
+        hover_bg: .Some(island.gray(0x16))
+        radius: 7.0
+        pad: ui.Insets.xy(4.0, 3.0)
+    })
+    v.col("msg-${index}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: hdr_bg }) { mut v =>
+            trace_marker(s, assets, mut v, st, .Agent)
+            let t_st = type_style(mut v, 11.5, ui.FACE_MEDIUM, if live { island.BRIGHT } else { island.SECONDARY })
+            v.text("title", title, t_st)
+            v.space()
+            let caret: island.Icon = if expanded { .CaretDown } else { .CaretRight }
+            glyph(mut v, assets, "caret", caret, 10.0, 0.48)
+        }
+        v.on_click(.AgentToggleThought(index))
+        v.describe_click_label("Toggle reasoning")
+        if expanded && !msg.text.trim().is_empty() {
+            trace_rail_body(mut v, "content", island.gray(0x28)) { mut v =>
+                let body = type_style(mut v, 11.0, ui.FACE_REGULAR, 0xaa)
+                v.text("text", msg.text.trim(), body)
+            }
+        }
+    }
+}
+
+/// Renders one Tool, Terminal, or Stack Trace step using the unified Trace rail layout.
+priv fn tool_trace(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, index: u64, msg: island.core.ChatMessage) {
+    let key = "tool-${index}"
+    let st = tool_status(msg.meta)
+    let is_exec = msg.kind == "execute"
+    let is_err = st is .Error
+    let has_body = !msg.detail.is_empty() || !msg.files.is_empty()
+    let expanded = has_body && panel_is_open(s, key)
+    let title: str = if is_err && !msg.text.starts_with("Failed") {
+        "Failed: ${island.core.ellipsize(msg.text, 40)}"
+    } else if is_exec && !msg.text.starts_with("$") {
+        "$ ${island.core.ellipsize(msg.text, 42)}"
+    } else {
+        island.core.ellipsize(msg.text, 44)
+    }
+    let row_st = v.style(ui.Style {
+        bg: if is_err { .Some(island.rgb(island.core.Rgb { r: 34, g: 16, b: 16 })) } else { .None }
+        hover_bg: .Some(if is_err { island.rgb(island.core.Rgb { r: 46, g: 20, b: 20 }) } else { island.gray(0x16) })
+        radius: 7.0
+        pad: ui.Insets.xy(4.0, 3.0)
+    })
+    let title_col = if is_err {
+        island.rgb(island.core.Rgb { r: 245, g: 148, b: 148 })
+    } else if st is .Running {
+        island.gray(island.BRIGHT)
+    } else {
+        island.gray(0xc8)
+    }
+    let t_face = if is_exec { ui.FACE_MONO } else { ui.FACE_MEDIUM }
+    let t_size: f32 = if is_exec { 10.5 } else { 11.5 }
+    v.col("msg-${index}", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: row_st }) { mut v =>
+            trace_marker(s, assets, mut v, st, tool_icon(msg.kind))
+            let t_st = v.style(ui.Style { font: ui.Font.sized(t_size, t_face), color: .Some(title_col) })
+            v.text("title", title, t_st)
+            v.space()
+            if !msg.meta.is_empty() {
+                let badge_col = status_color(s, assets, st)
+                let dot_st = v.style(ui.Style { bg: .Some(badge_col), corners: .Circle })
+                v.rect("sdot", ui.Box { w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 5.0 }, style: dot_st })
+                let m_label: str = if msg.meta == "in_progress" {
+                    "running"
+                } else if msg.meta == "completed" {
+                    "done"
+                } else {
+                    msg.meta.clone()
+                }
+                let m_st = type_style(mut v, 10.0, ui.FACE_TABULAR_MONO, island.SECONDARY)
+                v.text("meta", m_label, m_st)
+            }
+            if has_body {
+                let caret: island.Icon = if expanded { .CaretDown } else { .CaretRight }
+                glyph(mut v, assets, "caret", caret, 10.0, 0.48)
+            }
+        }
+        if has_body {
+            v.on_click(.AgentTogglePanel(key.clone()))
+            v.describe_click_label("Toggle tool details")
+        }
+        if expanded {
+            let rail_col = if is_err {
+                island.rgb(island.core.Rgb { r: 150, g: 58, b: 58 })
+            } else {
+                island.gray(0x28)
+            }
+            trace_rail_body(mut v, "body", rail_col) { mut v =>
+                if !msg.files.is_empty() {
+                    v.row("files", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                        glyph(mut v, assets, "ficon", .File, 10.0, 0.52)
+                        let fs = type_style(mut v, 10.0, ui.FACE_MONO, island.SECONDARY)
+                        v.text("fp", island.core.ellipsize(msg.files[0], 46), fs)
+                    }
+                }
+                if !msg.detail.is_empty() {
+                    let hdr_label: str = if is_err {
+                        "error"
+                    } else if is_exec {
+                        "terminal"
+                    } else {
+                        "output"
+                    }
+                    trace_code_box(assets, mut v, "detail", hdr_label, msg.detail, is_err)
+                }
+            }
+        }
+    }
+}
+
+/// Collects unique file paths modified across the given message index range.
+priv fn changed_files_in_range(s: island.State, start: u64, end: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in start..end {
+        let m = s.agent_current.messages[i].clone()
+        if m.role == .Tool && is_change_tool(m.kind) {
+            for j in 0..m.files.len() {
+                let p = m.files[j].trim()
+                if p.is_empty() { continue }
+                let seen = false
+                for k in 0..out.len() {
+                    if out[k] == p { seen = true; break }
+                }
+                if !seen { out.push(p.clone()) }
+            }
+        }
+    }
+    out
+}
+
+/// Renders a compact collapsible File Tree trace line for changed files in a turn.
+priv fn files_changed_trace(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, key: str, files: [str]) {
+    if files.is_empty() { return }
+    let expanded = panel_is_open(s, key)
+    let count = files.len()
+    let label: str = if count == 1 { "Changed 1 file" } else { "Changed ${count} files" }
+    let row_st = v.style(ui.Style {
+        hover_bg: .Some(island.gray(0x16))
+        radius: 7.0
+        pad: ui.Insets.xy(4.0, 3.0)
+    })
+    v.col(key, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: row_st }) { mut v =>
+            trace_marker(s, assets, mut v, .Done, .Folder)
+            let t_st = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.SECONDARY)
+            v.text("title", label, t_st)
+            v.space()
+            let caret: island.Icon = if expanded { .CaretDown } else { .CaretRight }
+            glyph(mut v, assets, "caret", caret, 10.0, 0.48)
+        }
+        v.on_click(.AgentTogglePanel(key.clone()))
+        v.describe_click_label("Toggle changed files")
+        if expanded {
+            trace_rail_body(mut v, "tree", island.gray(0x28)) { mut v =>
+                for i in 0..files.len() {
+                    let path = files[i].clone()
+                    let row_f = v.style(ui.Style {
+                        hover_bg: .Some(island.gray(0x18))
+                        radius: 5.0
+                        pad: ui.Insets.xy(4.0, 2.0)
+                    })
+                    v.row("f-${i}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: row_f }) { mut v =>
+                        glyph(mut v, assets, "icon", .File, 10.5, 0.56)
+                        let f_st = type_style(mut v, 10.5, ui.FACE_MONO, 0xc8)
+                        v.text("p", island.core.ellipsize(path, 48), f_st)
+                    }
+                    v.on_click(.AgentOpenAuth(path))
+                }
+            }
+        }
+    }
+}
+
+/// Renders a Chain of Thought group summarizing consecutive Thought + Tool steps.
+priv fn chain_of_thought_group(
+    s: island.State,
+    assets: island.Assets,
+    mut v: ui.View<island.Msg>,
+    indices: [u64],
+    turn_running: bool,
+) {
+    if indices.is_empty() { return }
+    if indices.len() == 1 {
+        let idx = indices[0]
+        let m = s.agent_current.messages[idx].clone()
+        if m.role == .Thought {
+            reasoning_trace(s, assets, mut v, idx, m, turn_running && idx == s.agent_current.messages.len() - 1)
+        } else {
+            tool_trace(s, assets, mut v, idx, m)
+        }
+        return
+    }
+    let key = "cot-${indices[0]}"
+    let has_running = false
+    let has_error = false
+    let tools: u64 = 0
+    for i in 0..indices.len() {
+        let m = s.agent_current.messages[indices[i]].clone()
+        if m.role == .Tool {
+            tools += 1
+            let st = tool_status(m.meta)
+            if st is .Running { has_running = true }
+            if st is .Error { has_error = true }
+        }
+    }
+    // Keep the group expanded while actively running, or whenever toggled open by the user.
+    let expanded = (turn_running && has_running) || panel_is_open(s, key)
+    let group_status: island.view.TraceStatus = if has_error {
+        .Error
+    } else if turn_running && has_running {
+        .Running
+    } else {
+        .Done
+    }
+    let step_word: str = if indices.len() == 1 { "step" } else { "steps" }
+    let summary: str = if turn_running && has_running {
+        "Working through ${indices.len()} ${step_word}…"
+    } else if tools > 0 {
+        let tw: str = if tools == 1 { "tool" } else { "tools" }
+        "${indices.len()} ${step_word} · ${tools} ${tw}"
+    } else {
+        "${indices.len()} ${step_word}"
+    }
+    let hdr_st = v.style(ui.Style {
+        hover_bg: .Some(island.gray(0x16))
+        radius: 7.0
+        pad: ui.Insets.xy(4.0, 3.0)
+    })
+    let title_col = if has_error {
+        island.rgb(island.core.Rgb { r: 245, g: 148, b: 148 })
+    } else if turn_running && has_running {
+        island.gray(island.BRIGHT)
+    } else {
+        island.gray(island.SECONDARY)
+    }
+    v.col(key, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: hdr_st }) { mut v =>
+            trace_marker(s, assets, mut v, group_status, .Agent)
+            let t_st = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(title_col) })
+            v.text("title", summary, t_st)
+            v.space()
+            let caret: island.Icon = if expanded { .CaretDown } else { .CaretRight }
+            glyph(mut v, assets, "caret", caret, 10.0, 0.5)
+        }
+        v.on_click(.AgentTogglePanel(key.clone()))
+        v.describe_click_label("Toggle chain of thought")
+        if expanded {
+            trace_rail_body(mut v, "steps", island.gray(0x28)) { mut v =>
+                for i in 0..indices.len() {
+                    let idx = indices[i]
+                    let m = s.agent_current.messages[idx].clone()
+                    if m.role == .Thought {
+                        let is_last = turn_running && idx == s.agent_current.messages.len() - 1
+                        reasoning_trace(s, assets, mut v, idx, m, is_last)
+                    } else {
+                        tool_trace(s, assets, mut v, idx, m)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Renders the Plan / Queue trace card when the ACP agent emits `plan` updates.
+priv fn plan_trace(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let entries = s.agent_current.plan
+    if entries.is_empty() { return }
+    let done: u64 = 0
+    let running = false
+    for i in 0..entries.len() {
+        if entries[i].status == "completed" { done += 1 }
+        if entries[i].status == "in_progress" { running = true }
+    }
+    let total = entries.len()
+    let ratio: f32 = if total > 0 { done.to_f32() / total.to_f32() } else { 0.0 }
+    let card = v.style(ui.Style {
+        bg: .Some(island.gray(0x11))
+        border: .Some(island.gray(0x26))
+        border_w: 1.0
+        radius: 10.0
+        pad: ui.Insets.xy(8.0, 6.0)
+    })
+    let hdr_status: island.view.TraceStatus = if done == total {
+        .Done
+    } else if running {
+        .Running
+    } else {
+        .Idle
+    }
+    v.col("plan", ui.Box { w: .Fill, gap: 4.0, style: card }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            trace_marker(s, assets, mut v, hdr_status, .ListChecks)
+            let t_st = type_style(mut v, 11.5, ui.FACE_SEMIBOLD, island.BRIGHT)
+            v.text("title", "Plan", t_st)
+            let count_st = type_style(mut v, 10.5, ui.FACE_TABULAR_MONO, island.SECONDARY)
+            v.text("count", "${done} of ${total} done", count_st)
+            v.space()
+            let bar_col = if done == total {
+                island.rgb(island.core.Rgb { r: 74, g: 210, b: 128 })
+            } else {
+                accent(s, assets)
+            }
+            progress(mut v, "bar", ratio, 56.0, bar_col)
+            let caret: island.Icon = if s.agent_plan_open { .CaretDown } else { .CaretRight }
+            glyph(mut v, assets, "caret", caret, 10.0, 0.5)
+        }
+        v.on_click(.AgentTogglePlan)
+        v.describe_click_label("Toggle plan")
+        if s.agent_plan_open {
+            trace_rail_body(mut v, "items", island.gray(0x2c)) { mut v =>
+                for i in 0..entries.len() {
+                    let e = entries[i].clone()
+                    let e_st: island.view.TraceStatus = if e.status == "completed" {
+                        .Done
+                    } else if e.status == "in_progress" {
+                        .Running
+                    } else {
+                        .Pending
+                    }
+                    let txt_col: u8 = if e.status == "completed" {
+                        island.SECONDARY
+                    } else if e.status == "in_progress" {
+                        island.BRIGHT
+                    } else {
+                        0xb0
+                    }
+                    v.row("p-${i}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        trace_marker(s, assets, mut v, e_st, .Check)
+                        let s_txt = type_style(mut v, 11.0, ui.FACE_REGULAR, txt_col)
+                        v.text("c", island.core.ellipsize(e.content, 52), s_txt)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Renders collapsible Sources trace pills for links referenced in an assistant reply.
+priv fn sources_trace(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, index: u64, sources: [island.view.MdSource]) {
+    if sources.is_empty() { return }
+    let key = "sources-${index}"
+    let expanded = panel_is_open(s, key)
+    let count = sources.len()
+    let label: str = if count == 1 { "Used 1 source" } else { "Used ${count} sources" }
+    let row_st = v.style(ui.Style {
+        hover_bg: .Some(island.gray(0x16))
+        radius: 7.0
+        pad: ui.Insets.xy(4.0, 2.0)
+    })
+    v.col(key, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: row_st }) { mut v =>
+            trace_marker(s, assets, mut v, .Idle, .Globe)
+            let t_st = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.SECONDARY)
+            v.text("title", label, t_st)
+            v.space()
+            let caret: island.Icon = if expanded { .CaretDown } else { .CaretRight }
+            glyph(mut v, assets, "caret", caret, 10.0, 0.48)
+        }
+        v.on_click(.AgentTogglePanel(key.clone()))
+        v.describe_click_label("Toggle sources")
+        if expanded {
+            trace_rail_body(mut v, "links", island.gray(0x28)) { mut v =>
+                for i in 0..sources.len() {
+                    let src = sources[i].clone()
+                    let host = island.core.url_host(src.url)
+                    let pill = v.style(ui.Style {
+                        bg: .Some(island.gray(0x16))
+                        hover_bg: .Some(island.gray(0x22))
+                        border: .Some(island.gray(0x2a))
+                        border_w: 1.0
+                        corners: .Capsule
+                        pad: ui.Insets.xy(8.0, 3.0)
+                    })
+                    v.row("s-${i}", ui.Box { w: .Hug, gap: 5.0, align: .Center, style: pill }) { mut v =>
+                        glyph(mut v, assets, "g", .Globe, 10.0, 0.65)
+                        let hs = type_style(mut v, 10.5, ui.FACE_MEDIUM, 0xd8)
+                        v.text("h", island.core.ellipsize(host, 28), hs)
+                    }
+                    v.on_click(.AgentOpenAuth(src.url))
+                }
+            }
+        }
+    }
+}
+
+/// Renders the compact Context window usage pill in the toolbar (hidden when size == 0).
+priv fn context_pill(s: island.State, mut v: ui.View<island.Msg>) {
+    if s.agent_ctx_size == 0 { return }
+    let pct: u64 = std.num.min(s.agent_ctx_used * 100 / s.agent_ctx_size, 100)
+    let dot_col = if pct >= 90 {
+        island.rgb(island.core.Rgb { r: 235, g: 92, b: 92 })
+    } else if pct >= 70 {
+        island.rgb(island.core.Rgb { r: 245, g: 178, b: 66 })
+    } else {
+        island.rgb(island.core.Rgb { r: 120, g: 196, b: 148 })
+    }
+    let st = v.style(ui.Style {
+        bg: .Some(if s.agent_ctx_open { island.gray(0x28) } else { island.gray(0x14) })
+        hover_bg: .Some(island.gray(0x24))
+        border: .Some(island.gray(0x2a))
+        border_w: 1.0
+        corners: .Capsule
+        pad: ui.Insets.xy(8.0, 4.0)
+    })
+    let dot_st = v.style(ui.Style { bg: .Some(dot_col), corners: .Circle })
+    v.row("ctx-pill", ui.Box { w: .Hug, gap: 4.0, align: .Center, style: st }) { mut v =>
+        v.rect("d", ui.Box { w: .Fixed { pt: 5.0 }, h: .Fixed { pt: 5.0 }, style: dot_st })
+        let l = type_style(mut v, 10.5, ui.FACE_TABULAR_MONO, island.BRIGHT)
+        v.text("pct", "${pct}%", l)
+    }
+    v.on_click(.AgentToggleContext)
+    v.describe_click_label("Context window usage")
+}
+
+/// Renders the expandable Context window meter strip beneath the toolbar.
+priv fn context_strip(s: island.State, mut v: ui.View<island.Msg>) {
+    if !s.agent_ctx_open || s.agent_ctx_size == 0 { return }
+    let ratio: f32 = std.f32.min(s.agent_ctx_used.to_f32() / s.agent_ctx_size.to_f32(), 1.0)
+    let pct: u64 = std.num.min(s.agent_ctx_used * 100 / s.agent_ctx_size, 100)
+    let bar_col = if pct >= 90 {
+        island.rgb(island.core.Rgb { r: 235, g: 92, b: 92 })
+    } else if pct >= 70 {
+        island.rgb(island.core.Rgb { r: 245, g: 178, b: 66 })
+    } else {
+        island.rgb(island.core.Rgb { r: 120, g: 196, b: 148 })
+    }
+    let strip = v.style(ui.Style {
+        bg: .Some(island.gray(0x11))
+        border: .Some(island.gray(0x24))
+        border_w: 1.0
+        radius: 10.0
+        pad: ui.Insets.xy(10.0, 6.0)
+    })
+    v.row("ctx-strip", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: strip }) { mut v =>
+        let lbl = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.SECONDARY)
+        v.text("lbl", "Context", lbl)
+        let num = type_style(mut v, 11.0, ui.FACE_TABULAR_MONO, island.BRIGHT)
+        v.text("val", "${island.core.format_tokens(s.agent_ctx_used)} / ${island.core.format_tokens(s.agent_ctx_size)}", num)
+        v.space()
+        progress(mut v, "meter", ratio, 110.0, bar_col)
+    }
+}
+
+/// Renders one-click starter Suggestion chips on the empty Agent screen.
+priv fn suggestion_chips(mut v: ui.View<island.Msg>) {
+    let prompts: [str; 3] = [
+        "Explain a concept"
+        "Draft a quick reply"
+        "Debug a shell command"
+    ]
+    v.col("suggestions", ui.Box { w: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        for i in 0..prompts.len() {
+            let p = prompts[i].clone()
+            let st = v.style(ui.Style {
+                bg: .Some(island.gray(0x14))
+                hover_bg: .Some(island.gray(0x22))
+                pressed_bg: .Some(island.gray(island.PRESSED))
+                border: .Some(island.gray(0x2a))
+                border_w: 1.0
+                corners: .Capsule
+                pad: ui.Insets.xy(12.0, 5.0)
+            })
+            v.row("sug-${i}", ui.Box { w: .Hug, align: .Center, style: st }) { mut v =>
+                let t = type_style(mut v, 11.5, ui.FACE_MEDIUM, 0xd8)
+                v.text("label", p.clone(), t)
+            }
+            v.on_click(.AgentSendPrompt(p))
+        }
+    }
+}
+
+/// Confirmation card for `session/request_permission`, matching shadcn AI Elements Confirmation.
+priv fn confirmation_card(assets: island.Assets, mut v: ui.View<island.Msg>, perm: island.PendingPermission) {
+    let box_st = v.style(ui.Style {
+        bg: .Some(island.rgb(island.core.Rgb { r: 34, g: 26, b: 14 }))
+        border: .Some(island.rgb(island.core.Rgb { r: 176, g: 124, b: 42 }))
+        border_w: 1.0
+        radius: 12.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    v.col("permission", ui.Box { w: .Fill, gap: 6.0, style: box_st }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            glyph(mut v, assets, "icon", .Warning, 13.0, 0.95)
+            let title = type_style(mut v, 12.0, ui.FACE_SEMIBOLD, island.BRIGHT)
+            v.text("title", "Approval required", title)
+            v.space()
+            if !perm.kind.is_empty() {
+                let b_st = v.style(ui.Style {
+                    bg: .Some(island.rgb(island.core.Rgb { r: 58, g: 42, b: 18 }))
+                    corners: .Capsule
+                    pad: ui.Insets.xy(7.0, 2.0)
+                })
+                v.row("kind", ui.Box { w: .Hug, style: b_st }) { mut v =>
+                    let kt = type_style(mut v, 10.0, ui.FACE_TABULAR_MONO, 0xe8)
+                    v.text("k", perm.kind, kt)
+                }
+            }
+        }
+        let body = type_style(mut v, 11.5, ui.FACE_REGULAR, 0xe4)
+        v.text("detail", island.core.ellipsize(perm.title, 72), body)
+        v.row("options", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            for i in 0..perm.options.len() {
+                let opt = perm.options[i].clone()
+                let is_allow = opt.kind.starts_with("allow")
+                let kind: ui.kit.ButtonKind = if is_allow { .Primary } else { .Secondary }
+                button(
+                    mut v,
+                    "opt-${i}",
+                    opt.name,
+                    kind,
+                    .AgentPermission { request_id: perm.request_id.clone(), option_id: opt.option_id },
+                )
+            }
+            if perm.options.is_empty() {
+                button(
+                    mut v,
+                    "cancel",
+                    "Cancel",
+                    .Secondary,
+                    .AgentPermission { request_id: perm.request_id.clone(), option_id: "" },
+                )
+            }
+        }
+    }
+}

@@ -7,8 +7,8 @@ priv const FRAME_MS: i64 = 33
 priv const EVENT_BYTES: u64 = 262144
 /// How often the login item and the updater are read again while the settings window shows.
 priv const LOOK_NS: u64 = 1000000000
-priv const WEBSITE: str = "https://github.com/Fankrits/blood-island"
-priv const RELEASES: str = "https://github.com/Fankrits/blood-island/releases"
+priv const WEBSITE: str = "https://github.com/Fankrits/SONA"
+priv const RELEASES: str = "https://github.com/Fankrits/SONA/releases"
 
 /// The app's two windows.
 @derive(Copy, Eq, Show)
@@ -54,7 +54,7 @@ priv fn window_spec(s: island.State, screen: Option<island.core.Screen>) -> ui.a
         .None => .None
     }
     ui.app.WindowSpec {
-        kind: .OverlayHud { size: ui.app.Size { w: size.w, h: size.h }, origin }
+        kind: .OverlayHud { size: ui.Size { w: size.w, h: size.h }, origin }
     }
 }
 
@@ -63,8 +63,8 @@ priv fn settings_spec(s: island.State) -> ui.app.WindowSpec {
     let toolbar: ui.app.Toolbar = if s.mac { .Unified { sidebar_w: island.view.SIDEBAR_W } } else { .None }
     ui.app.WindowSpec {
         kind: .Standard {
-            initial_size: ui.app.Size { w: 720.0, h: 520.0 }
-            min: .Some(ui.app.Size { w: 640.0, h: 460.0 })
+            initial_size: ui.Size { w: 720.0, h: 520.0 }
+            min: .Some(ui.Size { w: 640.0, h: 460.0 })
             toolbar
             close: .Ask
         }
@@ -210,6 +210,8 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             }
         }
     }
+    // Detect installed ACP agent CLIs so the model picker only shows available providers.
+    state.agent_available = island.detect_available_presets(state.settings.agent_command, state.settings.agent_args)
     // A pipe that gets a byte for each event the system side has waiting, or -1.
     let wake = island.Desktop.start(std.bytes.of_str(drops).view_of())
     let buffer: Vec<u8> = []
@@ -231,10 +233,10 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
     while !quit && runner.next(
         mut state,
         { s, mut sh =>
-            sh.window_with(island.Win.Island, "Blood Island", island.window_spec(s, screen))
+            sh.window_with(island.Win.Island, "SONA", island.window_spec(s, screen))
             sh.on_close(.Quit)
             if s.settings_open {
-                sh.window_with(island.Win.Settings, "Blood Island Settings", island.settings_spec(s))
+                sh.window_with(island.Win.Settings, "SONA Settings", island.settings_spec(s))
                 sh.on_close(.CloseSettings)
             }
             sh.every("tick", std.time.millis(TICK_MS), .Tick)
@@ -245,7 +247,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             if s.focus_search && s.is_searching() { sh.at("focus-search", s.now.mono_ns, .Tick) }
             if s.focus_agent && s.is_agent_open() { sh.at("focus-agent", s.now.mono_ns, .Tick) }
             if s.opens_ns is .Some(at) { sh.at("open", at, .Tick) }
-            if s.agent_busy || (s.is_agent_open() && !s.agent_ready && s.agent_error.is_empty()) { sh.every("agent-stream", std.time.millis(FRAME_MS), .Tick) }
+            if s.agent_busy || (s.is_agent_open() && (!s.agent_ready || s.agent_models.is_empty()) && s.agent_error.is_empty()) { sh.every("agent-stream", std.time.millis(FRAME_MS), .Tick) }
             if s.media.playback == .Playing && s.settings.music && s.settings.equalizer {
                 sh.every("equalizer", std.time.millis(FRAME_MS), .Frame)
             }
@@ -289,22 +291,28 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         for acp_cmd in outbox {
             match acp_cmd.clone() {
                 .NewSession => {
-                    if !acp.is_running() {
-                        if acp.ensure_started(acp_preset, acp_command, acp_args, cwd).is_err() {
+                    let was_same = acp.matches(acp_preset, acp_command, acp_args, cwd)
+                    match acp.ensure_started(acp_preset, acp_command, acp_args, cwd) {
+                        .Err(err) => {
                             state.agent_busy = false
-                            state.agent_error = "Could not start ${island.preset_name(acp_preset)}"
+                            state.agent_error = err
                             redraw = true
                         }
-                    } else if acp.ready {
-                        acp.request_new_session(cwd)
+                        .Ok(()) => {
+                            if was_same && acp.ready {
+                                acp.request_new_session(cwd)
+                            }
+                        }
                     }
                 }
                 .Prompt(text) => {
                     let was_running = acp.is_running() && !acp.session_id.is_empty()
-                    let wire_text = if was_running {
-                        text
-                    } else {
+                    let inject_memory = !was_running || state.agent_needs_memory
+                    state.agent_needs_memory = false
+                    let wire_text = if inject_memory {
                         island.build_memory_prompt(state.agent_current, text)
+                    } else {
+                        text
                     }
                     let started = acp.ensure_started(acp_preset, acp_command, acp_args, cwd)
                     match started {
@@ -329,7 +337,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             }
         }
         for ev in acp.poll() {
-            let need_session = ev is .Initialized { .. }
+            let need_session = ev is .Initialized { .. } && state.settings.agent_preset != .Claude && state.settings.agent_preset != .Codex
             let got_session = ev is .SessionReady { .. }
             island.apply_acp_event(mut state, ev.clone())
             if need_session { acp.request_new_session(cwd) }
@@ -440,7 +448,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         if path is .Some(p) && state.now.mono_ns >= retry_ns {
             if state.settings != saved {
                 if (try island.save_settings(p, state.settings)).is_err() {
-                    std.sys.Stdio.eprintln("blood-island: could not save the settings")
+                    std.sys.Stdio.eprintln("sona: could not save the settings")
                     retry_ns = state.now.mono_ns + LOOK_NS
                 } else {
                     saved = state.settings.clone()
@@ -449,7 +457,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             let shelved: Vec<str> = if state.settings.keep_shelf { state.shelf.files.clone() } else { [] }
             if shelved != kept {
                 if (try island.save_shelf(island.shelf_path(p), island.core.Shelf { files: shelved.clone() })).is_err() {
-                    std.sys.Stdio.eprintln("blood-island: could not save the shelf")
+                    std.sys.Stdio.eprintln("sona: could not save the shelf")
                     retry_ns = state.now.mono_ns + LOOK_NS
                 } else {
                     kept = shelved
@@ -457,7 +465,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             }
             if state.settings.agent_keep_history && state.agent_history != kept_agent {
                 if (try island.save_agent_history(island.agent_history_path(p), state.agent_history)).is_err() {
-                    std.sys.Stdio.eprintln("blood-island: could not save agent history")
+                    std.sys.Stdio.eprintln("sona: could not save agent history")
                     retry_ns = state.now.mono_ns + LOOK_NS
                 } else {
                     kept_agent = state.agent_history.clone()

@@ -32,10 +32,17 @@ pub enum Icon {
     Stop
     Copy
     History
+    Terminal
+    Check
+    CaretRight
+    CaretDown
+    ListChecks
+    Warning
+    Folder
 }
 
-pub const ALL_ICONS: [island.Icon; 28] = [
-    .Music, .Timer, .Gear, .Play, .Pause, .SkipBack, .SkipForward, .Reset, .Power, .Bell, .Note, .Tray, .Broadcast, .Close, .Plus, .Minus, .Trash, .File, .Info, .Window, .Palette, .Search, .Globe, .Agent, .Send, .Stop, .Copy, .History
+pub const ALL_ICONS: [island.Icon; 35] = [
+    .Music, .Timer, .Gear, .Play, .Pause, .SkipBack, .SkipForward, .Reset, .Power, .Bell, .Note, .Tray, .Broadcast, .Close, .Plus, .Minus, .Trash, .File, .Info, .Window, .Palette, .Search, .Globe, .Agent, .Send, .Stop, .Copy, .History, .Terminal, .Check, .CaretRight, .CaretDown, .ListChecks, .Warning, .Folder
 ]
 
 /// The SVG document for `icon`.
@@ -132,5 +139,19 @@ priv fn icon_path(icon: island.Icon) -> str {
         .Copy => r"M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"
         // clock-counter-clockwise-bold
         .History => r"M136,80v43.47l36.12,21.67a12,12,0,0,1-12.24,20.58l-42-25.2A12,12,0,0,1,112,130.2V80a12,12,0,0,1,24,0Zm92,48A100,100,0,0,1,128,228c-25.35,0-50-9.6-68.62-27.29a12,12,0,1,1,16.48-17.45A76,76,0,1,0,67.5,82.58L82,97H56a12,12,0,0,1-12-12V59a12,12,0,0,1,24,0v7.63l2.63-2.59A100,100,0,0,1,228,128Z"
+        // terminal-bold
+        .Terminal => r"m120 137l-72 64a12 12 0 1 1-16-18l61.91-55L32 73a12 12 0 1 1 16-18l72 64a12 12 0 0 1 0 18m96 43h-96a12 12 0 0 0 0 24h96a12 12 0 0 0 0-24"
+        // check-bold
+        .Check => r"M228.49 76.49l-128 128a12 12 0 0 1-17 0l-56-56a12 12 0 1 1 17-17L96 175l119.51-119.52a12 12 0 0 1 17 17Z"
+        // caret-right-bold
+        .CaretRight => r"M184.49 136.49l-80 80a12 12 0 0 1-17-17L159 128L87.51 56.49a12 12 0 0 1 17-17l80 80a12 12 0 0 1-.02 17Z"
+        // caret-down-bold
+        .CaretDown => r"M213.66 101.66l-80 80a12 12 0 0 1-17.32 0l-80-80A12 12 0 0 1 52 80h152a12 12 0 0 1 8.48 20.66Z"
+        // list-checks-bold
+        .ListChecks => r"M224 128a12 12 0 0 1-12 12h-88a12 12 0 0 1 0-24h88a12 12 0 0 1 12 12m0-64h-88a12 12 0 0 0 0 24h88a12 12 0 0 0 0-24m0 128h-88a12 12 0 0 0 0 24h88a12 12 0 0 0 0-24m-100.8-70.63l-32-32a12 12 0 0 0-17 17L99 128l-23.76 23.76a12 12 0 1 0 17 17l32-32a12 12 0 0 0 0-17m0 64l-32-32a12 12 0 0 0-17 17L99 192l-23.76 23.76a12 12 0 1 0 17 17l32-32a12 12 0 0 0 0-17m0-128l-32-32a12 12 0 0 0-17 17L99 64L75.24 87.76a12 12 0 1 0 17 17l32-32a12 12 0 0 0 0-17Z"
+        // warning-circle-fill
+        .Warning => r"M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm-8,56a8,8,0,0,1,16,0v56a8,8,0,0,1-16,0Zm8,104a12,12,0,1,1,12-12A12,12,0,0,1,128,184Z"
+        // folder-fill
+        .Folder => r"M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.89A15.13,15.13,0,0,0,39.38,216h177.51A15.4,15.4,0,0,0,232,200.62V88A16,16,0,0,0,216,72Z"
     }
 }

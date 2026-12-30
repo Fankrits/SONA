@@ -12,35 +12,35 @@
 extern char **environ;
 #endif
 
-int32_t blood_island_start(const uint8_t *drops, uint64_t len) { (void)drops; (void)len; return -1; }
-void blood_island_accept_drops(uint32_t on) { (void)on; }
-void blood_island_set_key_window(uint32_t on) { (void)on; }
-void blood_island_set_search_hotkey(uint32_t kind) { (void)kind; }
-void blood_island_set_agent_hotkey(uint32_t kind) { (void)kind; }
-void blood_island_set_send_hotkey(uint32_t kind) { (void)kind; }
-uint64_t blood_island_read_text_input(uint32_t mode, uint8_t *out, uint64_t cap) { (void)mode; (void)out; (void)cap; return 0; }
-uint64_t blood_island_next_event(uint8_t *out, uint64_t cap) { (void)out; (void)cap; return 0; }
-void blood_island_drag_file(const uint8_t *path, uint64_t len) { (void)path; (void)len; }
-void blood_island_menu(uint32_t flags) { (void)flags; }
-void blood_island_airdrop(const uint8_t *paths, uint64_t len) { (void)paths; (void)len; }
-void blood_island_choose_files(uint32_t zone) { (void)zone; }
-uint64_t blood_island_thumbnail(const uint8_t *path, uint64_t len, uint8_t *out, uint64_t cap) {
+int32_t sona_start(const uint8_t *drops, uint64_t len) { (void)drops; (void)len; return -1; }
+void sona_accept_drops(uint32_t on) { (void)on; }
+void sona_set_key_window(uint32_t on) { (void)on; }
+void sona_set_search_hotkey(uint32_t kind) { (void)kind; }
+void sona_set_agent_hotkey(uint32_t kind) { (void)kind; }
+void sona_set_send_hotkey(uint32_t kind) { (void)kind; }
+uint64_t sona_read_text_input(uint32_t mode, uint8_t *out, uint64_t cap) { (void)mode; (void)out; (void)cap; return 0; }
+uint64_t sona_next_event(uint8_t *out, uint64_t cap) { (void)out; (void)cap; return 0; }
+void sona_drag_file(const uint8_t *path, uint64_t len) { (void)path; (void)len; }
+void sona_menu(uint32_t flags) { (void)flags; }
+void sona_airdrop(const uint8_t *paths, uint64_t len) { (void)paths; (void)len; }
+void sona_choose_files(uint32_t zone) { (void)zone; }
+uint64_t sona_thumbnail(const uint8_t *path, uint64_t len, uint8_t *out, uint64_t cap) {
     (void)path; (void)len; (void)out; (void)cap;
     return 0;
 }
-uint64_t blood_island_airdrop_icon(uint8_t *out, uint64_t cap) {
+uint64_t sona_airdrop_icon(uint8_t *out, uint64_t cap) {
     (void)out; (void)cap;
     return 0;
 }
-void blood_island_chime(void) {}
-int32_t blood_island_login_status(void) { return -1; }
-int32_t blood_island_set_login(uint32_t on) { (void)on; return -1; }
-int32_t blood_island_updater_status(void) { return -1; }
-void blood_island_check_updates(void) {}
-void blood_island_set_auto_updates(uint32_t on) { (void)on; }
+void sona_chime(void) {}
+int32_t sona_login_status(void) { return -1; }
+int32_t sona_set_login(uint32_t on) { (void)on; return -1; }
+int32_t sona_updater_status(void) { return -1; }
+void sona_check_updates(void) {}
+void sona_set_auto_updates(uint32_t on) { (void)on; }
 
 // Only https addresses; anything else is ignored.
-void blood_island_open(const uint8_t *target, uint64_t len) {
+void sona_open(const uint8_t *target, uint64_t len) {
     char url[512];
     if (len < 8 || len >= sizeof url || memcmp(target, "https://", 8) != 0) return;
     memcpy(url, target, len);

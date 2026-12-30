@@ -194,7 +194,7 @@ test "every icon rasterizes to something visible" {
 
 test "settings survive a restart" {
     provide { std.sys.MemFs } {
-        let path = "/home/ada/.config/blood-island/settings.json"
+        let path = "/home/ada/.config/sona/settings.json"
         assert load_settings(path) == island.core.Settings {}
         let written = try save_settings(path, island.core.Settings { shape: .Pill })
         assert written.is_ok()
@@ -212,7 +212,7 @@ test "the settings file follows the desktop's config directory" {
             .MacOs => "/home/ada/Library/Application Support"
             _ => "/home/ada/.config"
         }
-        assert settings_path() == .Some("${folder}/blood-island/settings.json")
+        assert settings_path() == .Some("${folder}/sona/settings.json")
     }
 }
 
@@ -544,4 +544,133 @@ test "accent_controls tints controls when on and keeps grey when off" {
     let .Some(play_off) = quad_at(fb_off, 34.0, 34.0) else { assert false; return }
     let poff = std.simd.f16x4.to_array(play_off.fill)
     assert poff[0u64].to_f32() == poff[2u64].to_f32()
+}
+
+test "agent AI elements track reasoning duration, tool merges, plans, usage, and checkpoints" {
+    let s = open_state(.Agent)
+    let now = Now { mono_ns: 10000000000 }
+    s.now = now
+    update(mut s, .AgentSendPrompt("Build feature"), now)
+    assert s.agent_current.messages.len() == 1 && s.agent_busy
+
+    apply_acp_event(mut s, .ThoughtChunk { text: "Planning steps" })
+    now = Now { mono_ns: 14000000000 }
+    s.now = now
+    apply_acp_event(mut s, .ToolUpdated {
+        id: "t1"
+        title: "Edit file"
+        kind: "edit"
+        status: "in_progress"
+        detail: "app/view/agent.blood"
+        files: ["app/view/agent.blood"]
+    })
+    assert s.agent_current.messages[1].duration_s == 4
+    // Partial update preserves title, kind, detail, and files.
+    apply_acp_event(mut s, .ToolUpdated {
+        id: "t1"
+        title: ""
+        kind: ""
+        status: "completed"
+        detail: ""
+        files: []
+    })
+    assert s.agent_current.messages[2].text == "Edit file"
+    assert s.agent_current.messages[2].kind == "edit"
+    assert s.agent_current.messages[2].meta == "completed"
+    assert s.agent_current.messages[2].detail == "app/view/agent.blood"
+    assert s.agent_current.messages[2].files == ["app/view/agent.blood"]
+
+    apply_acp_event(mut s, .PlanUpdated {
+        entries: [island.core.PlanEntry { content: "Ship Trace UI", status: "completed" }]
+    })
+    apply_acp_event(mut s, .UsageUpdated { used: 16000, size: 128000 })
+    apply_acp_event(mut s, .MessageChunk { message_id: "m1", text: "Done! See https://ui.shadcn.com/docs/ai-elements" })
+    apply_acp_event(mut s, .TurnDone { stop_reason: "end_turn" })
+    assert s.agent_current.plan.len() == 1
+    assert s.agent_ctx_used == 16000 && s.agent_ctx_size == 128000
+
+    // Panel toggles work cleanly.
+    update(mut s, .AgentTogglePanel("tool-2"), now)
+    assert s.agent_open_panels == ["tool-2"]
+    update(mut s, .AgentTogglePanel("tool-2"), now)
+    assert s.agent_open_panels.is_empty()
+
+    // Switching provider mid-thread marks memory for injection on the next prompt.
+    update(mut s, .AgentSwitchProvider(.Claude), now)
+    assert s.agent_needs_memory && s.agent_name.is_empty()
+    let mem = build_memory_prompt(s.agent_current, "Follow up?")
+    assert mem.contains("Build feature") && mem.contains("Follow up?")
+
+    // Checkpoint restore rewinds messages and restores the prompt into the composer.
+    update(mut s, .AgentRestoreCheckpoint(0), now)
+    assert s.agent_current.messages.is_empty()
+    assert s.agent_current.plan.is_empty()
+    assert s.agent_field.value == "Build feature"
+}
+
+test "agent tab renders AI elements: plan, context strip, chain of thought, terminal, stack trace, sources" {
+    let s = open_state(.Agent)
+    s.agent_ctx_used = 32000
+    s.agent_ctx_size = 128000
+    s.agent_ctx_open = true
+    s.agent_current = island.core.Conversation {
+        id: "c-ui"
+        title: "UI"
+        plan: [
+            island.core.PlanEntry { content: "Read code", status: "completed" }
+            island.core.PlanEntry { content: "Patch view", status: "in_progress" }
+        ]
+        messages: [
+            island.core.ChatMessage { role: .User, text: "Check tests" }
+            island.core.ChatMessage { role: .Thought, text: "Need to run suite", duration_s: 3 }
+            island.core.ChatMessage { role: .Tool, text: "blood test", meta: "failed", id: "t1", kind: "execute", detail: "assert failed at line 42" }
+            island.core.ChatMessage { role: .Tool, text: "Edit file", meta: "completed", id: "t2", kind: "edit", detail: "updated", files: ["app/view/agent.blood"] }
+            island.core.ChatMessage { role: .Assistant, text: "Fixed using [Trace](https://ui.shadcn.com/docs/components/base/trace)." }
+        ]
+    }
+    s.agent_open_panels = ["cot-1", "tool-2", "files-1", "sources-4"]
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, 516.0, 480.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let body = ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("agent-tab")
+    assert !(w.rect_of(body.child("toolbar").child("ctx-pill")) is .None)
+    assert !(w.rect_of(body.child("ctx-strip")) is .None)
+    let card = body.child("stage").child("main-layer").child("body-card")
+    assert !(w.rect_of(card.child("plan")) is .None)
+    let msgs = card.child("messages")
+    assert !(w.rect_of(msgs.child("cot-1")) is .None)
+    assert !(w.rect_of(msgs.child("files-1")) is .None)
+    assert !(w.rect_of(msgs.child("msg-4").child("body").child("sources-4")) is .None)
+    assert !(w.rect_of(msgs.child("msg-4").child("actions")) is .None)
+    // Undo checkpoint stays hidden and non-interactive until the user message is hovered.
+    let ckpt_id = msgs.child("msg-0").child("ckpt")
+    assert !(w.rect_of(ckpt_id) is .None)
+    w.input_with(mut s, .Activate { id: ckpt_id }, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
+        island.update(mut s, msg, island.Now {})
+        move cmds
+    }
+    assert s.agent_current.messages.len() == 5
+    let bubble_r = w.rect_of(msgs.child("msg-0").child("bubble")) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    w.input_with(mut s, .Move { x: bubble_r.x + bubble_r.w / 2.0, y: bubble_r.y + bubble_r.h / 2.0 }, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
+        island.update(mut s, msg, island.Now {})
+        move cmds
+    }
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let h = w.hovered()
+    assert h == msgs.child("msg-0")
+    w.input_with(mut s, .Activate { id: ckpt_id }, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
+        island.update(mut s, msg, island.Now {})
+        move cmds
+    }
+    assert s.agent_current.messages.is_empty()
+}
+
+test "what an agent names is opened only when it is a web address" {
+    let now = island.Now { mono_ns: 1 }
+    let s = island.State { now, mac: true }
+    island.update(mut s, .AgentOpenAuth("https://example.com"), now)
+    island.update(mut s, .AgentOpenAuth("/tmp/x.command"), now)
+    assert s.actions[0] == .OpenFile("https://example.com")
+    assert s.actions[1] == .OpenFile("reveal:/tmp/x.command")
 }

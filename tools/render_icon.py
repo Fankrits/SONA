@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Renders the app icon from packaging/icon/blood-island.svg.
+"""Renders the app icon from packaging/icon/sona.svg.
 
-Writes packaging/icon/blood-island.png (1024 px, the source of the macOS icon)
-and app/res/blood-island.ico (Blood embeds it in the Windows program).
+Writes packaging/icon/sona.png (1024 px, the source of the macOS icon)
+and app/res/sona.ico (Blood embeds it in the Windows program).
 Needs rsvg-convert. Run from anywhere:  python3 tools/render_icon.py
 """
 import struct
@@ -10,9 +10,9 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SVG = ROOT / "packaging/icon/blood-island.svg"
-PNG = ROOT / "packaging/icon/blood-island.png"
-ICO = ROOT / "app/res/blood-island.ico"
+SVG = ROOT / "packaging/icon/sona.svg"
+PNG = ROOT / "packaging/icon/sona.png"
+ICO = ROOT / "app/res/sona.ico"
 ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
 
 

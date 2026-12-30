@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Blood Island</string>
+    <string>SONA</string>
     <key>CFBundleIdentifier</key>
-    <string>io.github.fankrits.bloodisland</string>
+    <string>io.github.fankrits.sona</string>
     <key>CFBundleExecutable</key>
-    <string>blood-island</string>
+    <string>sona</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundlePackageType</key>
@@ -25,18 +25,23 @@
     <true/>
     <!-- Asked once, before the first AppleScript request to the music app. -->
     <key>NSAppleEventsUsageDescription</key>
-    <string>Blood Island shows what Music or Spotify is playing and controls it.</string>
+    <string>SONA shows what Music or Spotify is playing and controls it.</string>
     <!-- Asked when the shelf reads a file kept there, for example after a restart. -->
     <key>NSDesktopFolderUsageDescription</key>
-    <string>Blood Island shows and sends the files you put on its shelf.</string>
+    <string>SONA shows and sends the files you put on its shelf.</string>
     <key>NSDocumentsFolderUsageDescription</key>
-    <string>Blood Island shows and sends the files you put on its shelf.</string>
+    <string>SONA shows and sends the files you put on its shelf.</string>
     <key>NSDownloadsFolderUsageDescription</key>
-    <string>Blood Island shows and sends the files you put on its shelf.</string>
+    <string>SONA shows and sends the files you put on its shelf.</string>
     <!-- Updates, by Sparkle: the feed, and the public half of the key that signs them. -->
     <key>SUFeedURL</key>
-    <string>https://github.com/Fankrits/blood-island/releases/download/updates/appcast.xml</string>
+    <string>https://github.com/Fankrits/SONA/releases/download/updates/appcast.xml</string>
     <key>SUPublicEDKey</key>
-    <string></string>
+    <string>3CefnOboWzXg0gx1J6W7TBEYJUb13fz/x3hSaJKat1o=</string>
+    <!-- The feed must be signed too, and a download is checked before it is unpacked. -->
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
 </dict>
 </plist>

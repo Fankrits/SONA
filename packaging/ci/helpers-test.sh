@@ -38,7 +38,7 @@ start() { # FILE NAME
     rm -f "$work/in" "$work/out" "$FAKE_LOG"
     mkfifo "$work/in"
     PATH="$work/bin:$PATH" HOME="$work/home" XDG_CACHE_HOME="$work/home" \
-        BLOOD_ISLAND_CONTENTS="$work/none" bash -c "$script" <"$work/in" >"$work/out" &
+        SONA_CONTENTS="$work/none" bash -c "$script" <"$work/in" >"$work/out" &
     pid=$!
     exec 3>"$work/in"
 }

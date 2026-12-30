@@ -25,7 +25,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 cp "$packages"/*-macos-arm64.dmg "$work/"
-releases=https://github.com/Fankrits/blood-island/releases
+releases=https://github.com/Fankrits/SONA/releases
 # The key goes in on standard input, so it is never in a file or on the command line.
 printf '%s' "$SPARKLE_ED_PRIVATE_KEY" |
     "$sparkle/bin/generate_appcast" --ed-key-file - \
