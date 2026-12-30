@@ -192,7 +192,13 @@ tools/render_icon.py   writes the app icon files from packaging/icon
 .claude/skills/blood   official Blood agent skill (MIT), copied from the 0.0.25 toolchain
 ```
 
-Third-party licences are in [THIRD_PARTY.md](THIRD_PARTY.md).
+## License
+
+SONA is Copyright (C) 2026 Fankrits, and free software under the
+[GNU General Public License, version 3](LICENSE) or later: you may use, change and share it, and
+whoever you pass it to gets the same rights, with the source. It comes with no warranty.
+
+Third-party material keeps its own licences, listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Not built yet
 

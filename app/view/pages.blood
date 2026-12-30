@@ -526,6 +526,7 @@ priv fn about_page(s: island.State, assets: island.Assets, mut v: ui.View<island
             button(mut v, "open", "Website", .Secondary, .Open(.Website))
         }
     }
+    note(mut v, "license", "Free software under the GNU GPL, version 3 or later, with no warranty.")
     note(mut v, "credits", "Built with Blood and Blood UI. Icons from Phosphor (MIT).")
     if s.mac { note(mut v, "adapter", "Media controls by mediaremote-adapter (BSD), updates by Sparkle (MIT).") }
 }

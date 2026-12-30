@@ -9,6 +9,7 @@ priority: optional
 maintainer: Fankrits <Fankrits@users.noreply.github.com>
 description: A notch or island at the top of the screen with a timer and music controls.
 homepage: https://github.com/Fankrits/SONA
+license: GPL-3.0-or-later
 
 archlinux:
   packager: Fankrits <Fankrits@users.noreply.github.com>
