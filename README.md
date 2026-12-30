@@ -111,10 +111,14 @@ Set up once:
    holding the private key: `dist/sparkle/bin/generate_keys -x key.txt` writes it to a file.
    Paste it, then delete the file. Keep the key: without it installed apps refuse new versions.
 
-Then, for each release:
+Then, for each release, on an up-to-date `main`:
 
-1. Set `version` in `app/package.blood` and `VERSION` in `app/version.blood` to the same.
-2. Push a tag to match, for example `git tag v0.2.0 && git push origin v0.2.0`.
+```sh
+bash packaging/ci/release.sh 0.2.3   # the new version
+```
+
+It writes the number into `app/package.blood` and `app/version.blood`, commits, tags `v0.2.3` and
+pushes. A tag alone cannot change those files, so do not tag by hand.
 
 The pipeline builds on Ubuntu 22.04, macOS 15 and Windows Server 2025, installs and starts every
 package, and publishes them as a pre-release. It signs the macOS update feed and puts it on the
