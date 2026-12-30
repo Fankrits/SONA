@@ -1220,7 +1220,8 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
 
 priv fn launch_search_result(mut s: island.State, index: u64) {
     let target = s.search_results[index].target.clone()
-    s.actions.push(.OpenFile(target))
+    // A sum's answer is copied; the rest is opened.
+    s.actions.push(if s.search_results[index].kind == .Calc { .CopyText(target) } else { .OpenFile(target) })
     s.search_field.set("")
     s.search_files = []
     s.search_results = []

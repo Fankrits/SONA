@@ -294,7 +294,9 @@ priv fn result_row(s: island.State, assets: island.Assets, mut v: ui.View<island
         let hovered = can_attach && v.hover_within(v.scope_id())
         let show_attach = can_attach && (selected || hovered)
         result_icon(mut v, assets, item, selected, s.settings.search_icons)
-        let verb: str = if item.kind == .Web && item.title.starts_with("Search the web") {
+        let verb: str = if item.kind == .Calc {
+            "COPY"
+        } else if item.kind == .Web && item.title.starts_with("Search the web") {
             "SEARCH"
         } else {
             "OPEN"
@@ -344,7 +346,7 @@ priv fn result_row(s: island.State, assets: island.Assets, mut v: ui.View<island
 
 /// Real macOS application icon / file thumbnail when loaded, falling back to a Phosphor glyph.
 priv fn result_icon(mut v: ui.View<island.Msg>, assets: island.Assets, item: island.core.SearchResult, selected: bool, show_icons: bool) {
-    let thumb = if !show_icons || item.kind == .Web { ui.ImageId.none() } else { assets.thumb(item.target) }
+    let thumb = if !show_icons || item.kind == .Web || item.kind == .Calc { ui.ImageId.none() } else { assets.thumb(item.target) }
     if !thumb.is_none() {
         let frame = v.style(ui.Style { radius: 6.0, clip_children: true })
         v.col("icon", ui.Box { w: .Fixed { pt: SEARCH_ICON_PT }, h: .Fixed { pt: SEARCH_ICON_PT }, align: .Center, justify: .Center, style: frame }) { mut v =>
@@ -356,6 +358,7 @@ priv fn result_icon(mut v: ui.View<island.Msg>, assets: island.Assets, item: isl
         .App => .Window
         .File => .File
         .Web => .Globe
+        .Calc => .Copy
     }
     let badge = v.style(ui.Style { bg: .Some(island.gray(0x18)), radius: 6.0 })
     v.col("icon", ui.Box { w: .Fixed { pt: SEARCH_ICON_PT }, h: .Fixed { pt: SEARCH_ICON_PT }, align: .Center, justify: .Center, style: badge }) { mut v =>

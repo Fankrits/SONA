@@ -12,7 +12,7 @@ const BONUS_CAMEL: u64 = 5
 const BONUS_CONSECUTIVE: u64 = 4
 
 @derive(Copy, Eq, Show)
-pub enum SearchKind { App, File, Web }
+pub enum SearchKind { App, File, Web, Calc }
 
 @derive(Eq, Show)
 pub struct SearchResult {
@@ -227,7 +227,8 @@ pub fn rank_results(query: str, apps: [str], files: [str], max_results: u64) -> 
     island.core.rank_results_with(query, apps, files, max_results, true, .Google)
 }
 
-/// Ranks fuzzy-matched apps and files, optionally adding direct URL and web search actions.
+/// Ranks fuzzy-matched apps and files, optionally adding direct URL and web search actions. A
+/// sum is answered above them all.
 pub fn rank_results_with(
     query: str,
     apps: [str],
@@ -285,8 +286,18 @@ pub fn rank_results_with(
 
     let url_hit = include_web && island.core.looks_like_url(trimmed)
     let web_slots: u64 = if !include_web { 0 } else if url_hit { 2 } else { 1 }
-    let local_limit = if max_results > web_slots { max_results - web_slots } else { 0 }
+    let answer = island.core.calculate(trimmed)
+    let other_slots: u64 = web_slots + (if answer is .Some(_) { 1 } else { 0 })
+    let local_limit = if max_results > other_slots { max_results - other_slots } else { 0 }
     let out: Vec<island.core.SearchResult> = []
+    if answer is .Some(value) {
+        out.push(island.core.SearchResult {
+            kind: .Calc
+            title: "= ${value}"
+            subtitle: trimmed.clone()
+            target: value.clone()
+        })
+    }
     let taken = std.num.min(hits.len(), local_limit)
     for i in 0..taken {
         out.push(hits[i].result.clone())

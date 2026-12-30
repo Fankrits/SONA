@@ -578,7 +578,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             }
             if state.settings.search_icons {
                 for i in 0..state.search_results.len() {
-                    if !(state.search_results[i].kind == .Web) {
+                    if state.search_results[i].kind == .App || state.search_results[i].kind == .File {
                         thumb_targets.push(state.search_results[i].target.clone())
                     }
                 }

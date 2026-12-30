@@ -58,3 +58,12 @@ test "the shortcut opens the clipboard tab, and closes it again" {
     on_native(mut s, .HotkeyClipboard, Now { mono_ns: 4 })
     assert !s.presence.open
 }
+
+test "a sum typed into search is answered first, and Enter copies it" {
+    let s = island.State { presence: island.core.Presence { open: true }, tab: .Search }
+    s.search_field.set("12*3")
+    s.refresh_search()
+    assert s.search_results[0].title == "= 36"
+    update(mut s, .SearchSubmit, Now { mono_ns: 1 })
+    assert s.actions.len() == 1 && s.actions[0] == .CopyText("36") && !s.presence.open
+}

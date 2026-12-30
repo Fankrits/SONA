@@ -1,0 +1,137 @@
+/// The calculator in the search box: + - * / ^ %, brackets and decimals.
+namespace island.core
+
+/// Longer text is not a sum someone typed, and this also bounds how deep brackets can nest.
+priv const CALC_MAX: u64 = 200
+
+priv struct Sum {
+    text: str
+    at: u64 = 0
+    /// Operators met. A number on its own is not a sum.
+    ops: u64 = 0
+}
+
+/// The next byte that is not a space, or 0 at the end.
+priv fn next_byte(mut s: island.core.Sum) -> u8 {
+    while s.at < s.text.len() && s.text.byte(s.at) == ' ' { s.at += 1 }
+    if s.at < s.text.len() { s.text.byte(s.at) } else { 0 }
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// A number, which may group its thousands with commas.
+priv fn number(mut s: island.core.Sum) -> Option<f64> {
+    let _ = island.core.next_byte(mut s)
+    let start = s.at
+    let digits = ""
+    while s.at < s.text.len() {
+        let b = s.text.byte(s.at)
+        let grouping = b == ',' && s.at > start && s.at + 1 < s.text.len() && island.core.is_digit(s.text.byte(s.at + 1))
+        if !(island.core.is_digit(b) || b == '.' || grouping) { break }
+        if !grouping { digits.push(s.text[s.at..s.at + 1]) }
+        s.at += 1
+    }
+    (try std.num.parse_f64(digits)).ok()
+}
+
+/// A number or a bracketed sum, with its sign, `%` and power. The flag says it ends in `%`.
+priv fn factor(mut s: island.core.Sum) -> Option<(f64, bool)> {
+    if island.core.next_byte(mut s) == '-' {
+        s.at += 1
+        let (value, percent) = island.core.factor(mut s)?
+        return .Some((0.0 - value, percent))
+    }
+    let value = if island.core.next_byte(mut s) == '(' {
+        s.at += 1
+        let inside = island.core.sum(mut s)?
+        if island.core.next_byte(mut s) != ')' { return .None }
+        s.at += 1
+        inside
+    } else {
+        island.core.number(mut s)?
+    }
+    let percent = island.core.next_byte(mut s) == '%'
+    if percent {
+        s.at += 1
+        s.ops += 1
+        value = value / 100.0
+    }
+    if island.core.next_byte(mut s) == '^' {
+        s.at += 1
+        s.ops += 1
+        let (power, _) = island.core.factor(mut s)?
+        return .Some((std.f64.pow(value, power), false))
+    }
+    .Some((value, percent))
+}
+
+priv fn product(mut s: island.core.Sum) -> Option<(f64, bool)> {
+    let (value, percent) = island.core.factor(mut s)?
+    loop {
+        let op = island.core.next_byte(mut s)
+        if op != '*' && op != '/' && op != 'x' { break }
+        s.at += 1
+        s.ops += 1
+        let (other, _) = island.core.factor(mut s)?
+        value = if op == '/' { value / other } else { value * other }
+        percent = false
+    }
+    .Some((value, percent))
+}
+
+/// As on a calculator, `200 + 10%` adds a tenth of the 200.
+priv fn sum(mut s: island.core.Sum) -> Option<f64> {
+    let (value, _) = island.core.product(mut s)?
+    loop {
+        let op = island.core.next_byte(mut s)
+        if op != '+' && op != '-' { break }
+        s.at += 1
+        s.ops += 1
+        let (other, percent) = island.core.product(mut s)?
+        let step = if percent { value * other } else { other }
+        value = if op == '+' { value + step } else { value - step }
+    }
+    .Some(value)
+}
+
+/// Up to twelve digits, so that 0.1 + 0.2 reads 0.3. `.None` for no finite number.
+priv fn written(value: f64) -> Option<str> {
+    if value != value || value - value != 0.0 { return .None }
+    let size = if value < 0.0 { 0.0 - value } else { value }
+    if size >= 1000000000000000.0 { return .Some("${value}") }
+    let decimals: u64 = 11
+    let above = 1.0
+    while size >= above && decimals > 0 {
+        above = above * 10.0
+        decimals -= 1
+    }
+    let decimals = std.num.min(decimals, 10)
+    let scale: u64 = 1
+    for _ in 0..decimals { scale = scale * 10 }
+    let units = std.f64.round(size * scale.to_f64()).to_u64()
+    let out: str = if value < 0.0 && units > 0 { "-" } else { "" }
+    out.push("${units / scale}")
+    let rest = units % scale
+    if rest > 0 {
+        out.push(".")
+        let place = scale / 10
+        while rest > 0 {
+            out.push("${rest / place}")
+            rest = rest % place
+            place = place / 10
+        }
+    }
+    .Some(out)
+}
+
+/// The answer to `text`, or `.None` when it is not a sum. `=` may lead or end it.
+pub fn calculate(text: str) -> Option<str> {
+    let t = text.trim().replace("×", "*").replace("÷", "/").replace("−", "-")
+    if t.starts_with("=") { t = t[1..t.len()].clone() }
+    if t.ends_with("=") { t = t[0..t.len() - 1].clone() }
+    if t.len() > CALC_MAX { return .None }
+    let s = island.core.Sum { text: move t }
+    let value = island.core.sum(mut s)?
+    if island.core.next_byte(mut s) != 0 || s.at < s.text.len() || s.ops == 0 { return .None }
+    island.core.written(value)
+}
