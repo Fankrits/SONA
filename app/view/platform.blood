@@ -1,0 +1,8 @@
+/// The keys the views name, as each desktop writes them. Command is Ctrl away from macOS.
+namespace island.view
+
+/// Command with Return.
+priv fn enter_keys(os: island.core.Os) -> str { if os is .Mac { "⌘↵" } else { "Ctrl ↵" } }
+
+/// Command and Shift with A, which attaches a file.
+priv fn attach_keys(os: island.core.Os) -> str { if os is .Mac { "⌘⇧A" } else { "Ctrl ⇧A" } }

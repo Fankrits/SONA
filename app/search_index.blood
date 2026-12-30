@@ -1,7 +1,8 @@
-/// Discovers installed apps and runs non-blocking file searches via Spotlight (macOS) or find.
+/// Lists the installed apps and runs file searches that do not block: Spotlight on macOS, `find`
+/// on Linux, and Windows Search on Windows.
 namespace island
 
-priv const APP_SCAN_SCRIPT: str = r#"
+priv const MAC_APP_SCAN_SCRIPT: str = r#"
 for d in /Applications /System/Applications /System/Applications/Utilities "$HOME/Applications"; do
     [ -d "$d" ] || continue
     for p in "$d"/*.app; do
@@ -11,28 +12,81 @@ done
 exit 0
 "#
 
-priv const FILE_SEARCH_SCRIPT: str = r#"
+/// The search text is `$1`. On Linux hidden files and folders are left out, and characters that
+/// `find` reads as a pattern stand for themselves.
+priv const UNIX_FILE_SEARCH_SCRIPT: str = r#"
 q=$1
 [ -n "$q" ] || exit 0
 if command -v mdfind >/dev/null 2>&1; then
     mdfind -name "$q" 2>/dev/null | head -n 16
 else
-    find "$HOME" -maxdepth 4 -iname "*$q*" 2>/dev/null | head -n 16
+    pattern=$(printf '%s' "$q" | sed 's/[][*?\\]/\\&/g')
+    find "$HOME" -mindepth 1 -maxdepth 4 -name '.*' -prune -o -iname "*$pattern*" -print 2>/dev/null | head -n 16
 fi
 "#
 
-/// Lists installed application bundles on this device (`.app` paths on macOS).
-pub fn scan_apps() -> Vec<str> needs { std.sys.Process } {
-    if !(std.os.target() is .MacOs) { return [] }
-    let cmd = std.sys.command("bash")
-    cmd.args = ["-c", APP_SCAN_SCRIPT.clone()]
-    let .Some(output) = (try std.sys.Process.run(cmd)).ok() else { return [] }
-    let out: Vec<str> = []
-    for line in output.stdout.split("\n") {
-        let p = line.trim()
-        if !p.is_empty() { out.push(p.clone()) }
+/// The search text is read from standard input, so no quoting of it is needed. Where Windows
+/// Search has nothing (or is off), the profile folder is walked a few levels deep. Both ways are
+/// UTF-8 without a byte-order mark, which Windows PowerShell does not use by itself.
+priv const WINDOWS_FILE_SEARCH_SCRIPT: str = r#"
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+$q = (New-Object System.IO.StreamReader ([Console]::OpenStandardInput())).ReadLine()
+if (-not $q) { exit 0 }
+$found = @()
+$like = $q.Replace('[', '[[]').Replace('%', '[%]').Replace('_', '[_]').Replace("'", "''")
+$root = $env:USERPROFILE.Replace('\', '/').Replace("'", "''")
+try {
+    $db = New-Object -ComObject ADODB.Connection
+    $db.Open("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")
+    $rows = $db.Execute("SELECT TOP 16 System.ItemPathDisplay FROM SYSTEMINDEX WHERE System.FileName LIKE '%$like%' AND SCOPE='file:$root'")
+    while (-not $rows.EOF) { $found += $rows.Fields.Item(0).Value; $rows.MoveNext() }
+    $db.Close()
+} catch { }
+if ($found.Count -eq 0) {
+    $found = Get-ChildItem -LiteralPath $env:USERPROFILE -Recurse -Depth 3 -Filter "*$q*" |
+        Select-Object -First 16 -ExpandProperty FullName
+}
+foreach ($path in $found) { [Console]::Out.WriteLine($path) }
+"#
+
+/// The room for the Windows app list, as `name\ttarget` lines.
+priv const APP_LIST_BYTES: u64 = 262144
+
+/// The applications installed on this computer.
+pub fn scan_apps() -> Vec<island.core.App> needs { island.Desktop, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match std.os.target() {
+        .MacOs => island.scan_mac_apps()
+        .Linux => island.scan_desktop_apps()
+        .Windows => island.scan_windows_apps()
+        .Wasm => []
     }
-    out
+}
+
+priv fn scan_mac_apps() -> Vec<island.core.App> needs { std.sys.Process } {
+    let cmd = std.sys.command("bash")
+    cmd.args = ["-c", MAC_APP_SCAN_SCRIPT.clone()]
+    let .Some(output) = (try std.sys.Process.run(cmd)).ok() else { return [] }
+    let apps: Vec<island.core.App> = []
+    for line in output.stdout.split("\n") {
+        let path = line.trim()
+        if path.is_empty() { continue }
+        apps.push(island.core.App { name: island.core.app_name(path), target: path.clone() })
+    }
+    apps
+}
+
+priv fn scan_windows_apps() -> Vec<island.core.App> needs { island.Desktop } {
+    let buffer: Vec<u8> = []
+    buffer.resize_u8(APP_LIST_BYTES, 0u8)
+    let written = std.num.min(island.Desktop.installed_apps(mut buffer.view_of_mut()), APP_LIST_BYTES)
+    let apps: Vec<island.core.App> = []
+    for line in std.text.from_utf8_lossy(buffer.view_of()[0..written]).split("\n") {
+        let parts = line.trim().split("\t")
+        if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { continue }
+        apps.push(island.core.App { name: parts[0].clone(), target: parts[1].clone() })
+    }
+    apps
 }
 
 /// Owns at most one in-flight background file search so typing never blocks the UI thread.
@@ -50,6 +104,17 @@ pub fn FileSearch.new() -> island.FileSearch {
     }
 }
 
+priv fn file_search_command(query: str) -> std.sys.Command {
+    if std.os.target() is .Windows {
+        let cmd = std.sys.command("powershell.exe")
+        cmd.args = ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_FILE_SEARCH_SCRIPT.clone()]
+        return cmd
+    }
+    let cmd = std.sys.command("bash")
+    cmd.args = ["-c", UNIX_FILE_SEARCH_SCRIPT.clone(), "_", query.clone()]
+    cmd
+}
+
 /// Starts a fresh background file search for `query`, aborting any previous search.
 pub fn FileSearch.start(mut fs: island.FileSearch, query: str) needs { std.sys.Process } {
     let q = query.trim().clone()
@@ -61,13 +126,14 @@ pub fn FileSearch.start(mut fs: island.FileSearch, query: str) needs { std.sys.P
         .None => {}
     }
     if q.len() < 2 { return }
-    let cmd = std.sys.command("bash")
-    cmd.args = ["-c", FILE_SEARCH_SCRIPT.clone(), "_", q]
     let options = std.sys.SpawnOptions.piped()
     options.stderr = .Null
-    let spawned = try std.sys.spawn_io(cmd, options)
+    let spawned = try std.sys.spawn_io(island.file_search_command(q), options)
     match move spawned {
         .Ok(child) => {
+            // Windows takes the search text on standard input; the other scripts ignore it.
+            if std.os.target() is .Windows { child.write_all(std.bytes.of_str("${q}\n")) ?? () }
+            child.close_stdin()
             let old = std.mem.replace(mut fs.active, .Some(move child))
             match move old {
                 .Some(c) => c.abort()

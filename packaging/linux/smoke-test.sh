@@ -32,7 +32,7 @@ case $package in
     *.AppImage)
         # An AppImage brings only the app; these libraries are on any desktop already.
         apt_install libfontconfig1 libfreetype6 libharfbuzz0b libvulkan1 libwayland-client0 \
-            libxcb-randr0 libxcb1 libxkbcommon0
+            libxcb-randr0 libxcb-shape0 libxcb-xfixes0 libxcb1 libxkbcommon0
         run=("$package" --appimage-extract-and-run)
         ;;
     *) echo "unknown package: $package" >&2 && exit 1 ;;

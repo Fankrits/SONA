@@ -38,14 +38,37 @@ priv fn button(mut v: ui.View<island.Msg>, key: str, label: str, kind: ui.kit.Bu
     ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm }, .Dark, move msg)
 }
 
+/// The system that holds keys the app cannot have.
+priv fn system_name(os: island.core.Os) -> str {
+    match os {
+        .Mac => "macOS"
+        .Linux => "your desktop"
+        .Windows => "Windows"
+    }
+}
+
+/// How the shortcuts on a page are changed.
+priv fn shortcut_note(s: island.State, mut v: ui.View<island.Msg>) {
+    note(mut v, "keys", match s.shortcut_mode {
+        .Recorded => "Click a shortcut, then press the new keys. Delete turns it off; Esc cancels."
+        .Desktop => "Your desktop holds these keys: change them in its keyboard settings."
+        .Unavailable => "This desktop gives apps no global keys: bind the command in its keyboard settings."
+    })
+}
+
 /// A shortcut, which a click sets to the next keys pressed, and a way back to the default
-/// once it differs.
+/// once it differs. A desktop that holds the keys itself only shows them.
 priv fn recorder(s: island.State, mut v: ui.View<island.Msg>, slot: island.core.ShortcutSlot) {
+    if !(s.shortcut_mode is .Recorded) {
+        let words: str = if s.shortcut_mode is .Desktop { s.desktop_shortcut(slot) } else { "sona --${slot.command()}" }
+        note(mut v, "keys", words)
+        return
+    }
     let recording = s.recording == .Some(slot)
-    let words: str = if recording { "Press keys…" } else { s.settings.shortcut(slot).label() }
+    let words: str = if recording { "Press keys…" } else { s.settings.shortcut(slot).label(s.os) }
     let problem: str = match s.shortcut_error {
         .Some(error) if error.0 == slot => error.1.clone()
-        _ => if s.system_taken.contains(slot) { "Used by macOS" } else { "" }
+        _ => if s.system_taken.contains(slot) { "Used by ${island.view.system_name(s.os)}" } else { "" }
     }
     if !problem.is_empty() {
         let red = v.style(ui.Style {
@@ -54,7 +77,7 @@ priv fn recorder(s: island.State, mut v: ui.View<island.Msg>, slot: island.core.
         })
         v.text("problem", problem, red)
     }
-    let standard = island.core.Settings {}.shortcut(slot)
+    let standard = island.core.default_settings(s.os).shortcut(slot)
     if s.settings.shortcut(slot) != standard {
         button(mut v, "reset", "Reset", .Secondary, .SetShortcut { slot, shortcut: standard.clone() })
     }
@@ -113,35 +136,34 @@ priv fn pressed_reply(key: ui.KeyIn, mods: ui.Mods, slot: island.core.ShortcutSl
         _ => return .Pass
     }
     let shortcut = island.core.Shortcut { key: move name, cmd: mods.cmd, shift: mods.shift, option: mods.opt, control: mods.ctrl }
-    if shortcut.usable() { .Send(.SetShortcut { slot, shortcut }) } else { .Send(.ShortcutRefused) }
+    // Keys with too little held are refused there, which says what to add.
+    .Send(.SetShortcut { slot, shortcut })
 }
 
 priv fn general_page(s: island.State, mut v: ui.View<island.Msg>) {
     title(mut v, "General")
-    if s.mac {
-        group(mut v, "startup") { mut v =>
-            if s.login is .Unavailable {
-                line(mut v, "login", "Launch at login") { mut v => note(mut v, "why", "In the installed app only") }
-            } else {
-                let on = !(s.login is .Off)
-                option(mut v, "login", "Launch at login", on, .LoginItem)
-            }
-            if s.login is .NeedsApproval {
-                line(mut v, "approve", "Waiting for your approval") { mut v =>
-                    button(mut v, "open", "Open Login Items", .Secondary, .Open(.LoginItems))
-                }
-            }
+    let mac = s.os is .Mac
+    group(mut v, "startup") { mut v =>
+        if s.login is .Unavailable {
+            line(mut v, "login", "Launch at login") { mut v => note(mut v, "why", "In the installed app only") }
+        } else {
+            let on = !(s.login is .Off)
+            option(mut v, "login", "Launch at login", on, .LoginItem)
         }
-        group(mut v, "where") { mut v =>
-            option(mut v, "menubar", "Show in menu bar", s.settings.menu_bar, .MenuBar)
-            option(mut v, "dock", "Show in Dock", s.settings.dock_icon, .DockIcon)
+        if s.login is .NeedsApproval {
+            let why: str = if mac { "Waiting for your approval" } else { "Turned off in Startup apps" }
+            line(mut v, "approve", why) { mut v =>
+                button(mut v, "open", if mac { "Open Login Items" } else { "Open settings" }, .Secondary, .Open(.LoginItems))
+            }
         }
     }
+    group(mut v, "where") { mut v =>
+        option(mut v, "menubar", if mac { "Show in menu bar" } else { "Show tray icon" }, s.settings.menu_bar, .MenuBar)
+        if mac { option(mut v, "dock", "Show in Dock", s.settings.dock_icon, .DockIcon) }
+    }
     group(mut v, "data") { mut v =>
-        if s.mac {
-            line(mut v, "folder", "Settings and shelf files") { mut v =>
-                button(mut v, "show", "Show in Finder", .Secondary, .Open(.SettingsFolder))
-            }
+        line(mut v, "folder", "Settings and shelf files") { mut v =>
+            button(mut v, "show", "Show in ${island.core.file_manager(s.os)}", .Secondary, .Open(.SettingsFolder))
         }
         line(mut v, "reset", "Restore every setting to its default") { mut v =>
             button(mut v, "reset", "Reset", .Danger, .ResetSettings)
@@ -157,7 +179,7 @@ priv fn media_page(s: island.State, mut v: ui.View<island.Msg>) {
         line(mut v, "source", "Media source") { mut v =>
             let source = s.settings.source
             // Linux has no Apple Music.
-            if std.os.target() is .Linux {
+            if s.os is .Linux {
                 let choice: u64 = if source == .Spotify { 1 } else { 0 }
                 ui.kit.segments(mut v, "pick", ["Automatic", "Spotify"], choice, 200.0, .Dark) { i =>
                     if i == 1 { .SetSource(.Spotify) } else { .SetSource(.Automatic) }
@@ -175,7 +197,7 @@ priv fn media_page(s: island.State, mut v: ui.View<island.Msg>) {
         }
     }
     note(mut v, "source-note", "Automatic follows whatever is playing, browsers included.")
-    if s.mac { note(mut v, "permission-note", "Picking one app asks macOS once for permission to control it.") }
+    if s.os is .Mac { note(mut v, "permission-note", "Picking one app asks macOS once for permission to control it.") }
     group(mut v, "display") { mut v =>
         line(mut v, "cover", "Cover art shape") { mut v =>
             let choice: u64 = match s.settings.cover_shape {
@@ -363,29 +385,27 @@ priv fn agent_page(s: island.State, assets: island.Assets, mut v: ui.View<island
     }
     // The agent and its model are picked in the chat. Only a custom one is set up here.
     group(mut v, "provider") { mut v => agents(s, assets, mut v) }
-    if s.mac {
-        group(mut v, "shortcuts") { mut v =>
-            line(mut v, "toggle", "Open / close Agent") { mut v => recorder(s, mut v, .Agent) }
-            line(mut v, "send", "Send to Agent") { mut v => recorder(s, mut v, .Send) }
-            line(mut v, "source", "Send source") { mut v =>
-                let choice: u64 = match s.settings.agent_send_source {
-                    .ClipboardSend => 0
-                    .ClipboardDraft => 1
-                    .SelectionSend => 2
-                }
-                ui.kit.segments(mut v, "pick", ["Clip send", "Clip draft", "Selection"], choice, 270.0, .Dark) { i =>
-                    if i == 2 {
-                        .SetAgentSendSource(.SelectionSend)
-                    } else if i == 1 {
-                        .SetAgentSendSource(.ClipboardDraft)
-                    } else {
-                        .SetAgentSendSource(.ClipboardSend)
-                    }
+    group(mut v, "shortcuts") { mut v =>
+        line(mut v, "toggle", "Open / close Agent") { mut v => recorder(s, mut v, .Agent) }
+        line(mut v, "send", "Send to Agent") { mut v => recorder(s, mut v, .Send) }
+        line(mut v, "source", "Send source") { mut v =>
+            let choice: u64 = match s.settings.agent_send_source {
+                .ClipboardSend => 0
+                .ClipboardDraft => 1
+                .SelectionSend => 2
+            }
+            ui.kit.segments(mut v, "pick", ["Clip send", "Clip draft", "Selection"], choice, 270.0, .Dark) { i =>
+                if i == 2 {
+                    .SetAgentSendSource(.SelectionSend)
+                } else if i == 1 {
+                    .SetAgentSendSource(.ClipboardDraft)
+                } else {
+                    .SetAgentSendSource(.ClipboardSend)
                 }
             }
         }
-        note(mut v, "keys", "Click a shortcut, then press the new keys. Delete turns it off; Esc cancels.")
     }
+    shortcut_note(s, mut v)
     group(mut v, "safety") { mut v =>
         // Four choices need a row of their own to fit the narrowest window.
         line(mut v, "approval", "Tool permissions") { mut _v => }
@@ -423,19 +443,22 @@ priv fn agent_page(s: island.State, assets: island.Assets, mut v: ui.View<island
             button(mut v, "clear", if armed { "Click again to clear" } else { "Clear history" }, if armed { .Danger } else { .Secondary }, .AgentClearHistory)
         }
     }
-    note(mut v, "hint", "Uses ACP over stdio. Prefix Search with '? ' or press ⌘Enter to start a new chat immediately.")
-    if s.mac { note(mut v, "selection-note", "Selection mode uses Accessibility permission if granted; otherwise falls back to clipboard.") }
+    let new_chat: str = if s.os is .Mac { "⌘Enter" } else { "Ctrl+Enter" }
+    note(mut v, "hint", "Uses ACP over stdio. Prefix Search with '? ' or press ${new_chat} to start a new chat immediately.")
+    note(mut v, "selection-note", match s.os {
+        .Mac => "Selection mode uses Accessibility permission if granted; otherwise falls back to clipboard."
+        .Linux => "Selection mode sends the text highlighted in another app."
+        .Windows => "Selection mode copies the text highlighted in another app, then sends it."
+    })
 }
 
 priv fn search_page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     title(mut v, "Search")
     group(mut v, "what") { mut v =>
         option(mut v, "on", "Show search on the island", s.settings.search, .Search)
-        if s.mac {
-            line(mut v, "shortcut", "Global shortcut") { mut v => recorder(s, mut v, .Search) }
-        }
+        line(mut v, "shortcut", "Global shortcut") { mut v => recorder(s, mut v, .Search) }
     }
-    if s.mac { note(mut v, "keys", "Click a shortcut, then press the new keys. Delete turns it off; Esc cancels.") }
+    shortcut_note(s, mut v)
     group(mut v, "sources") { mut v =>
         option(mut v, "apps", "Search applications", s.settings.search_apps_on, .SearchApps)
         option(mut v, "files", "Search files on this device", s.settings.search_files_on, .SearchFiles)
@@ -487,12 +510,12 @@ priv fn timer_page(s: island.State, assets: island.Assets, mut v: ui.View<island
     }
     group(mut v, "done") { mut v =>
         option(mut v, "open", "Open the island when a timer ends", s.settings.open_when_done, .OpenWhenDone)
-        if s.mac { option(mut v, "sound", "Play a sound when a timer ends", s.settings.timer_sound, .TimerSound) }
+        option(mut v, "sound", "Play a sound when a timer ends", s.settings.timer_sound, .TimerSound)
     }
 }
 
 priv fn shelf_page(s: island.State, mut v: ui.View<island.Msg>) {
-    title(mut v, "Shelf & AirDrop")
+    title(mut v, if s.os is .Mac { "Shelf & AirDrop" } else { "Shelf" })
     group(mut v, "what") { mut v =>
         option(mut v, "on", "Keep files on the island", s.settings.shelf, .Shelf)
         option(mut v, "keep", "Keep them after a restart", s.settings.keep_shelf, .KeepShelf)
@@ -508,11 +531,13 @@ priv fn shelf_page(s: island.State, mut v: ui.View<island.Msg>) {
     }
     note(mut v, "hint", "Drag files onto the island to keep them there, and drag them out again.")
     note(mut v, "links", "The shelf points at your files where they are; it does not copy them.")
-    group(mut v, "airdrop") { mut v =>
-        option(mut v, "zone", "AirDrop area on the shelf and while dragging", s.settings.airdrop, .Airdrop)
-        option(mut v, "keep", "Keep files dropped on AirDrop on the shelf", s.settings.keep_airdropped, .KeepAirdropped)
-        line(mut v, "pick", "Send files without dragging") { mut v =>
-            button(mut v, "choose", "Choose files…", .Primary, .Pick(.AirDrop))
+    if s.os is .Mac {
+        group(mut v, "airdrop") { mut v =>
+            option(mut v, "zone", "AirDrop area on the shelf and while dragging", s.settings.airdrop, .Airdrop)
+            option(mut v, "keep", "Keep files dropped on AirDrop on the shelf", s.settings.keep_airdropped, .KeepAirdropped)
+            line(mut v, "pick", "Send files without dragging") { mut v =>
+                button(mut v, "choose", "Choose files…", .Primary, .Pick(.AirDrop))
+            }
         }
     }
 }
@@ -523,13 +548,24 @@ priv fn clipboard_page(s: island.State, mut v: ui.View<island.Msg>) {
         option(mut v, "on", "Keep a clipboard history", s.settings.clipboard, .Clipboard)
         line(mut v, "shortcut", "Global shortcut") { mut v => recorder(s, mut v, .Clipboard) }
     }
-    if s.mac { note(mut v, "keys", "Click a shortcut, then press the new keys. Delete turns it off; Esc cancels.") }
+    shortcut_note(s, mut v)
     group(mut v, "history") { mut v =>
         let words: str = "${s.clips.pinned.len()} pinned, ${s.clips.recent.len()} recent"
         line(mut v, "count", words) { mut v => button(mut v, "clear", "Clear recent", .Secondary, .ClipClear) }
     }
     note(mut v, "hint", "Text and pictures you copy appear on the island. Pin one to keep it after a restart.")
     note(mut v, "private", "Only what you pin is kept after quitting. Passwords marked private by their app are skipped.")
+}
+
+/// What the app's own update check has found; macOS's updater says it in its own window.
+priv fn release_words(release: island.Release) -> str {
+    match release {
+        .Unchecked => "Software update"
+        .Checking => "Checking for updates…"
+        .Current => "SONA is up to date"
+        .Newer(version) => "SONA ${version} is available"
+        .Failed => "Could not check for updates"
+    }
 }
 
 priv fn about_page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
@@ -544,13 +580,17 @@ priv fn about_page(s: island.State, assets: island.Assets, mut v: ui.View<island
     }
     group(mut v, "updates") { mut v =>
         if s.updates is .Unavailable {
-            let words: str = if s.mac { "Updates come with the installed app" } else { "Download new versions" }
+            let words: str = if s.os is .Mac { "Updates come with the installed app" } else { "Download new versions" }
             line(mut v, "none", words) { mut v =>
                 button(mut v, "releases", "Releases page", .Secondary, .Open(.Releases))
             }
         } else {
-            line(mut v, "check", "Software update") { mut v =>
-                button(mut v, "now", "Check for Updates…", .Primary, .CheckUpdates)
+            line(mut v, "check", release_words(s.release)) { mut v =>
+                if s.release is .Newer(_) {
+                    button(mut v, "download", "Download", .Primary, .Open(.Releases))
+                } else {
+                    button(mut v, "now", "Check for Updates…", .Primary, .CheckUpdates)
+                }
             }
             option(mut v, "auto", "Check for updates automatically", s.updates is .Automatic, .AutoUpdates)
         }
@@ -562,5 +602,5 @@ priv fn about_page(s: island.State, assets: island.Assets, mut v: ui.View<island
     }
     note(mut v, "license", "Free software under the GNU GPL, version 3 or later, with no warranty.")
     note(mut v, "credits", "Built with Blood and Blood UI. Icons from Phosphor (MIT).")
-    if s.mac { note(mut v, "adapter", "Media controls by mediaremote-adapter (BSD), updates by Sparkle (MIT).") }
+    if s.os is .Mac { note(mut v, "adapter", "Media controls by mediaremote-adapter (BSD), updates by Sparkle (MIT).") }
 }

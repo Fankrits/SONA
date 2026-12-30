@@ -234,13 +234,13 @@ test "the accent follows the colourful part of a cover" {
 
 test "settings survive a round trip and ignore a broken file" {
     let pill = Settings { shape: .Pill }
-    assert decode_settings(encode_settings(pill)) == pill
-    assert decode_settings("{\"shape\":\"round\"}") == Settings {}
-    assert decode_settings("not json") == Settings {}
-    assert decode_settings("{}") == Settings {}
-    assert decode_settings("{}").agent_approval == .AutoAllow
+    assert decode_settings(encode_settings(pill), .Mac) == pill
+    assert decode_settings("{\"shape\":\"round\"}", .Mac) == Settings {}
+    assert decode_settings("not json", .Mac) == Settings {}
+    assert decode_settings("{}", .Mac) == Settings {}
+    assert decode_settings("{}", .Mac).agent_approval == .AutoAllow
     // A choice that was since removed is skipped, and the rest of the file is still read.
-    assert decode_settings("{\"shape\":\"pill\",\"agent_show_tools\":false}").shape == .Pill
+    assert decode_settings("{\"shape\":\"pill\",\"agent_show_tools\":false}", .Mac).shape == .Pill
 }
 
 test "the media source is named to the helper" {
@@ -249,7 +249,7 @@ test "the media source is named to the helper" {
 }
 
 test "settings files from older versions keep their choices and fill in the rest" {
-    let old = decode_settings("{\"shape\":\"pill\"}")
+    let old = decode_settings("{\"shape\":\"pill\"}", .Mac)
     assert old.shape == .Pill
     assert old == Settings { shape: .Pill }
 }
@@ -264,14 +264,14 @@ test "every setting survives a round trip" {
         open_when_done: false, timer_sound: true, shelf: false, keep_shelf: false
         remove_dragged: true, airdrop: false, keep_airdropped: true, menu_bar: false, dock_icon: true
     }
-    assert decode_settings(encode_settings(changed)) == changed
+    assert decode_settings(encode_settings(changed), .Mac) == changed
 }
 
 test "appearance settings clamp numbers and ignore unknown words" {
-    let high = decode_settings("{\"accent_hue\":500,\"accent_strength\":200,\"tint\":99}")
+    let high = decode_settings("{\"accent_hue\":500,\"accent_strength\":200,\"tint\":99}", .Mac)
     assert high.accent_hue == HUE_MAX && high.accent_strength == STRENGTH_MAX && high.tint == TINT_MAX
-    assert decode_settings("{\"tint\":5}").tint == TINT_MIN
-    assert decode_settings("{\"background\":\"neon\",\"corners\":\"oval\",\"cover_shape\":\"hex\",\"animation\":\"wild\"}") == Settings {}
+    assert decode_settings("{\"tint\":5}", .Mac).tint == TINT_MIN
+    assert decode_settings("{\"background\":\"neon\",\"corners\":\"oval\",\"cover_shape\":\"hex\",\"animation\":\"wild\"}", .Mac) == Settings {}
 }
 
 test "hue_color converts HSV at value 235 and gives white at zero strength" {
@@ -413,6 +413,8 @@ test "a drop lands in the zone drawn under it" {
 test "native events parse, and anything else is ignored" {
     assert parse_native("leave") == .Some(.DragLeave)
     assert parse_native("over\0-12") == .Some(.DragOver(-12.0))
+    assert parse_native("swipe\0-32") == .Some(.Swipe(-32.0))
+    assert parse_native("swipe\0") == .None
     assert parse_native("dragend\01") == .Some(.DragEnd(true))
     assert parse_native("menu\0settings") == .Some(.Menu(.Settings))
     let .Some(.Drop(dx, paths)) = parse_native("drop\070\0/a b\0/c\nd") else {
@@ -449,13 +451,27 @@ test "tinted backgrounds stay dark enough for grey text on the brightest colours
 }
 
 test "fuzzy search ranks apps above files and includes web search" {
-    let apps = ["/Applications/Safari.app", "/Applications/Zen.app", "/System/Applications/Notes.app"]
+    let apps = [mac_app("/Applications/Safari.app"), mac_app("/Applications/Zen.app"), mac_app("/System/Applications/Notes.app")]
     let files = ["/Users/me/Documents/zen-notes.txt"]
     let hits = rank_results("zen", apps, files, 6)
     assert hits.len() == 3
-    assert hits[0].kind == .App && hits[0].title == "Zen"
+    assert hits[0].kind == .App && hits[0].title == "Zen" && hits[0].target == "/Applications/Zen.app"
     assert hits[1].kind == .File && hits[1].title == "zen-notes.txt"
     assert hits[2].kind == .Web && hits[2].target == "https://www.google.com/search?q=zen"
+}
+
+priv fn mac_app(path: str) -> App { App { name: app_name(path), target: path.clone() } }
+
+test "paths are split as their system writes them" {
+    assert file_name("C:\\Users\\ada\\report.pdf") == "report.pdf"
+    assert file_name("C:/Users/ada/Projects/") == "Projects"
+    assert file_name("\\\\server\\share\\a.txt") == "a.txt"
+    assert file_name("/home/ada/odd\\name.txt") == "odd\\name.txt"
+    assert parent_dir("C:\\Users\\ada\\report.pdf") == "C:\\Users\\ada"
+    assert parent_dir("C:\\report.pdf") == "C:\\"
+    assert parent_dir("/Users/ada/a.txt") == "/Users/ada" && parent_dir("/a") == "/" && parent_dir("a") == ""
+    assert !is_windows_path("/a/b") && !is_windows_path("relative\\name") && is_windows_path("d:\\")
+    assert slashed("C:\\a\\b.png") == "C:/a/b.png" && slashed("/a\\b") == "/a\\b"
 }
 
 test "search detects urls and encodes web queries" {
@@ -464,15 +480,16 @@ test "search detects urls and encodes web queries" {
     assert !looks_like_url("hello world")
     assert direct_url("github.com") == "https://github.com"
     assert web_search_url("blood lang & ui") == "https://www.google.com/search?q=blood+lang+%26+ui"
+    let none: [App] = []
     let empty: [str] = []
-    let hits = rank_results("github.com", empty, empty, 6)
+    let hits = rank_results("github.com", none, empty, 6)
     assert hits.len() == 2
     assert hits[0].target == "https://github.com"
     assert hits[1].target == "https://www.google.com/search?q=github.com"
 }
 
 test "search returns nothing for blank input" {
-    let apps = ["/Applications/Safari.app"]
+    let apps = [mac_app("/Applications/Safari.app")]
     let files: [str] = []
     assert rank_results("   ", apps, files, 6).is_empty()
 }
@@ -503,4 +520,27 @@ test "parse_native decodes picked agent event" {
     }
     assert zone == .Agent && paths == ["/tmp/a.png", "/tmp/b.txt"]
     assert parse_native("picked\0agent") == .None
+}
+
+test "a second start names what it wants by its first option" {
+    assert launch_command(["--search"]) == "search"
+    assert launch_command(["file", "--send-agent", "--search"]) == "send-agent"
+    assert launch_command([]) == "" && launch_command(["--", "quit"]) == ""
+}
+
+test "a Windows command is looked for with the endings it may have" {
+    assert command_files("C:/npm/codex", .Windows)
+        == ["C:/npm/codex.exe", "C:/npm/codex.com", "C:/npm/codex.cmd", "C:/npm/codex.bat"]
+    assert command_files("C:/tools/Claude.EXE", .Windows) == ["C:/tools/Claude.EXE"]
+    assert command_files("/usr/bin/codex", .Linux) == ["/usr/bin/codex"]
+    assert is_batch_file("C:/npm/codex.CMD") && is_batch_file("a.bat") && !is_batch_file("C:/x/claude.exe")
+}
+
+test "a batch file's line quotes every word, and refuses what quoting cannot keep" {
+    assert batch_line("C:\\My Tools\\bot.cmd", ["acp", "a & b", ""])
+        == .Some("\"C:\\My Tools\\bot.cmd\" \"acp\" \"a & b\" \"\"")
+    assert batch_line("bot.cmd", ["C:\\dir\\"]) == .Some("\"bot.cmd\" \"C:\\dir\\\\\"")
+    assert batch_line("bot.cmd", ["say \"hi\""]) == .None
+    assert batch_line("bot.cmd", ["%PATH%"]) == .None
+    assert batch_line("bot.cmd", ["a\nb"]) == .None
 }

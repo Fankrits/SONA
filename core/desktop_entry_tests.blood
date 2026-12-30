@@ -1,0 +1,31 @@
+namespace island.core
+
+priv const FILES: str = "# comment\n[Desktop Entry]\nType=Application\nName=Files\nName[de]=Dateien\nName[pt_BR]=Arquivos\nExec=nautilus --new-window %U\nIcon=org.gnome.Nautilus\nOnlyShowIn=GNOME;Unity;\n\n[Desktop Action new]\nName=New Window\nExec=nautilus --new-window\n"
+
+test "a desktop file gives the name, translated where it is, and the icon" {
+    assert parse_desktop_entry(FILES, "GNOME", "C") == .Some(DesktopEntry { name: "Files", icon: "org.gnome.Nautilus" })
+    assert parse_desktop_entry(FILES, "ubuntu:GNOME", "de_DE.UTF-8") == .Some(DesktopEntry { name: "Dateien", icon: "org.gnome.Nautilus" })
+    assert parse_desktop_entry(FILES, "GNOME", "pt_BR.UTF-8") == .Some(DesktopEntry { name: "Arquivos", icon: "org.gnome.Nautilus" })
+    assert parse_desktop_entry(FILES, "GNOME", "pt_PT") == .Some(DesktopEntry { name: "Files", icon: "org.gnome.Nautilus" })
+}
+
+test "hidden, foreign and unrunnable entries are left out" {
+    assert parse_desktop_entry(FILES, "KDE", "") is .None
+    let app = "[Desktop Entry]\nType=Application\nName=A\\sB\nExec=ab\n"
+    assert parse_desktop_entry(app, "KDE", "") == .Some(DesktopEntry { name: "A B" })
+    assert parse_desktop_entry("${app}NoDisplay=true\n", "KDE", "") is .None
+    assert parse_desktop_entry("${app}Hidden=true\n", "KDE", "") is .None
+    assert parse_desktop_entry("${app}NotShowIn=KDE;\n", "KDE", "") is .None
+    assert parse_desktop_entry("[Desktop Entry]\nType=Link\nName=A\nExec=a\n", "", "") is .None
+    assert parse_desktop_entry("[Desktop Entry]\nType=Application\nName=A\n", "", "") is .None
+    assert parse_desktop_entry("[Desktop Entry]\nType=Application\nName=A\nDBusActivatable=true\n", "", "") is .Some(_)
+}
+
+test "an app's picture is looked for in the theme, then the pixmaps" {
+    let found = icon_candidates("vlc", ["/usr/share"])
+    assert found[0] == "/usr/share/icons/hicolor/128x128/apps/vlc.png"
+    assert found.contains("/usr/share/icons/hicolor/scalable/apps/vlc.svg")
+    assert found.contains("/usr/share/pixmaps/vlc.png")
+    assert icon_candidates("/opt/app/icon.png", ["/usr/share"]) == ["/opt/app/icon.png"]
+    assert icon_candidates("../etc/passwd", ["/usr/share"]).is_empty() && icon_candidates("", ["/usr/share"]).is_empty()
+}

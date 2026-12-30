@@ -1,0 +1,78 @@
+/// The desktop the app runs on, for the few things that differ between them. AirDrop, the Dock
+/// and the settings window's unified toolbar are macOS's own; elsewhere keys are written and
+/// defaulted differently.
+namespace island.core
+
+@derive(Copy, Eq, Show)
+pub enum Os { Mac, Linux, Windows }
+
+/// The settings a new install starts with. Linux and Windows desktops take Alt+Space for the
+/// window menu (and Windows Copilot takes it too), so search opens with Ctrl+Alt+Space there.
+pub fn default_settings(os: island.core.Os) -> island.core.Settings {
+    let settings = island.core.Settings {}
+    if !(os is .Mac) {
+        settings.search_shortcut = island.core.Shortcut { key: "space", cmd: true, option: true }
+    }
+    settings
+}
+
+/// The command a second start was given, such as `search` for `sona --search`, which it hands
+/// to the running app. Empty without one.
+pub fn launch_command(args: [str]) -> str {
+    for i in 0..args.len() {
+        let arg = args[i]
+        if arg.starts_with("--") && arg.len() > 2 { return arg[2..arg.len()].clone() }
+    }
+    ""
+}
+
+/// The files a command written as `path` may be. Windows leaves out `.exe` or `.cmd`, and npm
+/// puts a shell script without either beside the `.cmd`, which Windows cannot run.
+pub fn command_files(path: str, os: island.core.Os) -> Vec<str> {
+    if os != .Windows { return [path.clone()] }
+    let lower = std.text.ascii_lower_str(path)
+    let endings = [".exe", ".com", ".cmd", ".bat"]
+    for ending in endings {
+        if lower.ends_with(ending) { return [path.clone()] }
+    }
+    let files: Vec<str> = []
+    for ending in endings { files.push("${path}${ending}") }
+    files
+}
+
+/// Whether `path` is a batch file, which Windows runs only through `cmd.exe`.
+pub fn is_batch_file(path: str) -> bool {
+    let lower = std.text.ascii_lower_str(path)
+    lower.ends_with(".cmd") || lower.ends_with(".bat")
+}
+
+/// `program` and `args` as the line `cmd.exe /d /s /c` runs, each word quoted so `cmd` keeps
+/// `&`, `|` and the like as they are. `.None` where quoting cannot keep a word: a `"` would end
+/// it, `%` is expanded even within it, and a line break ends the command.
+pub fn batch_line(program: str, args: [str]) -> Option<str> {
+    let line = island.core.batch_word(program)?
+    for i in 0..args.len() {
+        let word = island.core.batch_word(args[i])?
+        line = "${line} ${word}"
+    }
+    .Some(line)
+}
+
+priv fn batch_word(word: str) -> Option<str> {
+    if word.contains("\"") || word.contains("%") || word.contains("\n") || word.contains("\r") { return .None }
+    // The program the batch file starts reads `\"` as a quote, so trailing `\`s are doubled.
+    let bytes = std.bytes.of_str(word)
+    let end = bytes.len()
+    while end > 0 && bytes[end - 1] == '\\' { end -= 1 }
+    let tail = word[end..bytes.len()]
+    .Some("\"${word}${tail}\"")
+}
+
+/// Where a file is shown, as in "Show in Finder".
+pub fn file_manager(os: island.core.Os) -> str {
+    match os {
+        .Mac => "Finder"
+        .Linux => "folder"
+        .Windows => "Explorer"
+    }
+}

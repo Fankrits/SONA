@@ -21,7 +21,7 @@ priv fn choose_in_window(mut s: island.State, id: ui.Id) {
 }
 
 priv fn window_state(page: island.Page) -> island.State {
-    island.State { mac: true, settings_open: true, page, login: .Off, updates: .Manual }
+    island.State { settings_open: true, page, login: .Off, updates: .Manual }
 }
 
 test "the sidebar changes pages" {
@@ -175,17 +175,56 @@ test "the about page checks for updates, or points to the releases" {
     assert s.actions[2] == .OpenLink(.Releases)
 }
 
-test "off macOS the settings window leaves out what only macOS has" {
+test "off macOS the settings window keeps every feature and words it for the system" {
     let s = window_state(.General)
-    s.mac = false
+    s.os = .Linux
     let assets = island.Assets.new()
     let w = ui.Scene.open<island.Msg>(512, WINDOW_W, WINDOW_H)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.settings_window(s, assets, mut v) })
     let sidebar = ui.key("window").child("sidebar")
-    assert w.rect_of(sidebar.child("shelf")) is .None && w.rect_of(sidebar.child("airdrop")) is .None
-    assert !(w.rect_of(sidebar.child("appearance")) is .None)
-    assert w.rect_of(in_page("startup")) is .None && !(w.rect_of(in_page("data")) is .None)
+    assert !(w.rect_of(sidebar.child("shelf")) is .None) && !(w.rect_of(sidebar.child("clipboard")) is .None)
+    assert !(w.rect_of(in_page("startup")) is .None) && !(w.rect_of(in_page("data")) is .None)
+    // The Dock and AirDrop are macOS's own.
+    assert w.rect_of(in_page("where").child("dock")) is .None
+    s.page = .Shelf
+    let w2 = ui.Scene.open<island.Msg>(512, WINDOW_W, WINDOW_H)
+    let _ = w2.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.settings_window(s, assets, mut v) })
+    assert !(w2.rect_of(in_page("files")) is .None)
+    assert w2.rect_of(in_page("airdrop")) is .None
+}
+
+test "a release found by the app's own check is offered for download" {
+    let s = window_state(.About)
+    s.os = .Windows
+    island.found_release(mut s, "{\"tag_name\": \"v99.0.0\", \"other\": 1}")
+    assert s.release == .Newer("99.0.0")
+    choose_in_window(mut s, in_page("updates").child("check").child("download"))
+    assert s.actions[0] == .OpenLink(.Releases)
+    island.found_release(mut s, "{\"tag_name\": \"v${island.VERSION}\"}")
+    assert s.release == .Current
+    island.found_release(mut s, "")
+    assert s.release == .Failed
+    choose_in_window(mut s, in_page("updates").child("check").child("now"))
+    assert s.actions[1] == .CheckUpdates
+}
+
+test "off macOS the tray's update check opens the About page, which shows the answer" {
+    let s = island.State { os: .Linux }
+    island.on_native(mut s, .Menu(.Updates), island.Now {})
+    assert s.settings_open && s.page == .About && s.actions == [.CheckUpdates]
+    let mac = island.State {}
+    island.on_native(mut mac, .Menu(.Updates), island.Now {})
+    assert !mac.settings_open && mac.actions == [.CheckUpdates]
+}
+
+test "where the desktop holds the shortcuts its names are shown" {
+    let s = window_state(.Search)
+    s.os = .Linux
+    s.shortcut_mode = .Desktop
+    s.desktop_shortcuts = ["Meta+Space"]
+    assert s.desktop_shortcut(.Search) == "Meta+Space"
+    assert s.desktop_shortcut(.Agent) == "Set in system settings"
 }
 
 test "the system's numbers for the login item and the updater" {
@@ -199,7 +238,7 @@ test "the search page toggles sources, engine, shortcut, max results and display
     choose_in_window(mut s, in_page("what").child("shortcut").child("pick"))
     assert s.recording == .Some(.Search) && s.hotkey(.Agent).is_off()
     island.update(mut s, .SetShortcut { slot: .Search, shortcut: island.core.Shortcut { key: "space", control: true } }, island.Now {})
-    assert s.recording is .None && s.settings.search_shortcut.label() == "⌃Space"
+    assert s.recording is .None && s.settings.search_shortcut.label(.Mac) == "⌃Space"
     choose_in_window(mut s, in_page("sources").child("files").child("action"))
     assert !s.settings.search_files_on
     choose_in_window(mut s, in_page("web").child("engine").child("pick").child("items").child("DDG"))
@@ -249,7 +288,7 @@ test "a changed shortcut can go back to its default" {
     let s = window_state(.Clipboard)
     s.settings.set_shortcut(.Clipboard, island.core.Shortcut {})
     choose_in_window(mut s, in_page("what").child("shortcut").child("reset"))
-    assert s.settings.clipboard_shortcut.label() == "⌥V"
+    assert s.settings.clipboard_shortcut.label(.Mac) == "⌥V"
 }
 
 test "a recorder left waiting gives up, so the shortcuts come back" {
@@ -262,10 +301,20 @@ test "a recorder left waiting gives up, so the shortcuts come back" {
     assert s.recording is .None && !s.hotkey(.Search).is_off()
 }
 
+test "off macOS a shortcut needs more than Ctrl for the keys apps use" {
+    let s = window_state(.Clipboard)
+    s.os = .Linux
+    // Blood UI reports Ctrl as the command key off macOS.
+    press_at_recorder(mut s, .Char { ch: 'c' }, ui.Mods { cmd: true })
+    assert s.shortcut_error == .Some((.Clipboard, "Add Alt or Shift")) && s.recording == .Some(.Clipboard)
+    press_at_recorder(mut s, .Char { ch: 'c' }, ui.Mods { cmd: true, opt: true })
+    assert s.shortcut_error is .None && s.settings.clipboard_shortcut.label(.Linux) == "Ctrl+Alt+C"
+}
+
 test "Command and Space can open search" {
     let s = window_state(.Clipboard)
     press_at_recorder(mut s, .Space, ui.Mods { cmd: true })
-    assert s.settings.clipboard_shortcut.label() == "⌘Space"
+    assert s.settings.clipboard_shortcut.label(.Mac) == "⌘Space"
 }
 
 test "keys another action has are refused with its name" {
@@ -273,7 +322,7 @@ test "keys another action has are refused with its name" {
     // Search's own keys.
     press_at_recorder(mut s, .Space, ui.Mods { opt: true })
     assert s.shortcut_error == .Some((.Clipboard, "Used by Search")) && s.recording == .Some(.Clipboard)
-    assert s.settings.clipboard_shortcut.label() == "⌥V" && s.settings.search_shortcut.label() == "⌥Space"
+    assert s.settings.clipboard_shortcut.label(.Mac) == "⌥V" && s.settings.search_shortcut.label(.Mac) == "⌥Space"
     press_at_recorder(mut s, .Space, ui.Mods { opt: true, shift: true })
-    assert s.shortcut_error is .None && s.settings.clipboard_shortcut.label() == "⌥⇧Space"
+    assert s.shortcut_error is .None && s.settings.clipboard_shortcut.label(.Mac) == "⌥⇧Space"
 }

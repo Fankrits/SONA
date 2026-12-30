@@ -1,5 +1,5 @@
-/// What the macOS side reports (app/native/desktop_mac.m). One event is a list of fields
-/// separated by NUL bytes, because a file path may hold any other character.
+/// What the native side reports (app/native/). One event is a list of fields separated by NUL
+/// bytes, because a file path may hold any other character.
 namespace island.core
 
 /// The entries of the menu bar item's menu.
@@ -11,6 +11,9 @@ pub enum NativeEvent {
     /// Files are being dragged over the island, this many points right of its center.
     DragOver(f32)
     DragLeave
+    /// Sideways scrolling over the open island, this many points. Only Linux reports it here;
+    /// elsewhere it reaches the views.
+    Swipe(f32)
     /// Files were let go on the island. Files that do not exist yet (from Photos, say) send a
     /// drop with no paths, and `Promised` once the source has written them.
     Drop(f32, Vec<str>)
@@ -22,7 +25,7 @@ pub enum NativeEvent {
     Picked(island.core.DropZone, Vec<str>)
     /// A QuickLook thumbnail is ready in the native cache for this path.
     Thumbnail(str)
-    /// The global search shortcut (Option+Space) was pressed.
+    /// The global search shortcut was pressed.
     HotkeySearch
     /// The global toggle-agent shortcut was pressed.
     HotkeyAgent
@@ -40,6 +43,10 @@ pub fn parse_native(bytes: [u8]) -> Option<island.core.NativeEvent> {
     let kind = parts[0].clone()
     let second: str = if parts.len() > 1 { parts[1].clone() } else { "" }
     if kind == "leave" { return .Some(.DragLeave) }
+    if kind == "swipe" {
+        let .Some(dx) = (try std.num.parse_f32(second)).ok() else { return .None }
+        return .Some(.Swipe(dx))
+    }
     if kind == "over" {
         let .Some(dx) = (try std.num.parse_f32(second)).ok() else { return .None }
         return .Some(.DragOver(dx))

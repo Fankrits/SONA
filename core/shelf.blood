@@ -48,14 +48,6 @@ pub fn Shelf.file(s: island.core.Shelf, i: u64) -> Option<str> {
     if i < s.files.len() { .Some(s.files[i].clone()) } else { .None }
 }
 
-/// The last part of a path, which is what a tile shows.
-pub fn file_name(path: str) -> str {
-    let trimmed = if path.ends_with("/") && path.len() > 1 { path[0..path.len() - 1].clone() } else { path.clone() }
-    let parts = trimmed.split("/")
-    if parts.len() == 0 || parts[parts.len() - 1].is_empty() { return trimmed }
-    parts[parts.len() - 1].clone()
-}
-
 @derive(std.Json)
 priv struct ShelfFile {
     files: Vec<str> = []

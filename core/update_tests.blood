@@ -1,0 +1,21 @@
+namespace island.core
+
+test "a release tag is read out of GitHub's answer, which holds much else" {
+    let json = "{\"url\":\"https://api.github.com/x\",\"tag_name\":\"v0.4.0\",\"prerelease\":false,\"assets\":[{\"name\":\"a\"}]}"
+    assert release_tag(json) == .Some("v0.4.0")
+    assert release_tag("{\"message\":\"Not Found\"}") is .None
+    assert release_tag("<html>rate limited</html>") is .None
+}
+
+test "only a later version counts as newer" {
+    assert newer_version("v0.4.0", "0.3.0") == .Some("0.4.0")
+    assert newer_version("v0.3.1", "0.3.0") == .Some("0.3.1")
+    assert newer_version("v0.10.0", "0.9.9") == .Some("0.10.0")
+    assert newer_version("1.0", "0.9.0") == .Some("1.0")
+    assert newer_version("v0.3.0", "0.3.0") is .None
+    assert newer_version("v0.3", "0.3.0") is .None
+    assert newer_version("v0.2.9", "0.3.0") is .None
+    assert newer_version("nightly", "0.3.0") is .None
+    assert newer_version("v1.0.0-rc1", "0.3.0") is .None
+    assert newer_version("", "0.3.0") is .None
+}

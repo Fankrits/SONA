@@ -1,0 +1,95 @@
+/// The app's own check for a newer release on Linux and Windows: `curl`, which Windows ships
+/// too, asks GitHub without blocking the event loop. macOS has its updater instead.
+namespace island
+
+priv const LATEST_RELEASE: str = "https://api.github.com/repos/Fankrits/SONA/releases/latest"
+/// How long after one automatic check the next is due.
+priv const CHECK_EVERY_NS: u64 = 86_400_000_000_000
+
+/// At most one request at a time.
+pub linear struct ReleaseCheck {
+    active: Option<std.sys.IoChild>
+    /// When the next automatic check is due.
+    next_ns: u64 = 0
+    /// The request was not asked for, so a newer version is brought to the front.
+    unasked: bool = false
+}
+
+pub fn ReleaseCheck.new() -> island.ReleaseCheck { island.ReleaseCheck { active: .None } }
+
+/// Starts the check `.Checking` asks for, or the daily one when it is due, and takes in the
+/// answer. True when the state changed.
+pub fn ReleaseCheck.step(mut c: island.ReleaseCheck, mut s: island.State) -> bool needs { std.sys.Process } {
+    if s.os is .Mac { return false }
+    let changed = false
+    if s.settings.check_updates && c.active is .None && s.release != .Checking && s.now.mono_ns >= c.next_ns {
+        c.next_ns = s.now.mono_ns + CHECK_EVERY_NS
+        c.unasked = true
+        s.release = .Checking
+        changed = true
+    }
+    if s.release == .Checking && c.active is .None && !island.ReleaseCheck.start(mut c) {
+        s.release = .Failed
+        return true
+    }
+    if island.ReleaseCheck.poll(mut c) is .Some(answer) {
+        island.found_release(mut s, answer)
+        if c.unasked && s.release is .Newer(_) { island.show_settings(mut s, .About) }
+        c.unasked = false
+        changed = true
+    }
+    changed
+}
+
+/// False when `curl` cannot be started.
+priv fn ReleaseCheck.start(mut c: island.ReleaseCheck) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("curl")
+    // Quiet, failing on an HTTP error, following redirects, and giving up after a while.
+    cmd.args = ["--silent", "--fail", "--location", "--max-time", "20", "--user-agent", "SONA", LATEST_RELEASE]
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Null
+    let spawned = try std.sys.spawn_io(cmd, options)
+    match move spawned {
+        .Ok(child) => {
+            island.ReleaseCheck.keep(mut c, move child)
+            true
+        }
+        .Err(_) => false
+    }
+}
+
+/// `.None` while there is nothing to report; then the answer, empty when the request failed.
+priv fn ReleaseCheck.poll(mut c: island.ReleaseCheck) -> Option<str> needs { std.sys.Process } {
+    let taken = std.mem.replace(mut c.active, .None)
+    match move taken {
+        .None => .None
+        .Some(child) => {
+            let exit = child.wait_within(0) ?? .None
+            if exit is .None {
+                island.ReleaseCheck.keep(mut c, move child)
+                return .None
+            }
+            let output = try child.close()
+            match move output {
+                .Ok(out) => .Some(if out.status == (std.sys.Exit.Code { code: 0 }) { out.stdout } else { "" })
+                .Err(_) => .Some("")
+            }
+        }
+    }
+}
+
+priv fn ReleaseCheck.keep(mut c: island.ReleaseCheck, move child: std.sys.IoChild) needs { std.sys.Process } {
+    let old = std.mem.replace(mut c.active, .Some(move child))
+    match move old {
+        .Some(previous) => previous.abort()
+        .None => {}
+    }
+}
+
+pub fn ReleaseCheck.stop(move c: island.ReleaseCheck) needs { std.sys.Process } {
+    let island.ReleaseCheck { active, .. } = move c
+    match move active {
+        .Some(child) => child.abort()
+        .None => {}
+    }
+}

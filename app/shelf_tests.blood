@@ -1,7 +1,7 @@
 namespace island
 
 priv fn mac_state(tab: island.Tab) -> island.State {
-    island.State { mac: true, presence: island.core.Presence { open: true }, tab }
+    island.State { presence: island.core.Presence { open: true }, tab }
 }
 
 priv fn with_files(mut s: island.State) {
@@ -9,7 +9,7 @@ priv fn with_files(mut s: island.State) {
 }
 
 test "a disabled feature's tab gives way to another" {
-    let s = State { mac: true, tab: .Music }
+    let s = State { tab: .Music }
     s.settings.music = false
     assert s.shown_tab() == .Some(.Shelf)
     s.settings.shelf = false
@@ -67,7 +67,7 @@ test "moving a pressed tile starts a drag out, a still release opens it" {
 }
 
 test "dragging files over the closed island opens it, and leaving closes it" {
-    let s = State { mac: true }
+    let s = State {}
     on_native(mut s, .DragOver(0.0), Now { mono_ns: SEC })
     assert s.presence.open && s.drag == .Some(0.0)
     update(mut s, .Hover(false), Now { mono_ns: SEC })
@@ -77,7 +77,7 @@ test "dragging files over the closed island opens it, and leaving closes it" {
 }
 
 test "files dropped on the shelf side are kept, on the AirDrop side sent" {
-    let s = State { mac: true }
+    let s = State {}
     on_native(mut s, .DragOver(-100.0), Now {})
     on_native(mut s, .Drop(-100.0, ["/tmp/a"]), Now {})
     assert s.shelf.files.len() == 1 && s.tab == .Shelf && s.actions.is_empty()
@@ -90,7 +90,7 @@ test "files dropped on the shelf side are kept, on the AirDrop side sent" {
 }
 
 test "promised files join the shelf later without opening a closed island" {
-    let s = State { mac: true }
+    let s = State {}
     on_native(mut s, .DragOver(-100.0), Now {})
     on_native(mut s, .Drop(-100.0, []), Now {})
     assert s.drag is .None && s.shelf.files.is_empty()
@@ -101,11 +101,34 @@ test "promised files join the shelf later without opening a closed island" {
     assert s.actions.len() == 1 && s.actions[0] == .Airdrop(["/tmp/mail.eml"])
 }
 
-test "drops do nothing when the shelf and AirDrop are off, or off macOS" {
+test "pruning keeps the folders the shelf points into, with Windows separators" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("C:/drops/kept")?
+        std.sys.Fs.make_dir_all("C:/drops/gone")?
+        std.sys.write_text("C:/drops/kept/a.png", "a")?
+        std.sys.write_text("C:/drops/gone/b.png", "b")?
+        let shelf = island.core.Shelf {}
+        shelf.add(["C:\\drops\\kept\\a.png"])
+        island.prune_drops("C:/drops", shelf, [])
+        assert std.sys.Fs.exists("C:/drops/kept/a.png")? && !std.sys.Fs.exists("C:/drops/gone/b.png")?
+    }
+}
+
+test "drops do nothing when the shelf and AirDrop are off" {
     let s = State {}
+    s.settings.shelf = false
+    s.settings.airdrop = false
     on_native(mut s, .DragOver(0.0), Now {})
     on_native(mut s, .Drop(0.0, ["/tmp/a"]), Now {})
     assert !s.presence.open && s.shelf.files.is_empty()
+}
+
+test "off macOS the whole width is the shelf, with no AirDrop" {
+    let s = State { os: .Linux }
+    on_native(mut s, .DragOver(150.0), Now {})
+    on_native(mut s, .Drop(150.0, ["/tmp/a"]), Now {})
+    assert s.shelf.files == ["/tmp/a"] && s.tab == .Shelf && s.actions.is_empty()
+    assert !s.zones().airdrop && s.menu_flags() & 4 == 0
 }
 
 test "a file dragged off the shelf goes only when asked and taken" {
@@ -132,7 +155,7 @@ test "a file dragged off the shelf goes only when asked and taken" {
 }
 
 test "the menu bar item's entries do what they say" {
-    let s = State { mac: true }
+    let s = State {}
     with_files(mut s)
     on_native(mut s, .Menu(.Shelf), Now {})
     assert s.presence.open && s.tab == .Shelf
@@ -146,7 +169,7 @@ test "the menu bar item's entries do what they say" {
 }
 
 test "the menu bar item offers what is switched on" {
-    let s = State { mac: true }
+    let s = State {}
     assert s.menu_flags() == 7
     with_files(mut s)
     s.updates = .Manual
@@ -154,7 +177,7 @@ test "the menu bar item offers what is switched on" {
     s.settings.shelf = false
     assert s.menu_flags() == 29
     s.settings.menu_bar = false
-    s.mac = false
+    s.os = .Linux
     assert s.menu_flags() == 24
 }
 

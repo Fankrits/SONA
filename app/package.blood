@@ -8,14 +8,31 @@ Package {
     ffi: Ffi {
         symbols: ["sona_*"]
         macos: Link {
-            c_sources: ["native/pin_mac.m", "native/desktop_mac.m"]
+            c_sources: ["native/pin_mac.m", "native/desktop_mac.m", "native/shim_mac.c"]
             c_flags: ["-fobjc-arc"]
             frameworks: ["AppKit", "ApplicationServices", "Carbon", "ImageIO", "QuartzCore", "QuickLookThumbnailing", "ServiceManagement", "UniformTypeIdentifiers"]
         }
-        linux: Link { c_sources: ["native/pin_stub.c", "native/desktop_stub.c"] }
+        linux: Link {
+            c_sources: [
+                "native/common/commands.c", "native/common/events.c", "native/common/menu.c",
+                "native/common/sha256.c", "native/common/sound.c",
+                "native/linux/clipboard.c", "native/linux/dbus.c", "native/linux/desktop.c", "native/linux/dnd.c",
+                "native/linux/files.c", "native/linux/hotkeys.c", "native/linux/instance.c", "native/linux/loop.c",
+                "native/linux/portal.c", "native/linux/process.c", "native/linux/selection.c",
+                "native/linux/tray.c", "native/linux/window.c", "native/linux/x11.c",
+            ]
+            libs: ["xcb", "xcb-shape", "xcb-xfixes", "xkbcommon", "m", "dl"]
+        }
         windows: Link {
-            c_sources: ["native/pin_stub.c", "native/desktop_stub.c"]
-            libs: ["shell32"]
+            c_sources: [
+                "native/common/commands.c", "native/common/events.c", "native/common/menu.c",
+                "native/common/sha256.c", "native/common/sound.c",
+                "native/windows/apps.c", "native/windows/clipboard.c", "native/windows/desktop.c",
+                "native/windows/dnd.c", "native/windows/hotkeys.c", "native/windows/images.c",
+                "native/windows/instance.c", "native/windows/loop.c", "native/windows/tray.c",
+                "native/windows/util.c", "native/windows/window.c",
+            ]
+            libs: ["advapi32", "gdi32", "ole32", "shell32", "user32", "uuid", "windowscodecs", "winmm"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

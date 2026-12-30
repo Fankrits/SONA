@@ -1,0 +1,78 @@
+/// The applications installed on Linux, listed from their desktop files, and their pictures.
+namespace island
+
+priv const ENTRY_MAX_BYTES: u64 = 65536
+/// Subfolders of `applications`, such as `kde4`, are looked into this deep.
+priv const APP_DEPTH: u64 = 2
+
+/// Where applications and their icons are installed, the most preferred first.
+priv fn data_dirs() -> Vec<str> needs { std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    let out: Vec<str> = []
+    out.push(std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "${home}/.local/share")
+    let system = std.sys.Env.var_non_empty("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share"
+    for dir in system.split(":") {
+        if dir.starts_with("/") { out.push(dir.clone()) }
+    }
+    // Flatpak and snap list theirs too, when the session's variable does not already.
+    for extra in ["/var/lib/flatpak/exports/share", "${home}/.local/share/flatpak/exports/share", "/var/lib/snapd/desktop"] {
+        if !out.contains(extra.clone()) { out.push(extra.clone()) }
+    }
+    out
+}
+
+/// The desktop files under `folder`, each with its desktop id, which decides what overrides
+/// what.
+priv fn desktop_files(folder: str, prefix: str, depth: u64, mut out: Vec<(str, str)>) needs { std.sys.Fs } {
+    let .Some(entries) = (try std.sys.Fs.list(folder)).ok() else { return }
+    for i in 0..entries.len() {
+        let name = entries[i].name.clone()
+        let path = "${folder}/${name}"
+        if entries[i].kind is .Dir {
+            if depth > 1 { island.desktop_files(path, "${prefix}${name}-", depth - 1, mut out) }
+        } else if name.ends_with(".desktop") {
+            out.push(("${prefix}${name}", path))
+        }
+    }
+}
+
+priv fn read_entry(path: str, desktop: str, lang: str) -> Option<island.core.DesktopEntry> needs { std.sys.Fs } {
+    let .Some(bytes) = (try std.sys.Fs.read_regular_bounded(path, ENTRY_MAX_BYTES)).ok() else { return .None }
+    island.core.parse_desktop_entry(std.text.from_utf8_lossy(bytes.view_of()), desktop, lang)
+}
+
+/// Every application the menus of this session would list.
+pub fn scan_desktop_apps() -> Vec<island.core.App> needs { std.sys.Env, std.sys.Fs } {
+    let desktop = std.sys.Env.var_non_empty("XDG_CURRENT_DESKTOP") ?? ""
+    let lang = std.sys.Env.var_non_empty("LC_ALL")
+        ?? std.sys.Env.var_non_empty("LC_MESSAGES")
+        ?? std.sys.Env.var_non_empty("LANG")
+        ?? ""
+    let seen: Vec<str> = []
+    let apps: Vec<island.core.App> = []
+    for dir in island.data_dirs() {
+        let files: Vec<(str, str)> = []
+        island.desktop_files("${dir}/applications", "", APP_DEPTH, mut files)
+        for i in 0..files.len() {
+            // A file in a preferred folder replaces the same one further on, even to hide it.
+            if seen.contains(files[i].0.clone()) { continue }
+            seen.push(files[i].0.clone())
+            let path = files[i].1.clone()
+            if island.read_entry(path, desktop, lang) is .Some(entry) {
+                apps.push(island.core.App { name: entry.name, target: "app:${path}" })
+            }
+        }
+    }
+    apps
+}
+
+/// The file holding the picture of the app a desktop file describes, if one is installed.
+pub fn desktop_app_icon(desktop_file: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let desktop = std.sys.Env.var_non_empty("XDG_CURRENT_DESKTOP") ?? ""
+    let .Some(entry) = island.read_entry(desktop_file, desktop, "") else { return .None }
+    let candidates = island.core.icon_candidates(entry.icon, island.data_dirs())
+    for i in 0..candidates.len() {
+        if std.sys.Fs.exists(candidates[i].clone()) ?? false { return .Some(candidates[i].clone()) }
+    }
+    .None
+}

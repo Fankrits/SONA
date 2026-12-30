@@ -1,12 +1,16 @@
-/// What only the operating system can do for the island: file drag and drop, AirDrop, the menu bar
-/// item, file panels, thumbnails, login items and updates. macOS does all of it
-/// (native/desktop_mac.m); elsewhere every call does nothing but open a web page
-/// (native/desktop_stub.c). What happens on the system's side comes back as events: a pipe wakes
-/// the event loop, and `next_event` hands them out one at a time (see core/native.blood).
+/// What only the operating system can do for the island: file drag and drop, the menu bar or
+/// tray item, global shortcuts, the clipboard, file panels, login items, and on macOS AirDrop,
+/// thumbnails and updates. macOS does it in native/desktop_mac.m, Linux in native/linux and
+/// Windows in native/windows (see native/sona.h). What happens on the system's side comes back as
+/// events: the loop is woken, and `next_event` hands them out one at a time (core/native.blood).
 namespace island
 
 pub extern service Desktop {
-    /// Starts collecting events, keeping promised files under `drops`. The pipe to watch, or -1.
+    /// 1 for the first instance. A later one hands `command` (such as `search`) to it and gets
+    /// 0, to quit at once. Asked before anything else.
+    fn claim_instance(command: [u8]) -> u32 = "sona_claim_instance";
+    /// Starts collecting events, keeping promised files under `drops`. The descriptor to watch,
+    /// or -1.
     fn start(drops: [u8]) -> i32 = "sona_start";
     /// Lets files be dropped on the island's window, or with 0 refuses them. Safe to call again.
     fn accept_drops(on: u32) = "sona_accept_drops";
@@ -14,8 +18,12 @@ pub extern service Desktop {
     fn set_paste_attach(on: u32) = "sona_set_paste_attach";
     fn set_key_window(on: u32) = "sona_set_key_window";
     fn set_hotkey(slot: u32, mods: u32, key: [u8]) = "sona_set_hotkey";
-    /// 1 when macOS itself holds these keys.
+    /// 1 when the system or another app holds these keys.
     fn system_hotkey(mods: u32, key: [u8]) -> u32 = "sona_system_hotkey";
+    /// 0 the app records its shortcuts, 1 the desktop's settings hold them, 2 there are none.
+    fn shortcut_mode() -> u32 = "sona_shortcut_mode";
+    /// The desktop's name for a slot's keys when it holds them, or 0.
+    fn shortcut_label(slot: u32, mut out: [u8]) -> u64 = "sona_shortcut_label";
     /// A pressed key's name in the Latin layout, or 0 to keep the name it has.
     fn latin_key(key: [u8], mut out: [u8]) -> u64 = "sona_latin_key";
     fn read_text_input(mode: u32, mut buf: [u8]) -> u64 = "sona_read_text_input";
@@ -24,25 +32,32 @@ pub extern service Desktop {
     fn read_clipboard(on: u32, folder: [u8], mut buf: [u8]) -> u64 = "sona_read_clipboard";
     /// Puts the picture at `path` on the clipboard.
     fn copy_image(path: [u8]) = "sona_copy_image";
+    /// 1 when the clipboard held files or a picture, which go to the agent by a `picked` event.
+    fn paste_attach() -> u32 = "sona_paste_attach";
     /// Copies the next event into `out` and returns its length, or 0 when none waits.
     fn next_event(mut out: [u8]) -> u64 = "sona_next_event";
     /// Drags the file from the pointer. A `dragend` event follows.
     fn drag_file(path: [u8]) = "sona_drag_file";
     /// Shows the menu bar item as `State.menu_flags` says. Safe to call again.
     fn menu(flags: u32) = "sona_menu";
+    /// The tray item's picture, straight-alpha RGBA, `size` pixels square.
+    fn set_tray_icon(rgba: [u8], size: u32) = "sona_set_tray_icon";
     /// Sends the files, NUL separated, by AirDrop.
     fn airdrop(paths: [u8]) = "sona_airdrop";
     /// A file panel for the shelf (0) or AirDrop (1), answered by a `picked` event.
     fn choose_files(zone: u32) = "sona_choose_files";
-    /// Opens a file, a folder, an https address or `login-items` (System Settings).
+    /// Opens a file, a folder, an https address or `login-items` (the startup settings), an app
+    /// (`app:`), or shows a file in its folder (`reveal:`).
     fn open_target(target: [u8]) = "sona_open";
+    /// The installed apps as `name\ttarget` lines where the system keeps the list, or 0.
+    fn installed_apps(mut out: [u8]) -> u64 = "sona_installed_apps";
     /// A 96 by 96 straight-alpha RGBA picture of the file, or of the app for an empty path.
     /// 1 when `rgba` was filled.
     fn thumbnail(path: [u8], mut rgba: [u8]) -> u64 = "sona_thumbnail";
     /// The system's full-colour 96 by 96 straight-alpha RGBA AirDrop icon. 1 when `rgba` was filled.
     fn airdrop_icon(mut rgba: [u8]) -> u64 = "sona_airdrop_icon";
     fn chime() = "sona_chime";
-    /// -1 not available, 0 off, 1 on, 2 waiting for approval in System Settings.
+    /// -1 not available, 0 off, 1 on, 2 turned off or waiting for approval in the system's settings.
     fn login_status() -> i32 = "sona_login_status";
     fn set_login(on: u32) -> i32 = "sona_set_login";
     /// -1 no updater, 0 checks when asked, 1 checks on its own.

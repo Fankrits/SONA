@@ -1,5 +1,7 @@
 # The .deb, .rpm and Arch packages. package.sh runs nfpm inside its staged usr/ tree.
-# playerctl reads and controls the music player; curl fetches covers kept on a server.
+# Recommended programs, each for one feature: playerctl (music), curl (covers and update checks),
+# xdg-utils and glib (opening files and apps), a sound player (the timer's chime), zenity
+# (choosing files where no portal offers a chooser).
 name: sona
 arch: amd64
 platform: linux
@@ -18,8 +20,8 @@ archlinux:
 contents:
   - src: usr/bin/sona
     dst: /usr/bin/sona
-  - src: usr/share/applications/sona.desktop
-    dst: /usr/share/applications/sona.desktop
+  - src: usr/share/applications/io.github.fankrits.sona.desktop
+    dst: /usr/share/applications/io.github.fankrits.sona.desktop
   - src: usr/share/icons/hicolor/scalable/apps/sona.svg
     dst: /usr/share/icons/hicolor/scalable/apps/sona.svg
   - src: usr/share/icons/hicolor/256x256/apps/sona.png
@@ -40,10 +42,17 @@ overrides:
       - libwayland-client0
       - libxcb1
       - libxcb-randr0
+      - libxcb-shape0
+      - libxcb-xfixes0
       - libxkbcommon0
+      - libdbus-1-3
     recommends:
       - playerctl
       - curl
+      - xdg-utils
+      - libglib2.0-bin
+      - pipewire-bin | pulseaudio-utils | alsa-utils
+      - zenity | kdialog
       - mesa-vulkan-drivers
   rpm:
     # Library names rather than package names, so one .rpm installs on Fedora and openSUSE.
@@ -57,10 +66,17 @@ overrides:
       - libwayland-client.so.0()(64bit)
       - libxcb.so.1()(64bit)
       - libxcb-randr.so.0()(64bit)
+      - libxcb-shape.so.0()(64bit)
+      - libxcb-xfixes.so.0()(64bit)
       - libxkbcommon.so.0()(64bit)
+      - libdbus-1.so.3()(64bit)
     recommends:
       - playerctl
       - curl
+      - xdg-utils
+      - glib2
+      - pipewire-utils
+      - zenity
       - mesa-vulkan-drivers
   archlinux:
     depends:
@@ -73,7 +89,12 @@ overrides:
       - libxkbcommon
       - vulkan-icd-loader
       - wayland
+      - dbus
     # nfpm lists these as optional dependencies on Arch.
     recommends:
       - "playerctl: show and control the music player"
-      - "curl: covers kept on a server"
+      - "curl: covers kept on a server, and update checks"
+      - "xdg-utils: open files and links"
+      - "glib2: launch apps from search"
+      - "pipewire: the timer's chime"
+      - "zenity: choose files where no portal offers a chooser"

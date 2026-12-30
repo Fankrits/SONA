@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=SONA
+Comment=Timer, music and more in a notch at the top of the screen
+Exec=sona
+Icon=sona
+Terminal=false
+Categories=Utility;
+Keywords=notch;island;music;timer;shelf;clipboard;search;
+StartupNotify=false
+# The window's class, so the desktop shows this entry's name and icon for it.
+StartupWMClass=Sona

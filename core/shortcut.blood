@@ -1,4 +1,4 @@
-/// Global keyboard shortcuts (macOS), as chosen by pressing them.
+/// Global keyboard shortcuts, as chosen by pressing them.
 namespace island.core
 
 /// A key and what is held with it. `key` is the character, or a name such as `space` or `f5`;
@@ -25,12 +25,24 @@ pub fn ShortcutSlot.name(slot: island.core.ShortcutSlot) -> str {
     }
 }
 
+/// The `sona --<command>` that does what a slot's shortcut does, for desktops whose own
+/// keyboard settings bind commands.
+pub fn ShortcutSlot.command(slot: island.core.ShortcutSlot) -> str {
+    match slot {
+        .Search => "search"
+        .Agent => "agent"
+        .Send => "send-agent"
+        .Clipboard => "clipboard"
+    }
+}
+
 pub const SHORTCUT_SLOTS: [island.core.ShortcutSlot; 4] = [.Search, .Agent, .Send, .Clipboard]
 
-/// Keys that are not a character, with how each is shown.
-priv const NAMED_KEYS: [(str, str); 10] = [
-    ("space", "Space"), ("enter", "↩"), ("left", "←"), ("right", "→"), ("up", "↑"),
-    ("down", "↓"), ("home", "↖"), ("end", "↘"), ("pageup", "⇞"), ("pagedown", "⇟")
+/// Keys that are not a character, with how macOS and the other desktops write each.
+priv const NAMED_KEYS: [(str, str, str); 10] = [
+    ("space", "Space", "Space"), ("enter", "↩", "Enter"), ("left", "←", "Left"), ("right", "→", "Right"),
+    ("up", "↑", "Up"), ("down", "↓", "Down"), ("home", "↖", "Home"), ("end", "↘", "End"),
+    ("pageup", "⇞", "Page Up"), ("pagedown", "⇟", "Page Down")
 ]
 
 priv fn is_function_key(key: str) -> bool {
@@ -98,17 +110,20 @@ pub fn parse_shortcut(text: str) -> Option<island.core.Shortcut> {
     .Some(out)
 }
 
-/// The shortcut as macOS menus write it, such as `⌃⌥V`.
-pub fn Shortcut.label(s: island.core.Shortcut) -> str {
+/// The shortcut as the desktop's menus write it: `⌃⌥V` on macOS, `Ctrl+Alt+V` elsewhere,
+/// where Command is Ctrl and Control is the Super or Windows key.
+pub fn Shortcut.label(s: island.core.Shortcut, os: island.core.Os) -> str {
     if s.is_off() { return "Off" }
     let out = ""
-    if s.control { out.push("⌃") }
-    if s.option { out.push("⌥") }
-    if s.shift { out.push("⇧") }
-    if s.cmd { out.push("⌘") }
+    let mac = os is .Mac
+    if s.control { out.push(if mac { "⌃" } else if os is .Windows { "Win+" } else { "Super+" }) }
+    if !mac && s.cmd { out.push("Ctrl+") }
+    if s.option { out.push(if mac { "⌥" } else { "Alt+" }) }
+    if s.shift { out.push(if mac { "⇧" } else { "Shift+" }) }
+    if mac && s.cmd { out.push("⌘") }
     for i in 0..NAMED_KEYS.len() {
         if NAMED_KEYS[i].0 == s.key {
-            out.push(NAMED_KEYS[i].1)
+            out.push(if mac { NAMED_KEYS[i].1 } else { NAMED_KEYS[i].2 })
             return out
         }
     }

@@ -1,7 +1,7 @@
 namespace island
 
 priv fn clipboard_state() -> island.State {
-    island.State { mac: true, presence: island.core.Presence { open: true }, tab: .Clipboard }
+    island.State { presence: island.core.Presence { open: true }, tab: .Clipboard }
 }
 
 test "a click copies, pins and removes on the clipboard tab" {
@@ -48,8 +48,20 @@ test "pruning removes only the pictures no entry points at" {
     }
 }
 
+test "pruning keeps a picture named with Windows separators" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("C:/clips")?
+        std.sys.write_text("C:/clips/kept.png", "k")?
+        std.sys.write_text("C:/clips/gone.png", "g")?
+        let clips = island.core.Clips {}
+        clips.add(island.core.image_clip("C:\\clips\\kept.png"))
+        island.prune_clips("C:/clips", clips)
+        assert std.sys.Fs.exists("C:/clips/kept.png")? && !std.sys.Fs.exists("C:/clips/gone.png")?
+    }
+}
+
 test "the shortcut opens the clipboard tab, and closes it again" {
-    let s = island.State { mac: true, tab: .Music }
+    let s = island.State { tab: .Music }
     on_native(mut s, .HotkeyClipboard, Now { mono_ns: 1 })
     assert s.is_clipboard_open()
     on_native(mut s, .HotkeyClipboard, Now { mono_ns: 2 })

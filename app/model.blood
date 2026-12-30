@@ -55,6 +55,22 @@ pub enum LoginItem { Unavailable, Off, On, NeedsApproval }
 @derive(Copy, Eq, Show)
 pub enum Updates { Unavailable, Manual, Automatic }
 
+/// The app's own check for a newer release, where there is no updater: Linux and Windows.
+@derive(Eq, Show)
+pub enum Release {
+    Unchecked
+    Checking
+    Current
+    /// A newer version, such as `0.4.0`.
+    Newer(str)
+    Failed
+}
+
+/// Who holds the global shortcuts: the app, which records them; the desktop's own settings (the
+/// XDG portal on Wayland); or nobody.
+@derive(Copy, Eq, Show)
+pub enum ShortcutMode { Recorded, Desktop, Unavailable }
+
 pub enum Msg {
     Tick
     /// Another animation frame for the equalizer.
@@ -117,6 +133,8 @@ pub enum Msg {
     AgentGotoLine(u64)
     /// The clipboard's text, which may be many lines, into the message.
     AgentPaste
+    /// The clipboard into the search field, or its files to the agent (Linux and Windows).
+    SearchPaste
     /// Moves the highlight in the menu of `/` commands.
     AgentMenuMove(bool)
     AgentPickCommand(u64)
@@ -295,8 +313,19 @@ pub struct State {
     pub cutout: island.core.Cutout = island.core.Cutout {}
     /// A media command waiting for the event loop to hand it to the helper.
     pub outbox: Option<island.core.MediaCommand> = .None
-    /// The shelf, AirDrop, the menu bar item and updates exist: on macOS.
-    pub mac: bool = false
+    /// The desktop the app runs on.
+    pub os: island.core.Os = island.core.Os.Mac
+    /// The window is set up by the system side, so it may show.
+    pub window_ready: bool = true
+    /// Clicks outside the island pass through the window, so it stays at its open size.
+    pub click_through: bool = true
+    /// Who holds the global shortcuts.
+    pub shortcut_mode: island.ShortcutMode = island.ShortcutMode.Recorded
+    /// The desktop's names for each slot's keys, in `SHORTCUT_SLOTS` order, when it holds them.
+    pub desktop_shortcuts: Vec<str> = []
+    pub release: island.Release = island.Release.Unchecked
+    /// Ctrl+V in search asked for the clipboard, which only the event loop can read.
+    pub search_paste: bool = false
     pub shelf: island.core.Shelf = island.core.Shelf {}
     pub clips: island.core.Clips = island.core.Clips {}
     /// The entry last copied from the clipboard tab, to say so beside it.
@@ -327,7 +356,7 @@ pub struct State {
     pub login: island.LoginItem = island.LoginItem.Unavailable
     pub updates: island.Updates = island.Updates.Unavailable
     /// Installed app paths discovered on the device.
-    pub search_apps: Vec<str> = []
+    pub search_apps: Vec<island.core.App> = []
     /// File paths returned by the latest background file search.
     pub search_files: Vec<str> = []
     pub search_field: ui.TextField = ui.TextField {}
@@ -425,10 +454,26 @@ pub fn agent_input_id() -> ui.Id {
     ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("page").child("agent-tab").child("composer").child("input-wrap").child("prompt")
 }
 
+/// The desktop's name for a slot's keys, where it holds them.
+pub fn State.desktop_shortcut(s: island.State, slot: island.core.ShortcutSlot) -> str {
+    for i in 0..island.core.SHORTCUT_SLOTS.len() {
+        if island.core.SHORTCUT_SLOTS[i] == slot && i < s.desktop_shortcuts.len() && !s.desktop_shortcuts[i].is_empty() {
+            return s.desktop_shortcuts[i].clone()
+        }
+    }
+    "Set in system settings"
+}
+
+/// What a shortcut with too little held lacks. Off macOS the command key is Ctrl, which alone
+/// leaves the everyday keys (Copy, Paste and the rest) with the other apps.
+priv fn State.needs_modifier(s: island.State, held: island.core.Shortcut) -> str {
+    if s.os is .Mac { "Add ⌃ or ⌥" } else if held.cmd { "Add Alt or Shift" } else { "Add Ctrl or Alt" }
+}
+
 /// Gives `slot` the keys and stops waiting for them, or says why it cannot have them.
 pub fn State.take_shortcut(mut s: island.State, slot: island.core.ShortcutSlot, shortcut: island.core.Shortcut) -> bool {
     let error: str = if !shortcut.usable() {
-        "Add ⌃ or ⌥"
+        s.needs_modifier(shortcut)
     } else {
         match s.settings.set_shortcut(slot, shortcut) {
             .Some(other) => "Used by ${other.name()}"
@@ -452,7 +497,7 @@ pub fn State.hotkey(s: island.State, slot: island.core.ShortcutSlot) -> island.c
         .Search => s.settings.search
         .Agent => s.settings.agent
         .Send => s.settings.agent
-        .Clipboard => s.mac && s.settings.clipboard
+        .Clipboard => s.settings.clipboard
     }
     if on && s.recording is .None { s.settings.shortcut(slot) } else { island.core.Shortcut {} }
 }
@@ -526,7 +571,7 @@ pub fn State.agent_room(s: island.State) -> bool {
 /// Recomputes `search_results` from the current query, apps, and files.
 pub fn State.refresh_search(mut s: island.State) {
     let q = s.search_field.value.clone()
-    let apps: [str] = if s.settings.search_apps_on { s.search_apps } else { [] }
+    let apps: [island.core.App] = if s.settings.search_apps_on { s.search_apps } else { [] }
     let files: [str] = if s.settings.search_files_on { s.search_files } else { [] }
     s.search_results = island.core.rank_results_with(
         q,
@@ -580,11 +625,11 @@ pub fn State.attach(mut s: island.State, paths: [str]) {
 /// Which drop zones a drag over the island can use.
 pub fn State.zones(s: island.State) -> island.core.Zones {
     let shown = s.shown_tab()
-    let agent = s.mac && s.settings.agent && (shown == .Some(.Agent) || (shown == .Some(.Search) && s.settings.agent_in_search))
-    island.core.Zones { shelf: s.mac && s.settings.shelf, airdrop: s.mac && s.settings.airdrop, agent }
+    let agent = s.settings.agent && (shown == .Some(.Agent) || (shown == .Some(.Search) && s.settings.agent_in_search))
+    island.core.Zones { shelf: s.settings.shelf, airdrop: s.os is .Mac && s.settings.airdrop, agent }
 }
 
-/// What the menu bar item should offer, as the bits native/desktop_mac.m reads.
+/// What the menu bar or tray item should offer, as the bits the native side reads.
 pub fn State.menu_flags(s: island.State) -> u32 {
     let zones = s.zones()
     let flags: u32 = 0
@@ -606,6 +651,15 @@ pub fn login_item(status: i32) -> island.LoginItem {
     }
 }
 
+/// Who holds the shortcuts, as `Desktop.shortcut_mode` numbers it.
+pub fn shortcut_mode_of(code: u32) -> island.ShortcutMode {
+    match code {
+        0 => .Recorded
+        1 => .Desktop
+        _ => .Unavailable
+    }
+}
+
 /// The updater's state as `Desktop.updater_status` numbers it.
 pub fn updates_of(status: i32) -> island.Updates {
     match status {
@@ -619,11 +673,11 @@ pub fn updates_of(status: i32) -> island.Updates {
 /// `.None` when every tab is turned off.
 pub fn State.shown_tab(s: island.State) -> Option<island.Tab> {
     let music = s.settings.music
-    let shelf = s.mac && s.settings.shelf
+    let shelf = s.settings.shelf
     let timer = s.settings.timer
     let search = s.settings.search
     let agent = s.settings.agent
-    let clipboard = s.mac && s.settings.clipboard
+    let clipboard = s.settings.clipboard
     match s.tab {
         .Music if music => .Some(.Music)
         .Shelf if shelf => .Some(.Shelf)
@@ -701,7 +755,7 @@ pub fn State.tabs(s: island.State) -> Vec<island.Tab> {
     if s.settings.music { tabs.push(.Music) }
     if s.zones().shelf { tabs.push(.Shelf) }
     if s.settings.timer { tabs.push(.Timer) }
-    if s.mac && s.settings.clipboard { tabs.push(.Clipboard) }
+    if s.settings.clipboard { tabs.push(.Clipboard) }
     if s.settings.agent { tabs.push(.Agent) }
     if s.settings.search { tabs.push(.Search) }
     tabs
@@ -780,7 +834,7 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
                     island.open_island(mut s)
                     s.tab = .Timer
                 }
-                if s.settings.timer && s.mac && s.settings.timer_sound { s.actions.push(.Chime) }
+                if s.settings.timer && s.settings.timer_sound { s.actions.push(.Chime) }
             }
         }
         .Frame => {}
@@ -952,6 +1006,7 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             s.focus_agent = true
         }
         .AgentPaste => s.agent_paste = true
+        .SearchPaste => s.search_paste = true
         .AttachFile(path) => {
             s.attach([path.clone()])
             if s.shown_tab() == .Some(.Search) {
@@ -1139,7 +1194,7 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             s.record_ns = now.mono_ns
         }
         .ShortcutRefused => {
-            if s.recording is .Some(slot) { s.shortcut_error = .Some((slot, "Add ⌃ or ⌥")) }
+            if s.recording is .Some(slot) { s.shortcut_error = .Some((slot, s.needs_modifier(island.core.Shortcut {}))) }
             s.record_ns = now.mono_ns
         }
         .StopRecording(slot) => {
@@ -1150,12 +1205,12 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         }
         .SetShortcut { slot, shortcut } => {
             let before = s.settings.shortcut(slot)
-            if s.take_shortcut(slot, shortcut.clone()) && s.mac && !shortcut.is_off() {
+            if s.take_shortcut(slot, shortcut.clone()) && !shortcut.is_off() {
                 s.actions.push(.NameShortcut { slot, before })
             }
         }
         .ResetSettings => {
-            s.settings = island.core.Settings {}
+            s.settings = island.core.default_settings(s.os)
             s.command_field.set("")
         }
         .ShelfOpen(i) => {
@@ -1411,6 +1466,25 @@ pub fn draft_is_empty(s: island.State) -> bool {
 }
 
 /// Pastes clipboard `text`, which may be many lines, over the field's selection.
+pub fn paste_search(mut s: island.State, text: str) {
+    let _ = s.search_field.paste(text)
+    s.search_selected = 0
+    s.search_in_results = false
+    s.refresh_search()
+}
+
+/// Takes in the answer of the app's own update check, empty when it failed.
+pub fn found_release(mut s: island.State, answer: str) {
+    let .Some(tag) = island.core.release_tag(answer) else {
+        s.release = .Failed
+        return
+    }
+    s.release = match island.core.newer_version(tag, island.VERSION) {
+        .Some(version) => .Newer(version)
+        .None => .Current
+    }
+}
+
 pub fn paste_draft(mut s: island.State, text: str) {
     let trimmed = text.clone()
     while trimmed.ends_with("\n") || trimmed.ends_with("\r") { trimmed = trimmed[0..trimmed.len() - 1].clone() }
