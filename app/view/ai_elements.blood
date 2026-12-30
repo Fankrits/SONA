@@ -197,12 +197,13 @@ priv fn tool_trace(s: island.State, assets: island.Assets, mut v: ui.View<island
     let is_err = st is .Error
     let has_body = !msg.detail.is_empty() || !msg.files.is_empty()
     let expanded = has_body && panel_is_open(s, key)
-    let title: str = if is_err && !msg.text.starts_with("Failed") {
-        "Failed: ${island.core.ellipsize(msg.text, 40)}"
-    } else if is_exec && !msg.text.starts_with("$") {
-        "$ ${island.core.ellipsize(msg.text, 42)}"
+    let text = msg.text.replace("\n", " ")
+    let title: str = if is_err && !text.starts_with("Failed") {
+        "Failed: ${island.core.ellipsize(text, 34)}"
+    } else if is_exec && !text.starts_with("$") {
+        "$ ${island.core.ellipsize(text, 40)}"
     } else {
-        island.core.ellipsize(msg.text, 44)
+        island.core.ellipsize(text, 44)
     }
     let row_st = v.style(ui.Style {
         bg: if is_err { .Some(island.rgb(island.core.Rgb { r: 34, g: 16, b: 16 })) } else { .None }
@@ -665,30 +666,34 @@ priv fn confirmation_card(assets: island.Assets, mut v: ui.View<island.Msg>, per
                 }
             }
         }
-        let body = type_style(mut v, 11.5, ui.FACE_REGULAR, 0xe4)
-        v.text("detail", island.core.ellipsize(perm.title, 72), body)
-        v.row("options", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            for i in 0..perm.options.len() {
-                let opt = perm.options[i].clone()
-                let is_allow = opt.kind.starts_with("allow")
-                let kind: ui.kit.ButtonKind = if is_allow { .Primary } else { .Secondary }
-                button(
-                    mut v,
-                    "opt-${i}",
-                    opt.name,
-                    kind,
-                    .AgentPermission { request_id: perm.request_id.clone(), option_id: opt.option_id },
-                )
-            }
-            if perm.options.is_empty() {
-                button(
-                    mut v,
-                    "cancel",
-                    "Cancel",
-                    .Secondary,
-                    .AgentPermission { request_id: perm.request_id.clone(), option_id: "" },
-                )
-            }
+        // All of it is shown: nobody can judge a command they see only the start of.
+        v.scroll("detail", ui.Box { w: .Fill, max_h: 84.0 }) { mut v =>
+            let body = type_style(mut v, 11.0, ui.FACE_MONO, 0xe4)
+            v.text("text", island.core.ellipsize(perm.title, 4000), body)
         }
+        // Long answers, as some agents word them, go one to a line.
+        let stacked = perm.options.len() > 3 || option_chars(perm.options) > 40
+        if stacked {
+            v.col("options", ui.Box { w: .Fill, gap: 4.0 }) { mut v => permission_buttons(mut v, perm) }
+        } else {
+            v.row("options", ui.Box { w: .Fill, gap: 6.0 }) { mut v => permission_buttons(mut v, perm) }
+        }
+    }
+}
+
+priv fn option_chars(options: [island.core.PermissionOpt]) -> u64 {
+    let out: u64 = 0
+    for i in 0..options.len { out += island.core.char_count(options[i].name) }
+    out
+}
+
+priv fn permission_buttons(mut v: ui.View<island.Msg>, perm: island.PendingPermission) {
+    for i in 0..perm.options.len() {
+        let opt = perm.options[i].clone()
+        let kind: ui.kit.ButtonKind = if opt.kind.starts_with("allow") { .Primary } else { .Secondary }
+        button(mut v, "opt-${i}", opt.name, kind, .AgentPermission { request_id: perm.request_id.clone(), option_id: opt.option_id })
+    }
+    if perm.options.is_empty() {
+        button(mut v, "cancel", "Cancel", .Secondary, .AgentPermission { request_id: perm.request_id.clone(), option_id: "" })
     }
 }

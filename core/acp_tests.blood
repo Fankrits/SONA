@@ -331,7 +331,7 @@ test "parse_claude_line decodes init models, streaming deltas, tools, and result
     assert parse_claude_line(think, "init-1") == [.ThoughtChunk { text: "Hmm" }]
 
     let tool = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"tu1\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]}}"
-    assert parse_claude_line(tool, "init-1") == [.ToolUpdated { id: "tu1", title: "Bash", kind: "execute", status: "in_progress", detail: "ls", files: [] }]
+    assert parse_claude_line(tool, "init-1") == [.ToolUpdated { id: "tu1", title: "ls", kind: "execute", status: "in_progress", detail: "ls", files: [] }]
 
     let tres = "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"tu1\",\"content\":\"README.md\",\"is_error\":false}]}}"
     assert parse_claude_line(tres, "init-1") == [.ToolUpdated { id: "tu1", title: "", kind: "", status: "completed", detail: "README.md", files: [] }]
@@ -368,4 +368,45 @@ test "parse_codex_line decodes init, models, thread, streaming deltas, tools, an
 
     let (m, e) = split_model_effort_id("gpt-6.3-astra::high")
     assert m == "gpt-6.3-astra" && e == "high"
+}
+
+test "claude asks before a tool, and the answer carries the input back" {
+    let ask = "{\"type\":\"control_request\",\"request_id\":\"r1\",\"request\":{\"subtype\":\"can_use_tool\",\"tool_name\":\"Bash\",\"input\":{\"command\":\"rm a\"}}}"
+    let evs = parse_claude_line(ask, "init-1")
+    assert evs.len() == 1
+    let .PermissionAsked { request_id, title, options, .. } = evs[0].clone() else { assert false; return }
+    assert request_id == "r1" && title == "rm a" && options.len() == 2
+    let .Some((id, subtype, input)) = claude_control_request(ask) else { assert false; return }
+    assert id == "r1" && subtype == "can_use_tool"
+    let yes = claude_permission_reply_line(id, input, true)
+    assert yes.contains("\"behavior\":\"allow\"") && yes.contains("\"updatedInput\":{\"command\":\"rm a\"}")
+    assert claude_permission_reply_line(id, input, false).contains("\"behavior\":\"deny\"")
+
+    // Stopping a reply ends the turn; it is not an error.
+    let stopped = "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"terminal_reason\":\"aborted_streaming\"}"
+    let ends = parse_claude_line(stopped, "init-1")
+    assert ends.len() == 1 && ends[0] is .TurnDone { .. }
+}
+
+test "codex asks before a command, and is answered with a decision" {
+    let ask = "{\"id\":0,\"method\":\"item/commandExecution/requestApproval\",\"params\":{\"itemId\":\"i1\",\"command\":\"/bin/zsh -lc 'rm a'\"}}"
+    let .Acp(.PermissionAsked { request_id, title, .. }) = parse_codex_line(ask, 1, 2, 3) else { assert false; return }
+    assert request_id == "0" && title == "rm a"
+    assert server_request(ask) == .Some(("item/commandExecution/requestApproval", "0"))
+    assert codex_approval_line(request_id, false) == "{\"id\":0,\"result\":{\"decision\":\"decline\"}}\n"
+}
+
+test "table columns share the room by length and never overrun it" {
+    let widths = table_widths([4u64, 200u64, 12u64], 366.0, 8.0, 36.0)
+    assert widths.len() == 3
+    let sum = widths[0] + widths[1] + widths[2] + 16.0
+    assert sum > 365.0 && sum < 366.5
+    assert widths[1] > widths[2] && widths[2] > widths[0] && widths[0] >= 36.0
+}
+
+test "an agent that lists its models as a config option can still be chosen from" {
+    let line = "{\"id\":2,\"result\":{\"sessionId\":\"s\",\"configOptions\":[{\"id\":\"mode\",\"category\":\"mode\",\"options\":[]},{\"id\":\"model\",\"category\":\"model\",\"currentValue\":\"a\",\"options\":[{\"value\":\"a\",\"name\":\"Alpha\"},{\"value\":\"b\",\"name\":\"Beta\"}]}]}}"
+    let .Some(.SessionReady { models, current_model, .. }) = parse_acp_line(line, 1, 2, 3) else { assert false; return }
+    assert models.len() == 2 && models[1].name == "Beta" && current_model == "a"
+    assert acp_set_option_line(4, "s", "model", "b").contains("\"configId\":\"model\",\"value\":\"b\"")
 }

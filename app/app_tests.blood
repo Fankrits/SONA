@@ -638,7 +638,7 @@ test "agent tab renders AI elements: plan, context strip, chain of thought, term
     assert !(w.rect_of(body.child("ctx-strip")) is .None)
     let card = body.child("stage").child("main-layer").child("body-card")
     assert !(w.rect_of(card.child("plan")) is .None)
-    let msgs = card.child("messages")
+    let msgs = card.child("messages-0-0")
     assert !(w.rect_of(msgs.child("cot-1")) is .None)
     assert !(w.rect_of(msgs.child("files-1")) is .None)
     assert !(w.rect_of(msgs.child("msg-4").child("body").child("sources-4")) is .None)
@@ -673,4 +673,120 @@ test "what an agent names is opened only when it is a web address" {
     island.update(mut s, .AgentOpenAuth("/tmp/x.command"), now)
     assert s.actions[0] == .OpenFile("https://example.com")
     assert s.actions[1] == .OpenFile("reveal:/tmp/x.command")
+}
+
+test "an island that opens onto the search tab has the caret in its field" {
+    // Opened by hovering, then by the shortcut or the menu, which ask for focus themselves.
+    for asked in [false, true] {
+        let s = island.State { tab: .Search, opens_ns: .Some(0), focus_search: asked }
+        let assets = island.Assets.new()
+        let w = ui.Scene.open<island.Msg>(256, OPEN_W, OPEN_H)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+        // The field does not show at the first request, so it takes a later frame.
+        for ms in [1u64, 17, 33, 2_000] {
+            ui.dispatch_with(mut w, mut s, island.Msg.Tick, { s, mut v => island.view.draw(s, assets, mut v) }) { mut s, move msg, move cmds =>
+                island.update(mut s, msg, island.Now { mono_ns: ms * 1_000_000 })
+                island.place_focus(mut s, mut cmds)
+                move cmds
+            }
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+        }
+        assert w.focused() == island.search_input_id()
+        assert !s.focus_search
+    }
+}
+
+test "output is split into lines only where a line has ended" {
+    let buffer = std.bytes.Bytes.new()
+    let text = std.bytes.of_str("one\ncafé\n")
+    // The first read stops in the middle of the é.
+    buffer.push_bytes(text[0..8])
+    assert island.take_lines(mut buffer) == ["one"]
+    buffer.push_bytes(text[8..text.len()])
+    assert island.take_lines(mut buffer) == ["café"]
+    assert buffer.is_empty()
+}
+
+test "questions from the agent wait their turn, and a new chat drops them" {
+    let now = island.Now {}
+    let s = open_state(.Agent)
+    let options: Vec<island.core.PermissionOpt> = [island.core.PermissionOpt { option_id: "allow", name: "Allow", kind: "allow_once" }]
+    apply_acp_event(mut s, .PermissionAsked { request_id: "1", title: "first", kind: "execute", options: options.clone() })
+    apply_acp_event(mut s, .PermissionAsked { request_id: "2", title: "second", kind: "execute", options })
+    let .Some(first) = s.agent_permission.clone() else { assert false; return }
+    assert first.title == "first"
+    update(mut s, .AgentPermission { request_id: "1", option_id: "allow" }, now)
+    let .Some(second) = s.agent_permission.clone() else { assert false; return }
+    assert second.title == "second"
+    update(mut s, .AgentNewChat, now)
+    assert s.agent_permission is .None && !s.agent_busy
+    assert s.agent_outbox[s.agent_outbox.len() - 2] is .Reset
+}
+
+test "a wide table, a long link and a long command stay inside the reply card" {
+    let s = open_state(.Agent)
+    let long = "https://example.com/a/very/long/path/that/never/has/a/space/in/it/at/all/because/it/is/a/link"
+    s.agent_current = island.core.Conversation {
+        id: "c-wide"
+        title: "wide"
+        messages: [
+            island.core.ChatMessage { role: .User, text: "Old question" }
+            island.core.ChatMessage { role: .Assistant, text: "Old answer" }
+            island.core.ChatMessage { role: .User, text: "Compare /Users/someone/dev/project/target/release/deps/libsomething-0123456789abcdef0123456789abcdef.rlib" }
+            island.core.ChatMessage { role: .Assistant, text: "| Name | What it does, at some length so that it must wrap | Cost |\n|---|---|---|\n| one | a description that is far longer than its column is wide | 1 |\n| two | short | 2000000 |\n\n${long}" }
+        ]
+    }
+    s.agent_permission = .Some(island.PendingPermission { request_id: "1", title: "cargo build --release && cp target/release/thing /usr/local/bin/thing && echo done ${long}", kind: "execute", options: [island.core.PermissionOpt { option_id: "allow", name: "Allow", kind: "allow_once" }] })
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(1024, 512.0, 480.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let card = in_content("agent-tab").child("stage").child("main-layer").child("body-card")
+    let .Some(outer) = w.rect_of(card) else { assert false; return }
+    // Only the current turn is listed.
+    let msgs = card.child("messages-2-2")
+    assert w.rect_of(msgs.child("msg-0")) is .None
+    assert !(w.rect_of(msgs.child("earlier")) is .None)
+    // The prompt's bubble is capped: wider, a path with no spaces is drawn past its edge and cut.
+    let .Some(bubble) = w.rect_of(msgs.child("msg-2").child("bubble")) else { assert false; return }
+    assert bubble.x >= outer.x && bubble.w <= 320.5
+    let table = msgs.child("msg-3").child("body").child("md-0")
+    for name in ["head", "row-0", "row-1"] {
+        let .Some(row) = w.rect_of(table.child(name)) else { assert false; return }
+        for c in 0..3u64 {
+            let .Some(cell) = w.rect_of(table.child(name).child("c-${c}")) else { assert false; return }
+            assert cell.x >= outer.x && cell.x + cell.w <= outer.x + outer.w + 0.5
+            let .Some(t) = w.rect_of(table.child(name).child("c-${c}").child("t")) else { assert false; return }
+            assert t.x + t.w <= cell.x + cell.w + 0.5
+        }
+        assert row.h > 0.0
+    }
+
+    // The older ones are a press away.
+    update(mut s, .AgentShowEarlier, island.Now {})
+    let older = rect_in(s, 512.0, 480.0, card.child("messages-0-2").child("msg-0"))
+    assert older.h > 0.0
+}
+
+test "a custom command is typed in settings, and connecting starts it afresh" {
+    let now = island.Now {}
+    let s = open_state(.Agent)
+    s.settings.agent_preset = .Custom
+    assert island.preset_command_args(.Custom, "  \"/My Apps/bot\" --acp 'a b' ", "").0 == "/My Apps/bot"
+    assert island.preset_command_args(.Custom, "\"/My Apps/bot\" --acp 'a b'", "").1 == ["--acp", "a b"]
+    s.command_field.set("gemini --acp")
+    update(mut s, .CommandConnect, now)
+    assert !s.agent_connecting
+    s.settings.agent_command = "gemini --acp"
+    s.agent_error = "old"
+    update(mut s, .CommandConnect, now)
+    assert s.agent_connecting && s.agent_error.is_empty()
+    assert s.agent_outbox[s.agent_outbox.len() - 2] is .Reset
+    assert s.agent_outbox[s.agent_outbox.len() - 1] is .NewSession
+    apply_acp_event(mut s, .SessionReady { session_id: "x", models: [], current_model: "" })
+    assert s.agent_connected && !s.agent_connecting
+    apply_acp_event(mut s, .RpcError { message: "gone" })
+    assert !s.agent_connecting
 }

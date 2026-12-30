@@ -88,6 +88,13 @@ pub fn position_at(track: island.core.Track, reported_ns: u64, now_ns: u64) -> u
     if track.duration_ms > 0 && position > track.duration_ms { track.duration_ms } else { position }
 }
 
+/// How many characters `text` holds, for sizing what draws it.
+pub fn char_count(text: str) -> u64 {
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    count
+}
+
 /// Shortens `text` to at most `max` characters, marking a cut with `…`.
 pub fn ellipsize(text: str, max: u64) -> str {
     let count: u64 = 0

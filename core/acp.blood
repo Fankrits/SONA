@@ -237,6 +237,48 @@ pub fn acp_set_model_line(id: u64, session_id: str, model_id: str) -> str {
     out.into_str_lossy()
 }
 
+/// Encodes an ACP `session/set_config_option` request terminated with `\n`.
+pub fn acp_set_option_line(id: u64, session_id: str, option: str, value: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(160 + session_id.len() + value.len())
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_u64(id)
+    out.push_str(",\"method\":\"session/set_config_option\",\"params\":{\"sessionId\":")
+    std.json.push_str(mut out, session_id)
+    out.push_str(",\"configId\":")
+    std.json.push_str(mut out, option)
+    out.push_str(",\"value\":")
+    std.json.push_str(mut out, value)
+    out.push_str("}}\n")
+    out.into_str_lossy()
+}
+
+/// The model choice a new session offers among its config options: the option's id, the
+/// models and the one in use.
+pub fn acp_model_option(line: str) -> Option<(str, Vec<island.core.AcpModel>, str)> {
+    let root = std.json.Cursor.new(std.bytes.of_str(line.trim()))
+    let .Some(result) = (try root.opt_field("result")).ok() ?? .None else { return .None }
+    let .Some(options) = (try result.opt_field("configOptions")).ok() ?? .None else { return .None }
+    let cur = options
+    while true {
+        let .Some(option) = (try cur.next_elem()).ok() ?? .None else { break }
+        if ((try option.str_or("category", "")).ok() ?? "") != "model" { continue }
+        let id = (try option.str_or("id", "")).ok() ?? ""
+        let current = (try option.str_or("currentValue", "")).ok() ?? ""
+        let models: Vec<island.core.AcpModel> = []
+        let .Some(values) = (try option.opt_field("options")).ok() ?? .None else { return .None }
+        let item_cur = values
+        while true {
+            let .Some(item) = (try item_cur.next_elem()).ok() ?? .None else { break }
+            let value = (try item.str_or("value", "")).ok() ?? ""
+            let name = (try item.str_or("name", value)).ok() ?? value
+            if !value.is_empty() { models.push(island.core.AcpModel { id: value, name }) }
+        }
+        if id.is_empty() { return .None }
+        return .Some((id, models, current))
+    }
+    .None
+}
+
 /// Encodes an ACP `session/cancel` notification (no `id`) terminated with `\n`.
 pub fn acp_cancel_line(session_id: str) -> str {
     let out = std.bytes.Bytes.with_capacity(96 + session_id.len())
@@ -678,6 +720,11 @@ pub fn parse_acp_line(line: str, init_id: u64, session_id: u64, prompt_id: u64) 
                 }
             }
             .None => ()
+        }
+        // Newer agents list their models as a config option instead.
+        if models.is_empty() && island.core.acp_model_option(trimmed) is .Some((_, offered, chosen)) {
+            models = offered
+            current_model = chosen
         }
         return .Some(.SessionReady { session_id: sid, models, current_model })
     }

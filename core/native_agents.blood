@@ -33,6 +33,42 @@ priv fn is_ui_effort(effort: str) -> bool {
     effort == "minimal" || effort == "low" || effort == "medium" || effort == "high" || effort == "xhigh" || effort == "max"
 }
 
+/// The two answers Claude Code and Codex take; ACP agents name their own.
+priv fn allow_deny() -> Vec<island.core.PermissionOpt> {
+    [
+        island.core.PermissionOpt { option_id: "allow", name: "Allow", kind: "allow_once" }
+        island.core.PermissionOpt { option_id: "deny", name: "Deny", kind: "reject_once" }
+    ]
+}
+
+priv fn json_text(cur: std.json.Cursor) -> str {
+    let raw = (try cur.raw()).ok() ?? []
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    out.push_bytes(raw)
+    out.into_str_lossy()
+}
+
+/// A request the agent makes of the app, as `(method, id)`; the id stays JSON, to be echoed.
+pub fn server_request(line: str) -> Option<(str, str)> {
+    let trimmed = line.trim()
+    if !trimmed.starts_with("{") { return .None }
+    let root = std.json.Cursor.new(std.bytes.of_str(trimmed))
+    let method = (try root.str_or("method", "")).ok() ?? ""
+    if method.is_empty() { return .None }
+    let .Some(id) = (try root.opt_field("id")).ok() ?? .None else { return .None }
+    .Some((method, island.core.json_text(id)))
+}
+
+/// Answers a request the app cannot serve, so the agent does not wait on it forever.
+pub fn rpc_unsupported_line(id_json: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id_json},\"error\":{\"code\":-32601,\"message\":\"Not supported by SONA\"}}\n"
+}
+
+pub fn codex_approval_line(id_json: str, allow: bool) -> str {
+    let decision: str = if allow { "accept" } else { "decline" }
+    "{\"id\":${id_json},\"result\":{\"decision\":\"${decision}\"}}\n"
+}
+
 // ---------------------------------------------------------------------------
 // Claude Code stream-json encoders & parser
 // ---------------------------------------------------------------------------
@@ -64,12 +100,87 @@ pub fn claude_set_model_line(request_id: str, model_id: str) -> str {
     out.into_str_lossy()
 }
 
+/// A request Claude Code makes of the app, as `(request_id, subtype, tool input as JSON)`.
+pub fn claude_control_request(line: str) -> Option<(str, str, str)> {
+    let trimmed = line.trim()
+    if !trimmed.starts_with("{") { return .None }
+    let root = std.json.Cursor.new(std.bytes.of_str(trimmed))
+    if ((try root.str_or("type", "")).ok() ?? "") != "control_request" { return .None }
+    let id = (try root.str_or("request_id", "")).ok() ?? ""
+    let .Some(request) = (try root.opt_field("request")).ok() ?? .None else { return .None }
+    let subtype = (try request.str_or("subtype", "")).ok() ?? ""
+    let input = "{}"
+    let opt_found = (try request.opt_field("input")).ok() ?? .None
+    if opt_found is .Some(found) {
+        input = island.core.json_text(found)
+    }
+    .Some((id, subtype, input))
+}
+
+/// Allows (with the input unchanged) or denies a tool Claude Code asked about.
+pub fn claude_permission_reply_line(request_id: str, input_json: str, allow: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(192 + input_json.len())
+    out.push_str("{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":")
+    std.json.push_str(mut out, request_id)
+    if allow {
+        out.push_str(",\"response\":{\"behavior\":\"allow\",\"updatedInput\":")
+        out.push_str(input_json)
+        out.push_str("}}}\n")
+    } else {
+        out.push_str(",\"response\":{\"behavior\":\"deny\",\"message\":\"The user denied this.\"}}}\n")
+    }
+    out.into_str_lossy()
+}
+
+pub fn claude_unsupported_line(request_id: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(160)
+    out.push_str("{\"type\":\"control_response\",\"response\":{\"subtype\":\"error\",\"request_id\":")
+    std.json.push_str(mut out, request_id)
+    out.push_str(",\"error\":\"Not supported by SONA\"}}\n")
+    out.into_str_lossy()
+}
+
+/// The effort of a `<model>::<effort>` id, which `set_model` does not carry. Empty without one.
+pub fn claude_effort_line(request_id: str, model_id: str) -> str {
+    let (_, effort) = island.core.split_model_effort_id(model_id)
+    if effort.is_empty() { return "" }
+    let out = std.bytes.Bytes.with_capacity(160)
+    out.push_str("{\"type\":\"control_request\",\"request_id\":")
+    std.json.push_str(mut out, request_id)
+    out.push_str(",\"request\":{\"subtype\":\"apply_flag_settings\",\"settings\":{\"effortLevel\":")
+    std.json.push_str(mut out, effort)
+    out.push_str("}}}\n")
+    out.into_str_lossy()
+}
+
 pub fn claude_interrupt_line(request_id: str) -> str {
     let out = std.bytes.Bytes.with_capacity(128)
     out.push_str("{\"type\":\"control_request\",\"request_id\":")
     std.json.push_str(mut out, request_id)
     out.push_str(",\"request\":{\"subtype\":\"interrupt\"}}\n")
     out.into_str_lossy()
+}
+
+priv fn first_line(text: str) -> str {
+    for line in text.split("\n") {
+        let clean = line.trim()
+        if !clean.is_empty() { return clean.clone() }
+    }
+    ""
+}
+
+/// Codex runs commands through a shell; the wrapper only crowds out the command in a title.
+priv fn unwrap_shell(command: str) -> str {
+    for shell in ["/bin/zsh -lc ", "/bin/bash -lc ", "bash -lc "] {
+        if command.starts_with(shell) {
+            let rest = command[shell.len()..command.len()]
+            if rest.len() >= 2 && rest.starts_with("'") && rest.ends_with("'") {
+                return rest[1..rest.len() - 1].clone()
+            }
+            return rest.clone()
+        }
+    }
+    command.clone()
 }
 
 priv fn claude_tool_kind(name: str) -> str {
@@ -156,9 +267,42 @@ pub fn parse_claude_line(line: str, init_req_id: str) -> Vec<island.core.AcpEven
         return events
     }
 
+    if msg_type == "control_request" {
+        let .Some((request_id, subtype, _)) = island.core.claude_control_request(trimmed) else { return events }
+        if subtype != "can_use_tool" { return events }
+        let .Some(request) = (try root.opt_field("request")).ok() ?? .None else { return events }
+        let name = (try request.str_or("tool_name", "tool")).ok() ?? "tool"
+        let title = name.clone()
+        let opt_input = (try request.opt_field("input")).ok() ?? .None
+        if opt_input is .Some(input) {
+            let cmd = (try input.str_or("command", "")).ok() ?? ""
+            let path = (try input.str_or("file_path", "")).ok() ?? ""
+            let url = (try input.str_or("url", "")).ok() ?? ""
+            title = if !cmd.is_empty() {
+                cmd
+            } else if !path.is_empty() {
+                "${name} ${path}"
+            } else if !url.is_empty() {
+                "${name} ${url}"
+            } else {
+                "${name} ${island.core.json_text(input)}"
+            }
+        }
+        events.push(.PermissionAsked { request_id, title, kind: island.core.claude_tool_kind(name), options: island.core.allow_deny() })
+        return events
+    }
+
     if msg_type == "stream_event" {
+        // A subagent's words are its own, not part of the reply.
+        if ((try root.str_or("parent_tool_use_id", "")).ok() ?? "") != "" { return events }
         let .Some(ev) = (try root.opt_field("event")).ok() ?? .None else { return events }
         let ev_type = (try ev.str_or("type", "")).ok() ?? ""
+        if ev_type == "content_block_start" {
+            let .Some(block) = (try ev.opt_field("content_block")).ok() ?? .None else { return events }
+            if ((try block.str_or("type", "")).ok() ?? "") == "text" {
+                events.push(.MessageChunk { message_id: "break", text: "\n\n" })
+            }
+        }
         if ev_type == "content_block_delta" {
             let .Some(delta) = (try ev.opt_field("delta")).ok() ?? .None else { return events }
             let d_type = (try delta.str_or("type", "")).ok() ?? ""
@@ -203,7 +347,15 @@ pub fn parse_claude_line(line: str, init_req_id: str) -> Vec<island.core.AcpEven
                         detail = query
                     }
                 }
-                events.push(.ToolUpdated { id, title: name, kind: tkind, status: "in_progress", detail, files })
+                // The result replaces the detail, so the title says what ran.
+                let title: str = if detail.is_empty() {
+                    name.clone()
+                } else if tkind == "execute" {
+                    island.core.first_line(detail)
+                } else {
+                    "${name} ${island.core.first_line(detail)}"
+                }
+                events.push(.ToolUpdated { id, title, kind: tkind, status: "in_progress", detail, files })
             }
         }
         return events
@@ -225,9 +377,17 @@ pub fn parse_claude_line(line: str, init_req_id: str) -> Vec<island.core.AcpEven
                     let .Ok(ck) = try cval.kind() else { continue }
                     if ck is .Str {
                         detail = (try cval.as_str()).ok() ?? ""
+                    } else if ck is .Array {
+                        let parts = cval
+                        while detail.len() < 800 {
+                            let .Some(part) = (try parts.next_elem()).ok() ?? .None else { break }
+                            let text = (try part.str_or("text", "")).ok() ?? ""
+                            if !text.is_empty() { detail.push(text) }
+                        }
                     }
                 }
-                let trimmed_d = if detail.len() > 800 { "${detail[0..800]}…" } else { detail }
+                // Cut by characters: a byte cut could split one and stop the app.
+                let trimmed_d = island.core.ellipsize(detail, 800)
                 events.push(.ToolUpdated {
                     id
                     title: ""
@@ -243,7 +403,9 @@ pub fn parse_claude_line(line: str, init_req_id: str) -> Vec<island.core.AcpEven
 
     if msg_type == "result" {
         let is_err = (try root.bool_or("is_error", false)).ok() ?? false
-        if is_err {
+        // Stopping a reply ends it as an "error" too.
+        let aborted = ((try root.str_or("terminal_reason", "")).ok() ?? "").starts_with("aborted")
+        if is_err && !aborted {
             let msg = (try root.str_or("result", "Claude request failed")).ok() ?? "Claude request failed"
             events.push(.RpcError { message: msg })
         } else {
@@ -385,6 +547,25 @@ pub fn parse_codex_line(line: str, init_id: u64, models_id: u64, thread_id: u64)
     let method = (try root.str_or("method", "")).ok() ?? ""
     if !method.is_empty() {
         let .Some(params) = (try root.opt_field("params")).ok() ?? .None else { return .None }
+        if method == "item/commandExecution/requestApproval" || method == "item/fileChange/requestApproval" {
+            let .Some((_, request_id)) = island.core.server_request(trimmed) else { return .None }
+            let command = island.core.unwrap_shell((try params.str_or("command", "")).ok() ?? "")
+            let reason = (try params.str_or("reason", "")).ok() ?? ""
+            let kind: str = if method == "item/fileChange/requestApproval" { "edit" } else { "execute" }
+            let title: str = if command.is_empty() {
+                reason
+            } else if reason.is_empty() {
+                command
+            } else {
+                "${command}\n(${reason})"
+            }
+            return .Acp(.PermissionAsked { request_id, title, kind, options: island.core.allow_deny() })
+        }
+        if method == "error" {
+            if (try params.bool_or("willRetry", false)).ok() ?? false { return .None }
+            let .Some(err) = (try params.opt_field("error")).ok() ?? .None else { return .None }
+            return .Acp(.RpcError { message: (try err.str_or("message", "Codex error")).ok() ?? "Codex error" })
+        }
         if method == "item/agentMessage/delta" {
             let delta = (try params.str_or("delta", "")).ok() ?? ""
             if delta.is_empty() { return .None }
@@ -404,6 +585,17 @@ pub fn parse_codex_line(line: str, init_id: u64, models_id: u64, thread_id: u64)
             return .None
         }
         if method == "turn/completed" {
+            let opt_turn = (try params.opt_field("turn")).ok() ?? .None
+            if opt_turn is .Some(turn) {
+                if ((try turn.str_or("status", "")).ok() ?? "") == "failed" {
+                    let message = "Codex could not finish the reply"
+                    let opt_err = (try turn.opt_field("error")).ok() ?? .None
+                    if opt_err is .Some(err) {
+                        message = (try err.str_or("message", message)).ok() ?? message
+                    }
+                    return .Acp(.RpcError { message })
+                }
+            }
             return .Acp(.TurnDone { stop_reason: "end_turn" })
         }
         if method == "item/started" || method == "item/completed" {
@@ -411,11 +603,16 @@ pub fn parse_codex_line(line: str, init_id: u64, models_id: u64, thread_id: u64)
             let .Some(item) = (try params.opt_field("item")).ok() ?? .None else { return .None }
             let itype = (try item.str_or("type", "")).ok() ?? ""
             let id = (try item.str_or("id", "")).ok() ?? ""
+            if itype == "agentMessage" && method == "item/started" {
+                return .Acp(.MessageChunk { message_id: "break", text: "\n\n" })
+            }
             if itype == "commandExecution" {
-                let cmd = (try item.str_or("command", "Command")).ok() ?? "Command"
+                let cmd = island.core.unwrap_shell((try item.str_or("command", "Command")).ok() ?? "Command")
                 let out = (try item.str_or("aggregatedOutput", "")).ok() ?? ""
                 let exit_code = (try item.i64_or("exitCode", 0)).ok() ?? 0
-                let st: str = if method == "item/completed" && exit_code != 0 { "failed" } else { status }
+                let outcome = (try item.str_or("status", "")).ok() ?? ""
+                let failed = exit_code != 0 || outcome == "failed" || outcome == "declined"
+                let st: str = if method == "item/completed" && failed { "failed" } else { status }
                 return .Acp(.ToolUpdated { id, title: cmd, kind: "execute", status: st, detail: out, files: [] })
             }
             if itype == "fileChange" {

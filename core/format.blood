@@ -19,3 +19,18 @@ pub fn countdown_text(remaining_ns: u64) -> str {
 pub fn track_time(ms: u64) -> str {
     island.core.minutes_seconds(ms / 1000)
 }
+
+/// Widths for a table's columns in `room` points, from the longest text of each column in
+/// characters. Every column keeps `narrowest`; what is left is shared by length.
+pub fn table_widths(longest: [u64], room: f32, gap: f32, narrowest: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if longest.len == 0 { return out }
+    let total: u64 = 0
+    for i in 0..longest.len { total += std.num.min(std.num.max(longest[i], 3), 32) }
+    let spare = std.f32.max(room - gap * (longest.len - 1).to_f32() - narrowest * longest.len.to_f32(), 0.0)
+    for i in 0..longest.len {
+        let share = std.num.min(std.num.max(longest[i], 3), 32).to_f32() / total.to_f32()
+        out.push(narrowest + spare * share)
+    }
+    out
+}

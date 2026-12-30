@@ -136,8 +136,13 @@ priv fn agent_body(s: island.State, assets: island.Assets, mut v: ui.View<island
             return
         }
         plan_trace(s, assets, mut v)
-        v.scroll("messages", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-            let i: u64 = 0
+        // Only the current turn is listed, so a new reply starts in view: a list cannot be
+        // scrolled from here, and it opens at its top.
+        let turn = current_turn(s.agent_current)
+        let from: u64 = if s.agent_show_earlier { 0 } else { turn }
+        v.scroll("messages-${from}-${turn}", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            if from > 0 { button(mut v, "earlier", "Earlier messages (${from})", .Secondary, .AgentShowEarlier) }
+            let i: u64 = from
             let n = s.agent_current.messages.len()
             while i < n {
                 let role = s.agent_current.messages[i].role
@@ -170,6 +175,16 @@ priv fn agent_body(s: island.State, assets: island.Assets, mut v: ui.View<island
     }
 }
 
+/// The index of the newest prompt, where the current turn begins.
+priv fn current_turn(conv: island.core.Conversation) -> u64 {
+    let i = conv.messages.len()
+    while i > 0 {
+        i -= 1
+        if conv.messages[i].role == .User { return i }
+    }
+    0
+}
+
 priv fn chat_row(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, index: u64, is_last: bool) {
     let msg = s.agent_current.messages[index].clone()
     match msg.role {
@@ -189,7 +204,8 @@ priv fn chat_row(s: island.State, assets: island.Assets, mut v: ui.View<island.M
                     let cp = island.view.Button { side: 20.0, glyph: 10.5, ink: 0.62 }
                     hover_icon_button(mut v, assets, "ckpt", "Restore checkpoint", .Reset, cp, hovered, .AgentRestoreCheckpoint(index))
                 }
-                v.col("bubble", ui.Box { w: .Hug, style: bubble }) { mut v =>
+                // Capped, or a long path is measured wider than the bubble and cut.
+                v.col("bubble", ui.Box { w: .Hug, max_w: 320.0, style: bubble }) { mut v =>
                     let txt = type_style(mut v, 13.0, ui.FACE_REGULAR, island.BRIGHT)
                     v.text("text", msg.text, txt)
                 }
@@ -210,10 +226,9 @@ priv fn error_banner(mut v: ui.View<island.Msg>, message: str, auth_url: str) {
         radius: 10.0
         pad: ui.Insets.xy(10.0, 6.0)
     })
-    v.row("error", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: box_st }) { mut v =>
+    v.col("error", ui.Box { w: .Fill, gap: 6.0, style: box_st }) { mut v =>
         let txt = type_style(mut v, 11.5, ui.FACE_REGULAR, island.BRIGHT)
-        v.text("msg", island.core.ellipsize(message, 60), txt)
-        v.space()
+        v.text("msg", island.core.ellipsize(message, 300), txt)
         if !auth_url.is_empty() {
             button(mut v, "signin", "Sign in", .Primary, .AgentOpenAuth(auth_url.clone()))
         }
@@ -321,7 +336,9 @@ priv fn agent_model_picker(s: island.State, assets: island.Assets, mut v: ui.Vie
         if groups.is_empty() {
             v.col("empty", ui.Box { h: .Fill, gap: 4.0, align: .Center, justify: .Center }) { mut v =>
                 let sub = type_style(mut v, 12.0, ui.FACE_REGULAR, island.SECONDARY)
-                v.text("none", "Loading models from ${island.preset_name(s.settings.agent_preset)}…", sub)
+                let name = island.preset_name(s.settings.agent_preset)
+                let words: str = if s.agent_connected { "${name} has no models to choose from" } else { "Loading models from ${name}…" }
+                v.text("none", words, sub)
                 if !s.agent_error.is_empty() {
                     let err_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_REGULAR), color: .Some(island.rgb(island.core.Rgb { r: 235, g: 92, b: 92 })) })
                     v.text("err", island.core.ellipsize(s.agent_error, 56), err_st)

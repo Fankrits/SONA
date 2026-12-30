@@ -6,7 +6,7 @@ priv enum MdNode {
     Text { text: str, bullet: str, depth: u64, quoted: bool, tight: bool }
     Code { lang: str, text: str }
     Rule
-    TableRow { text: str, header: bool }
+    Table { head: Vec<str>, rows: Vec<Vec<str>> }
 }
 
 pub struct MdSource {
@@ -148,27 +148,27 @@ priv fn parse_md_nodes(src: str) -> (Vec<island.view.MdNode>, Vec<island.view.Md
                 }
                 .Table { text, layout } => {
                     let tbl = text.slice(batch.text)
-                    let hdr = std.bytes.Bytes.new()
+                    let head: Vec<str> = []
                     for c in layout.start..layout.end {
-                        if c > layout.start { hdr.push_str("  │  ") }
                         let cell = batch.columns[c].cell.slice(tbl)
-                        hdr.push_str(flatten_inline(cell, mut inlines, mut sources))
+                        head.push(flatten_inline(cell, mut inlines, mut sources))
                     }
-                    nodes.push(.TableRow { text: hdr.into_str_lossy(), header: true })
+                    let rows: Vec<Vec<str>> = []
                     let at: u64 = layout.body
                     let cells: Vec<md.Span> = []
                     while at < tbl.len {
                         let nl = std.bytes.find_byte(tbl, at, tbl.len, 10u8)
                         let row = tbl[at..nl]
                         md.split_table_row(row, mut cells)
-                        let line = std.bytes.Bytes.new()
-                        for k in 0u64..cells.len() {
-                            if k > 0u64 { line.push_str("  │  ") }
-                            line.push_str(flatten_inline(cells[k].slice(row), mut inlines, mut sources))
+                        // A row has exactly the header's columns, short ones filled out.
+                        let line: Vec<str> = []
+                        for k in 0u64..head.len() {
+                            line.push(if k < cells.len() { flatten_inline(cells[k].slice(row), mut inlines, mut sources) } else { "" })
                         }
-                        nodes.push(.TableRow { text: line.into_str_lossy(), header: false })
+                        rows.push(line)
                         at = if nl < tbl.len { nl + 1u64 } else { tbl.len }
                     }
+                    nodes.push(.Table { head, rows })
                 }
             }
         }
@@ -271,15 +271,52 @@ priv fn render_md_node(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64
             let line = v.style(ui.Style { bg: .Some(island.gray(0x2c)) })
             v.rect("md-${i}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
         }
-        .TableRow { text, header } => {
-            let bg_st = v.style(ui.Style {
-                bg: if header { .Some(island.gray(0x18)) } else { .None }
-                radius: 4.0
-                pad: ui.Insets.xy(6.0, 2.0)
-            })
-            let st = type_style(mut v, 11.0, if header { ui.FACE_SEMIBOLD } else { ui.FACE_MONO }, if header { island.BRIGHT } else { 0xd8 })
-            v.row("md-${i}", ui.Box { w: .Fill, style: bg_st }) { mut v =>
-                v.text("r", text, st)
+        .Table { head, rows } => markdown_table(mut v, i, head, rows)
+    }
+}
+
+/// The width a reply has: the Agent panel less its insets and the card's padding and border.
+priv const REPLY_W: f32 = island.core.AGENT_W - 2.0 * island.core.CONTENT_INSET - 26.0
+/// Past this many columns the cells get too narrow to read, and each row becomes a block.
+priv const TABLE_COLUMNS: u64 = 4
+
+priv fn markdown_table(mut v: ui.View<island.Msg>, i: u64, head: Vec<str>, rows: Vec<Vec<str>>) {
+    let head_bg = v.style(ui.Style { bg: .Some(island.gray(0x18)), radius: 4.0, pad: ui.Insets.xy(6.0, 3.0) })
+    let line = v.style(ui.Style { bg: .Some(island.gray(0x1e)) })
+    let head_st = type_style(mut v, 11.0, ui.FACE_SEMIBOLD, island.BRIGHT)
+    let cell_st = type_style(mut v, 11.0, ui.FACE_REGULAR, 0xd8)
+    if head.len() > TABLE_COLUMNS {
+        v.col("md-${i}", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            for r in 0..rows.len() {
+                v.col("row-${r}", ui.Box { w: .Fill, gap: 2.0, style: head_bg }) { mut v =>
+                    for c in 0..head.len() {
+                        let text: str = if c == 0 { rows[r][0].clone() } else { "${head[c]}: ${rows[r][c]}" }
+                        v.text("c-${c}", text, if c == 0 { head_st } else { cell_st })
+                    }
+                }
+            }
+        }
+        return
+    }
+    let longest: Vec<u64> = []
+    for c in 0..head.len() {
+        let most: u64 = island.core.char_count(head[c])
+        for r in 0..rows.len() { most = std.num.max(most, island.core.char_count(rows[r][c])) }
+        longest.push(most)
+    }
+    let widths = island.core.table_widths(longest.view_of(), REPLY_W - 12.0, 8.0, 36.0)
+    v.col("md-${i}", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Start, style: head_bg }) { mut v =>
+            for c in 0..head.len() {
+                v.col("c-${c}", ui.Box { w: .Fixed { pt: widths[c] } }) { mut v => v.text("t", head[c], head_st) }
+            }
+        }
+        for r in 0..rows.len() {
+            if r > 0 { v.rect("sep-${r}", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line }) }
+            v.row("row-${r}", ui.Box { w: .Fill, gap: 8.0, align: .Start, pad: ui.Insets.xy(6.0, 1.0) }) { mut v =>
+                for c in 0..head.len() {
+                    v.col("c-${c}", ui.Box { w: .Fixed { pt: widths[c] } }) { mut v => v.text("t", rows[r][c], cell_st) }
+                }
             }
         }
     }

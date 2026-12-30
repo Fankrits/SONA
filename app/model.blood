@@ -86,6 +86,10 @@ pub enum Msg {
     SetSearchShortcut(island.core.SearchShortcut)
     StepSearchMax(bool)
     SetAgentPreset(island.core.AgentPreset)
+    /// Typing in Settings' custom agent command.
+    CommandEdit { change: ui.FieldChange }
+    /// Starts the custom agent now, to show whether the command works.
+    CommandConnect
     AgentSwitchProvider(island.core.AgentPreset)
     SetAgentModel(str)
     SetAgentThinkingModel(str)
@@ -106,6 +110,7 @@ pub enum Msg {
     AgentTogglePanel(str)
     AgentTogglePlan
     AgentToggleContext
+    AgentShowEarlier
     AgentRestoreCheckpoint(u64)
     AgentToggleHistory
     AgentSelectHistory(u64)
@@ -162,6 +167,8 @@ pub enum Action {
 /// Outbound ACP work queued by `update` for the event loop to deliver to `AcpBridge`.
 @derive(Eq, Show)
 pub enum AgentCmd {
+    /// End the agent process, so nothing of the old conversation reaches the next one.
+    Reset
     Prompt(str)
     NewSession
     SetModel(str)
@@ -233,6 +240,8 @@ pub struct State {
     /// Active ACP agent chat state.
     pub agent_field: ui.TextField = ui.TextField {}
     pub focus_agent: bool = false
+    /// When to stop asking for that focus; 0 before the first request.
+    pub focus_until_ns: u64 = 0
     pub agent_settles_ns: u64 = 0
     pub agent_current: island.core.Conversation = island.core.Conversation {}
     pub agent_history: Vec<island.core.Conversation> = []
@@ -242,6 +251,9 @@ pub struct State {
     pub agent_available: Vec<island.core.AgentPreset> = []
     pub agent_busy: bool = false
     pub agent_ready: bool = false
+    pub command_field: ui.TextField = ui.TextField {}
+    pub agent_connecting: bool = false
+    pub agent_connected: bool = false
     pub agent_needs_memory: bool = false
     pub agent_name: str = ""
     pub agent_status: str = ""
@@ -256,6 +268,12 @@ pub struct State {
     pub agent_ctx_used: u64 = 0
     pub agent_ctx_size: u64 = 0
     pub agent_permission: Option<island.PendingPermission> = .None
+    /// Requests that arrived while one was already waiting for an answer.
+    pub agent_permission_queue: Vec<island.PendingPermission> = []
+    /// Files of the latest edit the agent announced, to show what an approval is about.
+    pub agent_edit_files: Vec<str> = []
+    /// Whether the turns before the current one are listed too.
+    pub agent_show_earlier: bool = false
     pub agent_outbox: Vec<island.AgentCmd> = []
     pub actions: Vec<island.Action> = []
 }
@@ -510,32 +528,27 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         }
         .SetSearchShortcut(shortcut) => s.settings.search_shortcut = shortcut
         .SetAgentPreset(preset) => {
+            if s.settings.agent_preset != preset { island.reset_provider(mut s) }
             s.settings.agent_preset = preset
-            s.settings.agent_model = ""
-            s.agent_name = ""
-            s.agent_models = []
-            s.agent_model_picker_open = false
-            s.agent_ready = false
-            s.agent_needs_memory = !s.agent_current.messages.is_empty()
-            s.agent_error = ""
-            s.agent_auth_url = ""
-            s.agent_ctx_used = 0
-            s.agent_ctx_size = 0
-            s.agent_ctx_open = false
         }
         .AgentSwitchProvider(preset) => {
             if s.settings.agent_preset != preset {
+                island.reset_provider(mut s)
                 s.settings.agent_preset = preset
-                s.settings.agent_model = ""
-                s.agent_name = ""
-                s.agent_models = []
-                s.agent_ready = false
-                s.agent_needs_memory = !s.agent_current.messages.is_empty()
-                s.agent_error = ""
-                s.agent_auth_url = ""
-                s.agent_ctx_used = 0
-                s.agent_ctx_size = 0
-                s.agent_ctx_open = false
+                s.agent_outbox.push(.NewSession)
+            }
+        }
+        .CommandEdit { change } => {
+            let _ = s.command_field.apply_change(change)
+            if s.command_field.value != s.settings.agent_command {
+                s.settings.agent_command = s.command_field.value.clone()
+                island.reset_provider(mut s)
+            }
+        }
+        .CommandConnect => {
+            if !s.settings.agent_command.trim().is_empty() {
+                island.reset_provider(mut s)
+                s.agent_connecting = true
                 s.agent_outbox.push(.NewSession)
             }
         }
@@ -570,6 +583,8 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         }
         .AgentClear => s.agent_field.set("")
         .AgentSend => {
+            // One turn at a time: what is typed stays until the reply is done.
+            if s.agent_busy { return }
             let prompt = s.agent_field.value.trim().clone()
             if !prompt.is_empty() {
                 s.agent_field.set("")
@@ -623,11 +638,14 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         }
         .AgentTogglePlan => s.agent_plan_open = !s.agent_plan_open
         .AgentToggleContext => s.agent_ctx_open = !s.agent_ctx_open
+        .AgentShowEarlier => s.agent_show_earlier = true
         .AgentRestoreCheckpoint(index) => island.restore_agent_checkpoint(mut s, index)
         .AgentToggleHistory => s.agent_history_open = !s.agent_history_open
         .AgentSelectHistory(index) => {
             if index < s.agent_history.len() {
                 island.archive_current_chat(mut s)
+                island.abandon_turn(mut s)
+                s.agent_show_earlier = false
                 s.agent_current = s.agent_history[index].clone()
                 s.agent_needs_memory = !s.agent_current.messages.is_empty()
                 s.agent_history_open = false
@@ -647,6 +665,12 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         }
         .AgentPermission { request_id, option_id } => {
             s.agent_permission = .None
+            if !s.agent_permission_queue.is_empty() {
+                let next: Vec<island.PendingPermission> = []
+                for i in 1..s.agent_permission_queue.len() { next.push(s.agent_permission_queue[i].clone()) }
+                s.agent_permission = .Some(s.agent_permission_queue[0].clone())
+                s.agent_permission_queue = next
+            }
             s.agent_outbox.push(.Permission { request_id: request_id.clone(), option_id: option_id.clone() })
         }
         // The agent names these, so only a web address is opened. A file is shown, never run.
@@ -689,7 +713,10 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .Toggle(flag) => island.toggle(mut s, flag)
         .ShowSettings(page) => island.show_settings(mut s, page)
         .CloseSettings => s.settings_open = false
-        .ResetSettings => s.settings = island.core.Settings {}
+        .ResetSettings => {
+            s.settings = island.core.Settings {}
+            s.command_field.set("")
+        }
         .ShelfOpen(i) => {
             if s.shelf.file(i) is .Some(path) { s.actions.push(.OpenFile(path)) }
         }
@@ -774,6 +801,9 @@ priv fn move_position(mut s: island.State, ms: u64) {
 fn open_island(mut s: island.State) {
     s.opens_ns = .None
     s.presence.set(true, s.now.mono_ns, island.close_ns(island.motion_token(s.settings.animation)))
+    // A tab with a field is ready to type in, however the island was opened.
+    if s.shown_tab() == .Some(.Search) { s.focus_search = true }
+    if s.shown_tab() == .Some(.Agent) { s.focus_agent = true }
 }
 
 fn close_island(mut s: island.State) {
@@ -803,11 +833,7 @@ pub fn archive_current_chat(mut s: island.State) {
 /// into the composer so the user can edit and re-send from that checkpoint.
 pub fn restore_agent_checkpoint(mut s: island.State, index: u64) {
     if index >= s.agent_current.messages.len() { return }
-    if s.agent_busy {
-        s.agent_outbox.push(.Cancel)
-        s.agent_busy = false
-        s.agent_status = ""
-    }
+    island.abandon_turn(mut s)
     let target = s.agent_current.messages[index].clone()
     let kept: Vec<island.core.ChatMessage> = []
     for i in 0..index {
@@ -820,7 +846,7 @@ pub fn restore_agent_checkpoint(mut s: island.State, index: u64) {
     s.agent_open_panels = []
     s.agent_thought = ""
     s.agent_thought_start_ns = 0
-    s.agent_permission = .None
+    s.agent_show_earlier = false
     s.agent_error = ""
     s.agent_auth_url = ""
     if target.role == .User && !target.text.is_empty() {
@@ -831,10 +857,10 @@ pub fn restore_agent_checkpoint(mut s: island.State, index: u64) {
 
 /// Starts a fresh conversation in the Agent tab.
 pub fn start_new_agent_chat(mut s: island.State) {
-    if s.agent_busy { s.agent_outbox.push(.Cancel) }
     island.archive_current_chat(mut s)
+    island.abandon_turn(mut s)
+    s.agent_show_earlier = false
     s.agent_current = island.core.Conversation { id: "c-${s.now.mono_ns}" }
-    s.agent_busy = false
     s.agent_needs_memory = false
     s.agent_thought = ""
     s.agent_thought_start_ns = 0
@@ -846,10 +872,41 @@ pub fn start_new_agent_chat(mut s: island.State) {
     s.agent_ctx_size = 0
     s.agent_error = ""
     s.agent_auth_url = ""
-    s.agent_permission = .None
     s.agent_history_open = false
     s.agent_outbox.push(.NewSession)
     s.focus_agent = true
+}
+
+priv fn clear_permissions(mut s: island.State) {
+    s.agent_permission = .None
+    s.agent_permission_queue = []
+}
+
+/// Forgets what was known about the agent, and stops it: the next one starts clean.
+priv fn reset_provider(mut s: island.State) {
+    island.abandon_turn(mut s)
+    s.settings.agent_model = ""
+    s.agent_name = ""
+    s.agent_models = []
+    s.agent_model_picker_open = false
+    s.agent_ready = false
+    s.agent_needs_memory = !s.agent_current.messages.is_empty()
+    s.agent_error = ""
+    s.agent_auth_url = ""
+    s.agent_ctx_used = 0
+    s.agent_ctx_size = 0
+    s.agent_ctx_open = false
+}
+
+/// Leaves the running turn and the agent process behind. The next prompt starts a fresh one.
+fn abandon_turn(mut s: island.State) {
+    island.clear_permissions(mut s)
+    s.agent_busy = false
+    s.agent_status = ""
+    s.agent_edit_files = []
+    s.agent_connecting = false
+    s.agent_connected = false
+    s.agent_outbox.push(.Reset)
 }
 
 /// Appends a user message and queues the prompt for the ACP bridge.
@@ -857,6 +914,7 @@ pub fn send_agent_prompt(mut s: island.State, prompt: str, new_session: bool) {
     if new_session || s.agent_current.messages.is_empty() {
         if new_session {
             island.archive_current_chat(mut s)
+            island.abandon_turn(mut s)
             s.agent_current = island.core.Conversation { id: "c-${s.now.mono_ns}", title: island.core.ellipsize(prompt, 36) }
             s.agent_outbox.push(.NewSession)
         } else if s.agent_current.title.is_empty() {
@@ -868,7 +926,8 @@ pub fn send_agent_prompt(mut s: island.State, prompt: str, new_session: bool) {
     s.agent_error = ""
     s.agent_auth_url = ""
     s.agent_thought = ""
-    s.agent_permission = .None
+    s.agent_show_earlier = false
+    island.clear_permissions(mut s)
     s.agent_busy = true
     s.agent_status = "Thinking…"
     s.agent_current.messages.push(island.core.ChatMessage { role: .User, text: prompt.clone() })
@@ -978,6 +1037,8 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
             s.agent_status = ""
         }
         .SessionReady { session_id, models, current_model } => {
+            s.agent_connecting = false
+            s.agent_connected = true
             s.agent_current.session_id = session_id
             if !models.is_empty() { s.agent_models = models }
             if !s.settings.agent_model.is_empty() && s.settings.agent_model != current_model {
@@ -987,7 +1048,19 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
             }
             s.agent_status = ""
         }
-        .MessageChunk { text, .. } => {
+        .MessageChunk { message_id, text } => {
+            // A new block of the reply starts on its own paragraph.
+            if message_id == "break" {
+                let n = s.agent_current.messages.len()
+                if n > 0 && s.agent_current.messages[n - 1].role == .Assistant {
+                    let updated = s.agent_current.messages[n - 1].text.clone()
+                    if !updated.ends_with("\n\n") {
+                        updated.push("\n\n")
+                        s.agent_current.messages[n - 1].text = updated
+                    }
+                }
+                return
+            }
             island.finalize_active_thought(mut s)
             s.agent_busy = true
             s.agent_status = "Responding…"
@@ -1019,6 +1092,7 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
         }
         .ToolUpdated { id, title, kind, status, detail, files } => {
             island.finalize_active_thought(mut s)
+            if kind == "edit" && !files.is_empty() { s.agent_edit_files = files.clone() }
             if !s.settings.agent_show_tools { return }
             let label = if title.is_empty() { kind.clone() } else { title.clone() }
             let meta = if status.is_empty() { kind.clone() } else { status }
@@ -1055,7 +1129,7 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
             s.agent_busy = false
             s.agent_thought = ""
             s.agent_status = ""
-            s.agent_permission = .None
+            island.clear_permissions(mut s)
             if s.settings.agent_keep_history { island.archive_current_chat(mut s) }
         }
         .PermissionAsked { request_id, title, kind, options } => {
@@ -1070,20 +1144,38 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
                 }
                 .Ask => {
                     s.agent_status = "Waiting for approval"
-                    s.agent_permission = .Some(island.PendingPermission { request_id, title, kind, options })
+                    // An edit is approved for its files, so they are named.
+                    let shown = title
+                    if kind == "edit" {
+                        for i in 0..s.agent_edit_files.len() {
+                            let path = s.agent_edit_files[i].clone()
+                            if !shown.contains(path) { shown = "${shown}\n${path}" }
+                        }
+                    }
+                    let asked = island.PendingPermission { request_id, title: shown.trim().clone(), kind, options }
+                    if s.agent_permission is .None {
+                        s.agent_permission = .Some(asked)
+                    } else {
+                        s.agent_permission_queue.push(asked)
+                    }
                 }
             }
         }
         .AuthRequired { url, message } => {
+            s.agent_connecting = false
             s.agent_busy = false
             s.agent_auth_url = url
             s.agent_error = message
             s.agent_status = "Sign in required"
+            island.clear_permissions(mut s)
         }
         .RpcError { message } => {
+            s.agent_connecting = false
             s.agent_busy = false
             s.agent_error = message
             s.agent_status = "Error"
+            island.clear_permissions(mut s)
+            if s.settings.agent_keep_history { island.archive_current_chat(mut s) }
         }
     }
 }

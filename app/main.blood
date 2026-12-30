@@ -3,6 +3,8 @@ namespace island
 
 priv const TICK_MS: i64 = 200
 priv const FRAME_MS: i64 = 33
+/// How long past the opening animation a new tab's field is still asked to take the keyboard.
+priv const FOCUS_SPARE_NS: u64 = 200_000_000
 /// Room for one event from the system: a few hundred file paths.
 priv const EVENT_BYTES: u64 = 262144
 /// How often the login item and the updater are read again while the settings window shows.
@@ -182,6 +184,26 @@ priv fn sync_media(mut state: island.State, mut bridge: island.media.Bridge, mut
     if bridge.poll() is .Some(track) { island.report(mut state, track, std.perf.now_ns()) }
 }
 
+/// Gives the field of a tab that has just come up the keyboard. A field takes it only once it
+/// shows, and an island still opening does not show its field yet, so this asks again each
+/// frame until the opening is over.
+fn place_focus(mut s: island.State, mut cmds: ui.Cmds<island.Msg>) {
+    let search = s.focus_search && s.is_searching()
+    if !search && !(s.focus_agent && s.is_agent_open()) {
+        s.focus_until_ns = 0
+        return
+    }
+    if s.focus_until_ns == 0 {
+        s.focus_until_ns = s.now.mono_ns + island.close_ns(island.motion_token(s.settings.animation)) + FOCUS_SPARE_NS
+    }
+    cmds.focus(if search { island.search_input_id() } else { island.agent_input_id() })
+    if s.now.mono_ns >= s.focus_until_ns {
+        s.focus_search = false
+        s.focus_agent = false
+        s.focus_until_ns = 0
+    }
+}
+
 priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch, mut acp: island.AcpBridge, path: Option<str>) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, island.Pin, island.Desktop } {
     let runner = ui.app.Runner.open<island.Win, island.Msg>()
@@ -212,6 +234,8 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
     }
     // Detect installed ACP agent CLIs so the model picker only shows available providers.
     state.agent_available = island.detect_available_presets(state.settings.agent_command, state.settings.agent_args)
+    state.command_field.set(state.settings.agent_command)
+    let detected = state.settings.agent_command.clone()
     // A pipe that gets a byte for each event the system side has waiting, or -1.
     let wake = island.Desktop.start(std.bytes.of_str(drops).view_of())
     let buffer: Vec<u8> = []
@@ -244,10 +268,11 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             if s.now.mono_ns < s.presence.settles_ns { sh.at("settle", s.presence.settles_ns, .Tick) }
             if s.now.mono_ns < s.search_settles_ns { sh.at("search-settle", s.search_settles_ns, .Tick) }
             if s.now.mono_ns < s.agent_settles_ns { sh.at("agent-settle", s.agent_settles_ns, .Tick) }
-            if s.focus_search && s.is_searching() { sh.at("focus-search", s.now.mono_ns, .Tick) }
-            if s.focus_agent && s.is_agent_open() { sh.at("focus-agent", s.now.mono_ns, .Tick) }
+            if (s.focus_search && s.is_searching()) || (s.focus_agent && s.is_agent_open()) {
+                sh.every("focus", std.time.millis(FRAME_MS), .Tick)
+            }
             if s.opens_ns is .Some(at) { sh.at("open", at, .Tick) }
-            if s.agent_busy || (s.is_agent_open() && (!s.agent_ready || s.agent_models.is_empty()) && s.agent_error.is_empty()) { sh.every("agent-stream", std.time.millis(FRAME_MS), .Tick) }
+            if s.agent_busy || (s.agent_connecting && s.agent_error.is_empty()) || (s.is_agent_open() && (!s.agent_ready || s.agent_models.is_empty()) && s.agent_error.is_empty()) { sh.every("agent-stream", std.time.millis(FRAME_MS), .Tick) }
             if s.media.playback == .Playing && s.settings.music && s.settings.equalizer {
                 sh.every("equalizer", std.time.millis(FRAME_MS), .Frame)
             }
@@ -262,14 +287,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         { mut s, move msg, mut cmds =>
             if msg is .Quit { quit = true }
             island.update(mut s, msg, island.read_now())
-            if s.focus_search && s.is_searching() {
-                s.focus_search = false
-                cmds.focus(island.search_input_id())
-            }
-            if s.focus_agent && s.is_agent_open() {
-                s.focus_agent = false
-                cmds.focus(island.agent_input_id())
-            }
+            island.place_focus(mut s, mut cmds)
         },
     ) {
         // Changes made here, outside `update`, need the windows drawn again.
@@ -288,6 +306,10 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         let acp_preset = state.settings.agent_preset
         let acp_command = state.settings.agent_command.clone()
         let acp_args = state.settings.agent_args.clone()
+        if acp_command != detected {
+            detected = acp_command.clone()
+            state.agent_available = island.detect_available_presets(acp_command, acp_args)
+        }
         for acp_cmd in outbox {
             match acp_cmd.clone() {
                 .NewSession => {
@@ -331,7 +353,21 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                         }
                     }
                 }
-                .Cancel => acp.send_cancel()
+                .Reset => {
+                    pending_prompt = ""
+                    acp.stop()
+                }
+                .Cancel => {
+                    // A prompt still waiting for its session is just dropped.
+                    if pending_prompt.is_empty() {
+                        acp.send_cancel()
+                    } else {
+                        pending_prompt = ""
+                        state.agent_busy = false
+                        state.agent_status = ""
+                        redraw = true
+                    }
+                }
                 .SetModel(model_id) => acp.set_model(model_id)
                 .Permission { request_id, option_id } => acp.send_permission_reply(request_id, option_id)
             }
@@ -339,7 +375,18 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         for ev in acp.poll() {
             let need_session = ev is .Initialized { .. } && state.settings.agent_preset != .Claude && state.settings.agent_preset != .Codex
             let got_session = ev is .SessionReady { .. }
+            let failed = ev is .RpcError { .. } || ev is .AuthRequired { .. }
             island.apply_acp_event(mut state, ev.clone())
+            if failed { pending_prompt = "" }
+            // A handshake that failed leaves a program that will never take a prompt.
+            if ev is .RpcError { .. } && acp.session_id.is_empty() { acp.stop() }
+            // The chosen model goes first, or the first prompt is answered by the default one.
+            if ev is .SessionReady { current_model, .. } {
+                let preset = state.settings.agent_preset
+                if preset == .Claude || preset == .Codex || state.settings.agent_model != current_model {
+                    acp.set_model(state.settings.agent_model)
+                }
+            }
             if need_session { acp.request_new_session(cwd) }
             if got_session && !pending_prompt.is_empty() {
                 let text = pending_prompt.clone()
