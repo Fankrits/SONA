@@ -40,13 +40,19 @@ priv fn screen_of(d: ui.DisplayMetrics) -> island.core.Screen {
 
 /// An overlay window: no frame, above menu bars and other windows, never taking focus.
 priv fn window_spec(s: island.State, screen: Option<island.core.Screen>) -> ui.app.WindowSpec {
+    // Keep the overlay window at its full open size on macOS so hovering, opening, closing and
+    // switching tabs never resize the native NSPanel (which stretches and squishes during Mission
+    // Control). Clicks outside the active silhouette pass through via native/pin_mac.m.
+    let roomy = s.mac || s.presence.needs_room(s.now.mono_ns)
+    let tall = if s.mac { s.settings.search } else { s.search_room() }
+    let agent = if s.mac { s.settings.agent } else { s.agent_room() }
     let size = island.core.extent_panel(
         s.settings.shape,
         s.notch(),
         s.settings.corners,
-        s.presence.needs_room(s.now.mono_ns),
-        s.search_room(),
-        s.agent_room(),
+        roomy,
+        tall,
+        agent,
     )
     let origin: Option<ui.app.Point> = match screen {
         .Some(sc) => {
@@ -490,7 +496,23 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             if island.look_up(mut state) { redraw = true }
         }
         island.Desktop.menu(state.menu_flags())
-        if screen is .Some(sc) { island.Pin.pin_top(island.core.top_inset(state.settings.shape, sc)) }
+        if screen is .Some(sc) {
+            island.Pin.pin_top(island.core.top_inset(state.settings.shape, sc))
+            if state.mac {
+                let active = state.presence.open || !(state.drag is .None) || !(state.dragging_out is .None)
+                let base_sil = if state.presence.open {
+                    island.core.opened_panel(state.settings.shape, state.is_searching(), state.is_agent_open())
+                } else {
+                    island.core.closed(state.settings.shape, state.notch())
+                }
+                let hit_sil = base_sil.with_corners(state.settings.corners)
+                let zones = state.zones()
+                let flags: u32 = (if active { 1 } else { 0 })
+                    + (if zones.shelf || zones.airdrop { 2 } else { 0 })
+                    + (if state.wants_key_focus() { 4 } else { 0 })
+                island.Pin.set_hit_rect(hit_sil.outer_width(), hit_sil.h, flags)
+            }
+        }
         if redraw { runner.invalidate_all() }
         if path is .Some(p) && state.now.mono_ns >= retry_ns {
             if state.settings != saved {
