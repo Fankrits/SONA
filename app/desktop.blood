@@ -14,6 +14,10 @@ pub extern service Desktop {
     fn set_paste_attach(on: u32) = "sona_set_paste_attach";
     fn set_key_window(on: u32) = "sona_set_key_window";
     fn set_hotkey(slot: u32, mods: u32, key: [u8]) = "sona_set_hotkey";
+    /// 1 when macOS itself holds these keys.
+    fn system_hotkey(mods: u32, key: [u8]) -> u32 = "sona_system_hotkey";
+    /// A pressed key's name in the Latin layout, or 0 to keep the name it has.
+    fn latin_key(key: [u8], mut out: [u8]) -> u64 = "sona_latin_key";
     fn read_text_input(mode: u32, mut buf: [u8]) -> u64 = "sona_read_text_input";
     /// What was copied since the last call, or 0: `t` and the text, or `i` and the path of the
     /// picture, written under `folder`. With `on` 0 it only keeps count.

@@ -234,11 +234,45 @@ test "a shortcut is set by clicking it and pressing the keys" {
     let s = window_state(.Clipboard)
     press_at_recorder(mut s, .Char { ch: 'c' }, ui.Mods { opt: true, ctrl: true })
     assert s.settings.clipboard_shortcut.stored() == "control-option-c" && s.recording is .None
-    // Command alone is not taken from every app; it goes on waiting.
+    // Command with an everyday key is not taken from every app; it goes on waiting.
     press_at_recorder(mut s, .Char { ch: 'c' }, ui.Mods { cmd: true })
     assert s.settings.clipboard_shortcut.stored() == "control-option-c" && s.recording == .Some(.Clipboard)
+    assert s.shortcut_error == .Some((.Clipboard, "Add ⌃ or ⌥"))
     press_at_recorder(mut s, .Escape, ui.Mods {})
     assert s.settings.clipboard_shortcut.stored() == "control-option-c" && s.recording is .None
     press_at_recorder(mut s, .Backspace, ui.Mods {})
     assert s.settings.clipboard_shortcut.is_off()
+}
+
+test "a changed shortcut can go back to its default" {
+    let s = window_state(.Clipboard)
+    s.settings.set_shortcut(.Clipboard, island.core.Shortcut {})
+    choose_in_window(mut s, in_page("what").child("shortcut").child("reset"))
+    assert s.settings.clipboard_shortcut.label() == "⌥V"
+}
+
+test "a recorder left waiting gives up, so the shortcuts come back" {
+    let s = window_state(.Clipboard)
+    island.update(mut s, .RecordShortcut(.Clipboard), island.Now { mono_ns: 1 })
+    assert s.hotkey(.Search).is_off()
+    island.update(mut s, .Tick, island.Now { mono_ns: island.RECORD_NS })
+    assert s.recording == .Some(.Clipboard)
+    island.update(mut s, .Tick, island.Now { mono_ns: island.RECORD_NS + 1 })
+    assert s.recording is .None && !s.hotkey(.Search).is_off()
+}
+
+test "Command and Space can open search" {
+    let s = window_state(.Clipboard)
+    press_at_recorder(mut s, .Space, ui.Mods { cmd: true })
+    assert s.settings.clipboard_shortcut.label() == "⌘Space"
+}
+
+test "keys another action has are refused with its name" {
+    let s = window_state(.Clipboard)
+    // Search's own keys.
+    press_at_recorder(mut s, .Space, ui.Mods { opt: true })
+    assert s.shortcut_error == .Some((.Clipboard, "Used by Search")) && s.recording == .Some(.Clipboard)
+    assert s.settings.clipboard_shortcut.label() == "⌥V" && s.settings.search_shortcut.label() == "⌥Space"
+    press_at_recorder(mut s, .Space, ui.Mods { opt: true, shift: true })
+    assert s.shortcut_error is .None && s.settings.clipboard_shortcut.label() == "⌥⇧Space"
 }

@@ -129,6 +129,7 @@ priv fn perform(mut state: island.State, settings_file: Option<str>, mut pending
             }
             .CopyText(text) => pending_copies.push(text.clone())
             .CopyImage(path) => island.Desktop.copy_image(std.bytes.of_str(path).view_of())
+            .NameShortcut { slot, before } => island.name_shortcut(mut state, slot, before)
             .ReadSendText(mode) => {
                 let buf: Vec<u8> = []
                 buf.resize_u8(65536, 0u8)
@@ -200,6 +201,22 @@ priv fn open_shelf(mut state: island.State, settings_file: str) -> Vec<str> need
     on_disk
 }
 
+/// Renames a recorded key as the Latin layout has it. One that turns out to be an everyday
+/// key is undone and asked for again.
+priv fn name_shortcut(mut state: island.State, slot: island.core.ShortcutSlot, before: island.core.Shortcut) needs { island.Desktop } {
+    let shortcut = state.settings.shortcut(slot)
+    let buf: Vec<u8> = []
+    buf.resize_u8(32, 0u8)
+    let key = std.bytes.of_str(shortcut.key)
+    let len = island.Desktop.latin_key(key.view_of(), mut buf.view_of_mut())
+    if len == 0 { return }
+    shortcut.key = std.text.from_utf8_lossy(buf.view_range(0, len)).clone()
+    if shortcut == state.settings.shortcut(slot) { return }
+    // Under its Latin name it may be an everyday key, or one another action has.
+    let _ = state.settings.set_shortcut(slot, before)
+    if !state.take_shortcut(slot, shortcut) { state.recording = .Some(slot) }
+}
+
 /// Has the system watch for `shortcut`; an off one is let go.
 priv fn hold_hotkey(shortcut: island.core.Shortcut, slot: island.core.ShortcutSlot) needs { island.Desktop } {
     let id: u32 = match slot {
@@ -208,10 +225,26 @@ priv fn hold_hotkey(shortcut: island.core.Shortcut, slot: island.core.ShortcutSl
         .Send => 3
         .Clipboard => 4
     }
-    let mods: u32 = (if shortcut.cmd { 1 } else { 0 }) + (if shortcut.shift { 2 } else { 0 })
-        + (if shortcut.option { 4 } else { 0 }) + (if shortcut.control { 8 } else { 0 })
     let key = std.bytes.of_str(shortcut.key)
-    island.Desktop.set_hotkey(id, mods, key.view_of())
+    island.Desktop.set_hotkey(id, island.mods_of(shortcut), key.view_of())
+}
+
+/// The held keys as the native side reads them.
+priv fn mods_of(shortcut: island.core.Shortcut) -> u32 {
+    (if shortcut.cmd { 1 } else { 0 }) + (if shortcut.shift { 2 } else { 0 })
+        + (if shortcut.option { 4 } else { 0 }) + (if shortcut.control { 8 } else { 0 })
+}
+
+/// The shortcuts whose keys macOS holds. It can change these while the app runs.
+priv fn system_taken(settings: island.core.Settings) -> Vec<island.core.ShortcutSlot> needs { island.Desktop } {
+    let taken: Vec<island.core.ShortcutSlot> = []
+    for slot in island.core.SHORTCUT_SLOTS {
+        let shortcut = settings.shortcut(slot)
+        if shortcut.is_off() { continue }
+        let key = std.bytes.of_str(shortcut.key)
+        if island.Desktop.system_hotkey(island.mods_of(shortcut), key.view_of()) == 1 { taken.push(slot) }
+    }
+    taken
 }
 
 /// Restores the pinned entries and clears away other pictures. A damaged file is renamed to
@@ -381,6 +414,8 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         if island.read_copied(mut state, clips_folder, mut clip_buf) { redraw = true }
         let login = state.login
         let updates = state.updates
+        // What an action changes is drawn again.
+        if !state.actions.is_empty() { redraw = true }
         if island.perform(mut state, path, mut pending_copies) { quit = true }
         if login != state.login || updates != state.updates { redraw = true }
         island.sync_media(mut state, mut bridge, mut told)
@@ -592,6 +627,13 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             }
         }
         if !showing { panel = island.Assets.new() }
+        if showing {
+            let taken = island.system_taken(state.settings)
+            if taken != state.system_taken {
+                state.system_taken = taken
+                redraw = true
+            }
+        }
         // The system can change these behind the app's back.
         if showing && state.now.mono_ns >= looked_ns + LOOK_NS {
             looked_ns = state.now.mono_ns

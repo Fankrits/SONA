@@ -90,6 +90,8 @@ pub enum Msg {
     /// Takes the next keys pressed in Settings as this shortcut.
     RecordShortcut(island.core.ShortcutSlot)
     StopRecording(island.core.ShortcutSlot)
+    /// Keys were pressed that cannot be a global shortcut.
+    ShortcutRefused
     SetShortcut { slot: island.core.ShortcutSlot, shortcut: island.core.Shortcut }
     /// Typing in Settings' custom agent command.
     CommandEdit { change: ui.FieldChange }
@@ -221,6 +223,8 @@ pub enum Action {
     CopyText(str)
     /// The picture in this file.
     CopyImage(str)
+    /// Name the key just recorded for this slot as the Latin layout has it.
+    NameShortcut { slot: island.core.ShortcutSlot, before: island.core.Shortcut }
     /// Reads clipboard (0) or selected text with clipboard fallback (1) and sends/drafts to Agent.
     ReadSendText(u32)
     Quit
@@ -309,6 +313,11 @@ pub struct State {
     pub settings_open: bool = false
     /// The shortcut Settings is waiting to be pressed.
     pub recording: Option<island.core.ShortcutSlot> = .None
+    pub record_ns: u64 = 0
+    /// Why the last keys tried were not taken, for the shortcut they were tried on.
+    pub shortcut_error: Option<(island.core.ShortcutSlot, str)> = .None
+    /// The shortcuts whose keys macOS itself holds.
+    pub system_taken: Vec<island.core.ShortcutSlot> = []
     pub page: island.Page = island.Page.General
     /// The settings window should come to the front.
     pub focus_settings: bool = false
@@ -410,6 +419,26 @@ pub fn search_input_id() -> ui.Id {
 /// The UI id of the Agent composer field for programmatic focus.
 pub fn agent_input_id() -> ui.Id {
     ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("page").child("agent-tab").child("composer").child("input-wrap").child("prompt")
+}
+
+/// Gives `slot` the keys and stops waiting for them, or says why it cannot have them.
+pub fn State.take_shortcut(mut s: island.State, slot: island.core.ShortcutSlot, shortcut: island.core.Shortcut) -> bool {
+    let error: str = if !shortcut.usable() {
+        "Add ⌃ or ⌥"
+    } else {
+        match s.settings.set_shortcut(slot, shortcut) {
+            .Some(other) => "Used by ${other.name()}"
+            .None => ""
+        }
+    }
+    if error.is_empty() {
+        s.recording = .None
+        s.shortcut_error = .None
+        return true
+    }
+    s.shortcut_error = .Some((slot, error))
+    s.record_ns = s.now.mono_ns
+    false
 }
 
 /// The shortcut the system should hold for `slot`: off while its feature is, and while
@@ -611,6 +640,9 @@ pub fn seek_position(ratio: f32, duration_ms: u64) -> u64 {
     (std.f32.max(ratio, 0.0) * duration_ms.to_f32()).to_u64()
 }
 
+/// How long Settings waits for a shortcut's keys.
+pub const RECORD_NS: u64 = 10_000_000_000
+
 /// Sideways travel that changes the tab; less than this only shows where it would go.
 priv const SWIPE_PT: f32 = 160.0
 /// A swipe that has not got there is let go after this long without moving.
@@ -701,6 +733,11 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
     s.now = now
     match msg {
         .Tick => {
+            // All global shortcuts are let go while one is recorded, so it cannot wait for ever.
+            if s.recording is .Some && now.mono_ns >= s.record_ns + RECORD_NS {
+                s.recording = .None
+                s.shortcut_error = .None
+            }
             // A swipe let go short of the mark springs back.
             if std.f32.abs(s.swipe_x) < SWIPE_PT && now.mono_ns >= s.swipe_ns + SWIPE_HOLD_NS { s.swipe_x = 0.0 }
             if s.opens_ns is .Some(at) && now.mono_ns >= at { island.open_island(mut s) }
@@ -1061,14 +1098,28 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .CloseSettings => {
             s.settings_open = false
             s.recording = .None
+            s.shortcut_error = .None
         }
-        .RecordShortcut(slot) => s.recording = .Some(slot)
+        .RecordShortcut(slot) => {
+            s.recording = .Some(slot)
+            s.shortcut_error = .None
+            s.record_ns = now.mono_ns
+        }
+        .ShortcutRefused => {
+            if s.recording is .Some(slot) { s.shortcut_error = .Some((slot, "Add ⌃ or ⌥")) }
+            s.record_ns = now.mono_ns
+        }
         .StopRecording(slot) => {
-            if s.recording == .Some(slot) { s.recording = .None }
+            if s.recording == .Some(slot) {
+                s.recording = .None
+                s.shortcut_error = .None
+            }
         }
         .SetShortcut { slot, shortcut } => {
-            s.recording = .None
-            if shortcut.usable() { s.settings.set_shortcut(slot, shortcut) }
+            let before = s.settings.shortcut(slot)
+            if s.take_shortcut(slot, shortcut.clone()) && s.mac && !shortcut.is_off() {
+                s.actions.push(.NameShortcut { slot, before })
+            }
         }
         .ResetSettings => {
             s.settings = island.core.Settings {}
@@ -1867,6 +1918,7 @@ priv fn reset_appearance(mut s: island.State) {
 fn show_settings(mut s: island.State, page: island.Page) {
     s.agent_clear_armed = false
     s.recording = .None
+    s.shortcut_error = .None
     s.page = page
     s.settings_open = true
     s.focus_settings = true

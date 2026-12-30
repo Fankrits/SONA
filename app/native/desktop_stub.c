@@ -17,6 +17,8 @@ void sona_accept_drops(uint32_t on) { (void)on; }
 void sona_set_paste_attach(uint32_t on) { (void)on; }
 void sona_set_key_window(uint32_t on) { (void)on; }
 void sona_set_hotkey(uint32_t slot, uint32_t mods, const uint8_t *key, uint64_t len) { (void)slot; (void)mods; (void)key; (void)len; }
+uint32_t sona_system_hotkey(uint32_t mods, const uint8_t *key, uint64_t len) { (void)mods; (void)key; (void)len; return 0; }
+uint64_t sona_latin_key(const uint8_t *key, uint64_t len, uint8_t *out, uint64_t cap) { (void)key; (void)len; (void)out; (void)cap; return 0; }
 uint64_t sona_read_text_input(uint32_t mode, uint8_t *out, uint64_t cap) { (void)mode; (void)out; (void)cap; return 0; }
 uint64_t sona_next_event(uint8_t *out, uint64_t cap) { (void)out; (void)cap; return 0; }
 uint64_t sona_read_clipboard(uint32_t on, const uint8_t *folder, uint64_t folder_len, uint8_t *out, uint64_t cap) { (void)on; (void)folder; (void)folder_len; (void)out; (void)cap; return 0; }

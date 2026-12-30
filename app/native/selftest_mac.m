@@ -1,6 +1,7 @@
 // Checks desktop_mac.m without showing a window, opening a menu or moving the pointer: drags
 // are played by a stand-in NSDraggingInfo. Run it with packaging/macos/selftest.sh.
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #import <objc/runtime.h>
 #include <poll.h>
 #include <sys/stat.h>
@@ -12,6 +13,8 @@ BOOL sona_paste_board(NSPasteboard *board);
 uint64_t sona_clip_from(NSPasteboard *board, uint32_t on, NSString *folder, uint8_t *out, uint64_t cap);
 void sona_put_image(NSPasteboard *board, NSString *path);
 uint32_t sona_key_code(NSString *key);
+BOOL sona_listed_hotkey(NSArray *keys, uint32_t code, UInt32 mods);
+NSString *sona_latin_name(TISInputSourceRef typed_in, TISInputSourceRef latin, NSString *key);
 uint64_t sona_next_event(uint8_t *out, uint64_t cap);
 void sona_drag_file(const uint8_t *path, uint64_t len);
 uint64_t sona_thumbnail(const uint8_t *path, uint64_t len, uint8_t *out, uint64_t cap);
@@ -310,6 +313,34 @@ int main(void) {
         expect(sona_key_code(@"space") == 49 && sona_key_code(@"f5") == 96, @"named keys");
         expect(sona_key_code(@"v") < 128 && sona_key_code(@"j") != sona_key_code(@"v"), @"character keys");
         expect(sona_key_code(@"") == UINT32_MAX && sona_key_code(@"nothing") == UINT32_MAX, @"no such key");
+
+        // Keys macOS holds, in the shape CopySymbolicHotKeys lists them.
+        NSDictionary *(^system_key)(int, int, BOOL) = ^(int code, int mods, BOOL on) {
+            return @{ (__bridge NSString *)kHISymbolicHotKeyCode: @(code),
+                      (__bridge NSString *)kHISymbolicHotKeyModifiers: @(mods),
+                      (__bridge NSString *)kHISymbolicHotKeyEnabled: @(on) };
+        };
+        NSArray *listed = @[ system_key(49, cmdKey, NO), system_key(49, controlKey, YES) ];
+        expect(sona_listed_hotkey(listed, 49, controlKey), @"a shortcut macOS has on is seen");
+        expect(!sona_listed_hotkey(listed, 49, cmdKey), @"one switched off is free");
+        expect(!sona_listed_hotkey(listed, 49, controlKey | shiftKey) && !sona_listed_hotkey(listed, 9, controlKey),
+               @"other keys are free");
+
+        // A key recorded under another layout is named as the Latin one has it. The layouts
+        // are only read; the one in use stays.
+        TISInputSourceRef (^layout)(NSString *) = ^TISInputSourceRef(NSString *name) {
+            NSDictionary *want = @{ (__bridge NSString *)kTISPropertyInputSourceID: name };
+            NSArray *found = CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)want, true));
+            return found.count ? (TISInputSourceRef)CFRetain((__bridge CFTypeRef)found[0]) : NULL;
+        };
+        TISInputSourceRef thai = layout(@"com.apple.keylayout.Thai");
+        TISInputSourceRef abc = layout(@"com.apple.keylayout.ABC");
+        expect(thai && abc, @"Thai and ABC layouts are there to read");
+        expect([sona_latin_name(thai, abc, @"อ") isEqualToString:@"v"], @"the Thai V key is v");
+        expect([sona_latin_name(abc, abc, @"j") isEqualToString:@"j"], @"a Latin key keeps its name");
+        expect(sona_latin_name(thai, abc, @"space") == nil, @"a named key is left alone");
+        if (thai) CFRelease(thai);
+        if (abc) CFRelease(abc);
 
         // The clipboard history: only what is copied after the first look, and nothing hidden.
         NSPasteboard *pb_clip = [NSPasteboard pasteboardWithUniqueName];

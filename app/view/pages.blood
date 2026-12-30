@@ -38,10 +38,26 @@ priv fn button(mut v: ui.View<island.Msg>, key: str, label: str, kind: ui.kit.Bu
     ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm }, .Dark, move msg)
 }
 
-/// A shortcut, which a click sets to the next keys pressed.
+/// A shortcut, which a click sets to the next keys pressed, and a way back to the default
+/// once it differs.
 priv fn recorder(s: island.State, mut v: ui.View<island.Msg>, slot: island.core.ShortcutSlot) {
     let recording = s.recording == .Some(slot)
     let words: str = if recording { "Press keys…" } else { s.settings.shortcut(slot).label() }
+    let problem: str = match s.shortcut_error {
+        .Some(error) if error.0 == slot => error.1.clone()
+        _ => if s.system_taken.contains(slot) { "Used by macOS" } else { "" }
+    }
+    if !problem.is_empty() {
+        let red = v.style(ui.Style {
+            font: ui.Font.sized(11.5, ui.FACE_MEDIUM)
+            color: .Some(island.rgb(island.core.Rgb { r: 255, g: 105, b: 97 }))
+        })
+        v.text("problem", problem, red)
+    }
+    let standard = island.core.Settings {}.shortcut(slot)
+    if s.settings.shortcut(slot) != standard {
+        button(mut v, "reset", "Reset", .Secondary, .SetShortcut { slot, shortcut: standard.clone() })
+    }
     let style = v.style(ui.Style {
         bg: .Some(island.gray(if recording { island.SELECTED } else { island.TILE }))
         hover_bg: .Some(island.gray(island.HOVER))
@@ -64,6 +80,8 @@ priv fn record_reply(ev: ui.InputEvent, slot: island.core.ShortcutSlot, recordin
         .Down { button: .Left, .. } => .Send(.RecordShortcut(slot))
         .Blur if recording => .Send(.StopRecording(slot))
         .Key { key, .. } if recording => island.view.pressed_reply(key, ev.mods, slot)
+        // A letter alone or with Shift arrives as typed text.
+        .Text { .. } if recording => .Send(.ShortcutRefused)
         _ => .Pass
     }
 }
@@ -95,7 +113,7 @@ priv fn pressed_reply(key: ui.KeyIn, mods: ui.Mods, slot: island.core.ShortcutSl
         _ => return .Pass
     }
     let shortcut = island.core.Shortcut { key: move name, cmd: mods.cmd, shift: mods.shift, option: mods.opt, control: mods.ctrl }
-    if shortcut.usable() { .Send(.SetShortcut { slot, shortcut }) } else { .Take }
+    if shortcut.usable() { .Send(.SetShortcut { slot, shortcut }) } else { .Send(.ShortcutRefused) }
 }
 
 priv fn general_page(s: island.State, mut v: ui.View<island.Msg>) {

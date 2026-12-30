@@ -205,13 +205,14 @@ priv fn put_shortcut(mut s: island.core.Settings, slot: island.core.ShortcutSlot
     }
 }
 
-/// Gives `slot` the shortcut, taking it from any other that had it: the system would only
-/// ever run one of them.
-pub fn Settings.set_shortcut(mut s: island.core.Settings, slot: island.core.ShortcutSlot, shortcut: island.core.Shortcut) {
+/// Gives `slot` the shortcut, unless another has it: the system would only ever run one of
+/// them. Then nothing changes and that other one is returned.
+pub fn Settings.set_shortcut(mut s: island.core.Settings, slot: island.core.ShortcutSlot, shortcut: island.core.Shortcut) -> Option<island.core.ShortcutSlot> {
     for other in SHORTCUT_SLOTS {
-        if other != slot && s.shortcut(other) == shortcut { island.core.put_shortcut(mut s, other, island.core.Shortcut {}) }
+        if other != slot && !shortcut.is_off() && s.shortcut(other) == shortcut { return .Some(other) }
     }
     island.core.put_shortcut(mut s, slot, shortcut)
+    .None
 }
 
 pub fn encode_settings(s: island.core.Settings) -> str {

@@ -65,6 +65,27 @@ static OSStatus search_hotkey_pressed(EventHandlerCallRef next, EventRef event, 
     return noErr;
 }
 
+// The key code that types `key` in `source`'s keyboard layout, or UINT32_MAX. With `typed`,
+// instead gives it what the key at `code` types.
+static uint32_t look_up_key(TISInputSourceRef source, NSString *key, UInt16 code, NSString **typed) {
+    CFDataRef data = source ? TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) : NULL;
+    if (!data) return UINT32_MAX;
+    UInt16 first = typed ? code : 0, last = typed ? code : 127;
+    for (UInt16 at = first; at <= last; at++) {
+        UInt32 dead = 0;
+        UniChar chars[4];
+        UniCharCount count = 0;
+        if (UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(data), at, kUCKeyActionDown, 0,
+                           LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask, &dead, 4, &count, chars) != noErr || !count) {
+            continue;
+        }
+        NSString *made = [NSString stringWithCharacters:chars length:count].lowercaseString;
+        if (typed) *typed = made;
+        if (typed || [made isEqualToString:key]) return at;
+    }
+    return UINT32_MAX;
+}
+
 // The key code of a shortcut's key, or UINT32_MAX: a named key, or the one that types the
 // character in the keyboard layout in use, else in the Latin one.
 uint32_t sona_key_code(NSString *key) {
@@ -76,9 +97,7 @@ uint32_t sona_key_code(NSString *key) {
             @"home": @(kVK_Home), @"end": @(kVK_End), @"pageup": @(kVK_PageUp), @"pagedown": @(kVK_PageDown),
             @"f1": @(kVK_F1), @"f2": @(kVK_F2), @"f3": @(kVK_F3), @"f4": @(kVK_F4), @"f5": @(kVK_F5),
             @"f6": @(kVK_F6), @"f7": @(kVK_F7), @"f8": @(kVK_F8), @"f9": @(kVK_F9), @"f10": @(kVK_F10),
-            @"f11": @(kVK_F11), @"f12": @(kVK_F12), @"f13": @(kVK_F13), @"f14": @(kVK_F14),
-            @"f15": @(kVK_F15), @"f16": @(kVK_F16), @"f17": @(kVK_F17), @"f18": @(kVK_F18),
-            @"f19": @(kVK_F19), @"f20": @(kVK_F20),
+            @"f11": @(kVK_F11), @"f12": @(kVK_F12),
         };
     }
     if (named[key]) return named[key].unsignedIntValue;
@@ -86,23 +105,61 @@ uint32_t sona_key_code(NSString *key) {
     for (int latin = 0; latin < 2; latin++) {
         TISInputSourceRef source = latin ? TISCopyCurrentASCIICapableKeyboardLayoutInputSource()
                                          : TISCopyCurrentKeyboardLayoutInputSource();
-        if (!source) continue;
-        CFDataRef data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
-        uint32_t found = UINT32_MAX;
-        for (UInt16 code = 0; data && code < 128 && found == UINT32_MAX; code++) {
-            UInt32 dead = 0;
-            UniChar typed[4];
-            UniCharCount count = 0;
-            if (UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(data), code, kUCKeyActionDown, 0,
-                               LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask, &dead, 4, &count, typed) == noErr &&
-                count && [[NSString stringWithCharacters:typed length:count].lowercaseString isEqualToString:key]) {
-                found = code;
-            }
-        }
-        CFRelease(source);
+        uint32_t found = look_up_key(source, key, 0, NULL);
+        if (source) CFRelease(source);
         if (found != UINT32_MAX) return found;
     }
     return UINT32_MAX;
+}
+
+// What the key that types `key` in the layout `typed_in` types in the layout `latin`, or nil.
+NSString *sona_latin_name(TISInputSourceRef typed_in, TISInputSourceRef latin, NSString *key) {
+    uint32_t code = look_up_key(typed_in, key, 0, NULL);
+    NSString *name = nil;
+    if (code != UINT32_MAX) look_up_key(latin, nil, (UInt16)code, &name);
+    return name;
+}
+
+// A recorded key's name in the Latin layout, so that it reads the same, and is found again,
+// whichever layout is in use. Returns its length, or 0 to keep the name as it is.
+uint64_t sona_latin_key(const uint8_t *key, uint64_t len, uint8_t *out, uint64_t cap) {
+    @autoreleasepool {
+        TISInputSourceRef typed_in = TISCopyCurrentKeyboardLayoutInputSource();
+        TISInputSourceRef latin = TISCopyCurrentASCIICapableKeyboardLayoutInputSource();
+        NSData *utf8 = [sona_latin_name(typed_in, latin, text_of(key, len)) dataUsingEncoding:NSUTF8StringEncoding];
+        if (typed_in) CFRelease(typed_in);
+        if (latin) CFRelease(latin);
+        if (!utf8.length || utf8.length > cap) return 0;
+        memcpy(out, utf8.bytes, utf8.length);
+        return utf8.length;
+    }
+}
+
+static UInt32 carbon_mods(uint32_t mods) {
+    return (mods & 1 ? cmdKey : 0) | (mods & 2 ? shiftKey : 0) |
+           (mods & 4 ? optionKey : 0) | (mods & 8 ? controlKey : 0);
+}
+
+// Whether `keys`, as CopySymbolicHotKeys lists them, has one switched on for these.
+BOOL sona_listed_hotkey(NSArray *keys, uint32_t code, UInt32 mods) {
+    UInt32 held = cmdKey | shiftKey | optionKey | controlKey;
+    for (NSDictionary *key in keys) {
+        if ([key[(__bridge NSString *)kHISymbolicHotKeyEnabled] boolValue] &&
+            [key[(__bridge NSString *)kHISymbolicHotKeyCode] unsignedIntValue] == code &&
+            ([key[(__bridge NSString *)kHISymbolicHotKeyModifiers] unsignedIntValue] & held) == mods) return YES;
+    }
+    return NO;
+}
+
+// 1 when macOS has a shortcut of its own on these keys, and so takes them first. Other apps'
+// shortcuts are not listed anywhere.
+uint32_t sona_system_hotkey(uint32_t mods, const uint8_t *key, uint64_t len) {
+    @autoreleasepool {
+        uint32_t code = sona_key_code(text_of(key, len));
+        CFArrayRef keys = NULL;
+        if (code == UINT32_MAX || CopySymbolicHotKeys(&keys) != noErr) return 0;
+        return sona_listed_hotkey(CFBridgingRelease(keys), code, carbon_mods(mods)) ? 1 : 0;
+    }
 }
 
 // The global shortcut of `slot` (1 search, 2 agent, 3 send, 4 clipboard). `mods` has 1 for
@@ -129,10 +186,8 @@ void sona_set_hotkey(uint32_t slot, uint32_t mods, const uint8_t *key, uint64_t 
             InstallApplicationEventHandler(&search_hotkey_pressed, 1, &spec, NULL, NULL);
             installed = YES;
         }
-        UInt32 carbon = (mods & 1 ? cmdKey : 0) | (mods & 2 ? shiftKey : 0) |
-                        (mods & 4 ? optionKey : 0) | (mods & 8 ? controlKey : 0);
         EventHotKeyID key_id = { 'BISR', slot };
-        RegisterEventHotKey(code, carbon, key_id, GetApplicationEventTarget(), 0, &held[idx]);
+        RegisterEventHotKey(code, carbon_mods(mods), key_id, GetApplicationEventTarget(), 0, &held[idx]);
     }
 }
 

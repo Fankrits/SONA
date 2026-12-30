@@ -16,6 +16,15 @@ pub struct Shortcut {
 @derive(Copy, Eq, Show)
 pub enum ShortcutSlot { Search, Agent, Send, Clipboard }
 
+pub fn ShortcutSlot.name(slot: island.core.ShortcutSlot) -> str {
+    match slot {
+        .Search => "Search"
+        .Agent => "Agent"
+        .Send => "Send to Agent"
+        .Clipboard => "Clipboard"
+    }
+}
+
 pub const SHORTCUT_SLOTS: [island.core.ShortcutSlot; 4] = [.Search, .Agent, .Send, .Clipboard]
 
 /// Keys that are not a character, with how each is shown.
@@ -25,7 +34,8 @@ priv const NAMED_KEYS: [(str, str); 10] = [
 ]
 
 priv fn is_function_key(key: str) -> bool {
-    for n in 1..21 {
+    // The UI delivers no others.
+    for n in 1..13 {
         if key == "f${n}" { return true }
     }
     false
@@ -33,8 +43,9 @@ priv fn is_function_key(key: str) -> bool {
 
 pub fn Shortcut.is_off(s: island.core.Shortcut) -> bool { s.key.is_empty() }
 
-/// Whether it can be taken from every app: with Control or Option, or two of Command and Shift.
-/// Command alone would take Copy, Paste and Quit away. A function key needs nothing held.
+/// Whether it can be taken from every app: with Control, Option or Command. Command alone does
+/// not take the everyday keys, so that Copy, Paste, Undo, Save and Quit stay with the apps. A
+/// function key needs nothing held.
 pub fn Shortcut.usable(s: island.core.Shortcut) -> bool {
     let function = island.core.is_function_key(s.key)
     let named = false
@@ -42,7 +53,8 @@ pub fn Shortcut.usable(s: island.core.Shortcut) -> bool {
         if NAMED_KEYS[i].0 == s.key { named = true }
     }
     let known = function || named || island.core.char_count(s.key) == 1
-    s.is_off() || (known && (function || s.control || s.option || (s.cmd && s.shift)))
+    let command = s.cmd && (s.shift || !"cvxzaqws".contains(s.key))
+    s.is_off() || (known && (function || s.control || s.option || command))
 }
 
 /// The text kept in the settings file, such as `control-option-v`.

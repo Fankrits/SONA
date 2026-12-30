@@ -9,21 +9,22 @@ test "a shortcut is read back as it was stored" {
     let .Some(all) = parse_shortcut("control-option-shift-cmd-v") else { assert false; return }
     assert all.label() == "⌃⌥⇧⌘V"
     assert (parse_shortcut("option-space") ?? Shortcut {}).label() == "⌥Space"
+    assert (parse_shortcut("cmd-space") ?? Shortcut {}).label() == "⌘Space"
 }
 
 test "what would take keys from every app is refused" {
-    for text in ["v", "cmd-c", "shift-v", "cmd-space", "control-", "option-nothing", ""] {
+    for text in ["v", "cmd-c", "cmd-v", "cmd-q", "shift-v", "control-", "option-nothing", ""] {
         assert parse_shortcut(text) is .None
     }
 }
 
-test "one shortcut does one thing" {
+test "a shortcut another action has is not taken" {
     let s = Settings {}
-    s.set_shortcut(.Agent, s.shortcut(.Clipboard))
-    assert s.shortcut(.Agent).stored() == "option-v" && s.shortcut(.Clipboard).is_off()
-    s.set_shortcut(.Search, Shortcut {})
-    s.set_shortcut(.Send, Shortcut {})
-    assert s.shortcut(.Agent).stored() == "option-v"
+    assert s.set_shortcut(.Agent, s.shortcut(.Clipboard)) == .Some(.Clipboard)
+    assert s.shortcut(.Agent).stored() == "option-j" && s.shortcut(.Clipboard).stored() == "option-v"
+    // Off is not a combination, so several may be off.
+    assert s.set_shortcut(.Search, Shortcut {}) is .None && s.set_shortcut(.Send, Shortcut {}) is .None
+    assert s.set_shortcut(.Agent, s.shortcut(.Agent)) is .None
     let back = decode_settings(encode_settings(s))
     assert back.shortcut(.Agent) == s.shortcut(.Agent) && back.shortcut(.Search).is_off()
 }
