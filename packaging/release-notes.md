@@ -1,5 +1,5 @@
-SONA @VERSION@: a notch or island at the top of the screen with a timer, music controls
-and, on macOS, a file shelf and AirDrop.
+SONA @VERSION@: a notch or island at the top of the screen with a timer, music controls,
+search, coding agents and, on macOS, a file shelf, AirDrop and clipboard history.
 
 | Your system | Download |
 |---|---|
