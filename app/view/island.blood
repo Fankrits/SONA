@@ -83,12 +83,15 @@ priv fn body(s: island.State, assets: island.Assets, look: island.core.Look, top
         shadow_alpha: 0.5 * shadow_t
         clip_children: true
     })
-    // The closed readout is gone by the time the open one is easy to see.
-    let closing = v.style(ui.Style { opacity: unit(1.0 - t * 3.0) })
-    let opening = v.style(ui.Style { opacity: unit((t - 0.2) / 0.7) })
+    // Finish fading out the closed readout before the expanded view starts to appear, and ease
+    // the expanded view in only once the morphing body is wide and tall enough to avoid hard
+    // clipping against the rounded border.
+    let closing = v.style(ui.Style { opacity: unit(1.0 - t * 4.0) })
+    let open_k = unit((t - 0.52) / 0.48)
+    let opening = v.style(ui.Style { opacity: open_k * open_k })
     v.stack("body", ui.Box { w: .Fixed { pt: sil.w }, h: .Fixed { pt: sil.h }, style: frame }) { mut v =>
-        if t < 0.34 { collapsed(s, assets, mut v, closing) }
-        if t > 0.2 || s.focus_search || s.focus_agent { expanded(s, assets, mut v, opening) }
+        if t < 0.25 { collapsed(s, assets, mut v, closing) }
+        if t > 0.52 || s.focus_search || s.focus_agent { expanded(s, assets, mut v, opening) }
     }
 }
 
