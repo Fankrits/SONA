@@ -238,6 +238,9 @@ test "settings survive a round trip and ignore a broken file" {
     assert decode_settings("{\"shape\":\"round\"}") == Settings {}
     assert decode_settings("not json") == Settings {}
     assert decode_settings("{}") == Settings {}
+    assert decode_settings("{}").agent_approval == .AutoAllow
+    // A choice that was since removed is skipped, and the rest of the file is still read.
+    assert decode_settings("{\"shape\":\"pill\",\"agent_show_tools\":false}").shape == .Pill
 }
 
 test "the media source is named to the helper" {

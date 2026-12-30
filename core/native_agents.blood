@@ -512,12 +512,26 @@ pub fn codex_model_list_line(id: u64) -> str {
     out.into_str_lossy()
 }
 
-pub fn codex_thread_start_line(id: u64, cwd: str) -> str {
+/// What OpenCode is started with: it edits and runs commands unasked by default, and none of its
+/// modes asks. "" leaves its own rules alone.
+pub fn opencode_rules(approval: island.core.AgentApproval) -> str {
+    let shell = "{\"action\":\"shell\",\"resource\":\"*\",\"effect\":\"ask\"}"
+    match approval {
+        .Ask | .AutoDeny => "{\"permissions\":[{\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"ask\"},${shell}]}"
+        .AcceptEdits => "{\"permissions\":[${shell}]}"
+        .AutoAllow => ""
+    }
+}
+
+pub fn codex_thread_start_line(id: u64, cwd: str, approval: island.core.AgentApproval) -> str {
     let out = std.bytes.Bytes.with_capacity(96 + cwd.len())
     out.push_str("{\"id\":")
     out.push_u64(id)
     out.push_str(",\"method\":\"thread/start\",\"params\":{\"cwd\":")
     std.json.push_str(mut out, cwd)
+    // Codex then asks before anything but reading. "Allow all" leaves its own settings alone.
+    if approval != .AutoAllow { out.push_str(",\"approvalPolicy\":\"untrusted\",\"approvalsReviewer\":\"user\"") }
+    if approval == .AutoDeny { out.push_str(",\"sandbox\":\"read-only\"") }
     out.push_str("}}\n")
     out.into_str_lossy()
 }

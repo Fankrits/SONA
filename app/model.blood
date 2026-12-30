@@ -28,8 +28,6 @@ pub enum Flag {
     SearchSubtitles
     Agent
     AgentInSearch
-    AgentShowThoughts
-    AgentShowTools
     AgentKeepHistory
     OpenWhenDone
     TimerSound
@@ -112,9 +110,6 @@ pub enum Msg {
     AgentMenuMove(bool)
     AgentPickCommand(u64)
     AgentCloseMenu
-    AgentSetMode(str)
-    AgentCycleMode
-    AgentToggleModeMenu
     /// Asks again after an error.
     AgentRetry
     AttachFile(str)
@@ -330,8 +325,6 @@ pub struct State {
     pub agent_commands: Vec<island.core.AgentCommand> = []
     pub agent_modes: Vec<island.core.AgentMode> = []
     pub agent_mode: str = ""
-    /// The list of ways to work is open.
-    pub agent_mode_menu: bool = false
     pub agent_menu_pick: u64 = 0
     pub agent_menu_closed: bool = false
     pub agent_available: Vec<island.core.AgentPreset> = []
@@ -692,7 +685,6 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         }
         .AgentToggleModelPicker => {
             s.agent_model_picker_open = !s.agent_model_picker_open
-            s.agent_mode_menu = false
             s.filter_field.set("")
             if s.agent_model_picker_open {
                 s.agent_history_open = false
@@ -704,7 +696,10 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .SetAgentShortcut(shortcut) => s.settings.agent_shortcut = shortcut
         .SetAgentSendShortcut(shortcut) => s.settings.agent_send_shortcut = shortcut
         .SetAgentSendSource(source) => s.settings.agent_send_source = source
-        .SetAgentApproval(approval) => s.settings.agent_approval = approval
+        .SetAgentApproval(approval) => {
+            s.settings.agent_approval = approval
+            island.fit_mode(mut s)
+        }
         .AgentEdit { change } => {
             let before = s.agent_field.value.clone()
             let _ = s.agent_field.apply_change(change)
@@ -726,14 +721,6 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         }
         .AgentCloseMenu => s.agent_menu_closed = true
         .AgentRetry => island.retry_agent(mut s)
-        .AgentSetMode(mode) => {
-            s.agent_mode_menu = false
-            island.set_mode(mut s, mode)
-        }
-        .AgentToggleModeMenu => s.agent_mode_menu = !s.agent_mode_menu
-        .AgentCycleMode => {
-            if island.core.next_mode(s.agent_modes, s.agent_mode) is .Some(mode) { island.set_mode(mut s, mode) }
-        }
         .AgentClear => island.set_draft(mut s, "")
         .AgentLine(key) => island.line_key(mut s, key)
         .AgentGotoLine(index) => {
@@ -831,7 +818,6 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .AgentRestoreCheckpoint(index) => island.restore_agent_checkpoint(mut s, index)
         .AgentToggleHistory => {
             s.agent_history_open = !s.agent_history_open
-            s.agent_mode_menu = false
             s.filter_field.set("")
             s.agent_clear_armed = false
         }
@@ -1223,16 +1209,20 @@ priv fn put_line(mut s: island.State, line: island.core.DraftLine) {
 priv fn reopen_menu(mut s: island.State) {
     s.agent_menu_pick = 0
     s.agent_menu_closed = false
-    s.agent_mode_menu = false
 }
 
 /// The commands the message being started could mean, as indexes into `agent_commands`.
 pub fn slash_menu(s: island.State) -> Vec<u64> {
-    if s.agent_menu_closed || s.agent_mode_menu || island.core.draft_rows(s.agent_draft) != 1 { return [] }
+    if s.agent_menu_closed || island.core.draft_rows(s.agent_draft) != 1 { return [] }
     island.core.command_matches(s.agent_commands, s.agent_field.value)
 }
 
-/// The id of the mode being used, or of the one asked for.
+/// Puts the agent in its mode for the permission setting, where it has one.
+pub fn fit_mode(mut s: island.State) {
+    if island.core.permission_mode(s.settings.agent_approval, s.agent_modes) is .Some(mode) { island.set_mode(mut s, mode) }
+}
+
+/// Asks the agent for a mode, unless it is in it.
 pub fn set_mode(mut s: island.State, mode: str) {
     if mode == s.agent_mode { return }
     s.agent_mode = mode.clone()
@@ -1339,7 +1329,6 @@ fn abandon_turn(mut s: island.State) {
     // The next process starts in its own default mode: showing the old one would mislead.
     s.agent_modes = []
     s.agent_mode = ""
-    s.agent_mode_menu = false
     s.agent_outbox.push(.Reset)
 }
 
@@ -1571,7 +1560,6 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
                 s.agent_thought_start_ns = s.now.mono_ns
             }
             s.agent_thought = island.core.ellipsize(text.replace("\n", " ").trim(), 80)
-            if !s.settings.agent_show_thoughts { return }
             let n = s.agent_current.messages.len()
             if n > 0 && s.agent_current.messages[n - 1].role == .Thought {
                 let updated = s.agent_current.messages[n - 1].text.clone()
@@ -1587,7 +1575,6 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
             island.finalize_active_thought(mut s)
             if kind == "edit" && !files.is_empty() { s.agent_edit_files = files.clone() }
             if !id.is_empty() && island.core.is_diff(detail) { island.keep_diff(mut s, id, detail) }
-            if !s.settings.agent_show_tools { return }
             let label = if title.is_empty() { kind.clone() } else { title.clone() }
             let failed = status == "failed" || status == "error"
             let meta = if status.is_empty() { kind.clone() } else { status }
@@ -1622,6 +1609,8 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
         .ModesUpdated { modes, current } => {
             s.agent_modes = modes
             s.agent_mode = current
+            // The agent may start in a mode of its own: the Settings page decides.
+            island.fit_mode(mut s)
         }
         .ModeChanged { mode } => s.agent_mode = mode
         .UsageUpdated { used, size } => {
@@ -1649,7 +1638,7 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
                     let chosen = island.core.pick_permission_option(options, false)
                     s.agent_outbox.push(.Permission { request_id, option_id: chosen })
                 }
-                .Ask => {
+                .Ask | .AcceptEdits => {
                     s.agent_status = "Waiting for approval"
                     // An edit is approved for its files, so they are named.
                     let shown = title
@@ -1660,7 +1649,7 @@ pub fn apply_acp_event(mut s: island.State, move event: island.core.AcpEvent) {
                         }
                     }
                     let change: str = if !diff.is_empty() { diff } else { island.diff_of(s, tool_id) }
-                    let asked = island.PendingPermission { request_id, title: shown.trim().clone(), kind, diff: change, options }
+                    let asked = island.PendingPermission { request_id, title: shown.trim().clone(), kind, diff: change, options: island.core.chat_options(options) }
                     if s.agent_permission is .None {
                         s.agent_permission = .Some(asked)
                     } else {
@@ -1754,8 +1743,6 @@ priv fn toggle(mut s: island.State, flag: island.Flag) {
         .SearchSubtitles => s.settings.search_subtitles = !s.settings.search_subtitles
         .Agent => s.settings.agent = !s.settings.agent
         .AgentInSearch => s.settings.agent_in_search = !s.settings.agent_in_search
-        .AgentShowThoughts => s.settings.agent_show_thoughts = !s.settings.agent_show_thoughts
-        .AgentShowTools => s.settings.agent_show_tools = !s.settings.agent_show_tools
         .AgentKeepHistory => s.settings.agent_keep_history = !s.settings.agent_keep_history
         .OpenWhenDone => s.settings.open_when_done = !s.settings.open_when_done
         .TimerSound => s.settings.timer_sound = !s.settings.timer_sound

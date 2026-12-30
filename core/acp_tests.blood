@@ -502,16 +502,30 @@ test "the agent's commands and modes are read from its messages" {
     assert set.contains("\"session/set_mode\"") && set.contains("\"modeId\":\"plan\"")
 }
 
-test "switching modes goes round and never lands on one that skips asking" {
-    let modes: Vec<AgentMode> = [
-        AgentMode { id: "default", name: "Default" }
+test "the permission setting picks each agent's matching mode, never one that skips asking" {
+    let claude: Vec<AgentMode> = [
         AgentMode { id: "bypassPermissions", name: "Bypass" }
+        AgentMode { id: "default", name: "Ask first" }
+        AgentMode { id: "acceptEdits", name: "Accept edits" }
         AgentMode { id: "plan", name: "Plan" }
     ]
-    assert next_mode(modes, "default") == .Some("plan")
-    assert next_mode(modes, "plan") == .Some("default")
-    assert next_mode(modes, "bypassPermissions") == .Some("plan")
-    assert next_mode([AgentMode { id: "only", name: "Only" }], "only") is .None
+    assert permission_mode(.Ask, claude) == .Some("default") && permission_mode(.AutoAllow, claude) == .Some("default")
+    assert permission_mode(.AcceptEdits, claude) == .Some("acceptEdits")
+    assert permission_mode(.AutoDeny, claude) == .Some("plan")
+    // OpenCode has no mode for edits, so it stays in the one that builds.
+    let opencode: Vec<AgentMode> = [AgentMode { id: "build", name: "build" }, AgentMode { id: "plan", name: "plan" }]
+    assert permission_mode(.AcceptEdits, opencode) == .Some("build")
+    assert permission_mode(.Ask, [AgentMode { id: "yolo", name: "Yolo" }]) is .None
+}
+
+test "agents told their permissions at start get the setting" {
+    let ask = codex_thread_start_line(2, "/p", .Ask)
+    assert ask.contains("\"approvalPolicy\":\"untrusted\"") && !ask.contains("sandbox")
+    assert codex_thread_start_line(2, "/p", .AutoDeny).contains("\"sandbox\":\"read-only\"")
+    assert !codex_thread_start_line(2, "/p", .AutoAllow).contains("approvalPolicy")
+    assert opencode_rules(.Ask).contains("\"edit\"") && opencode_rules(.Ask).contains("\"shell\"")
+    // With edits accepted, a rule of the user's that denies them stays as it is.
+    assert !opencode_rules(.AcceptEdits).contains("\"edit\"") && opencode_rules(.AutoAllow).is_empty()
 }
 
 test "a slash message lists the commands it could mean, the ones starting with it first" {

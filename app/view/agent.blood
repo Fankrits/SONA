@@ -49,7 +49,6 @@ priv fn agent(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>
         }
         attachment_chips(s, assets, mut v)
         command_menu(s, mut v)
-        mode_menu(s, mut v)
         agent_composer(s, assets, mut v)
     }
     v.on_input { move ev => agent_key(s, ev) }
@@ -67,9 +66,7 @@ priv fn agent_key(s: island.State, ev: ui.InputEvent) -> ui.Reply<island.Msg> {
             } else if key == .Enter {
                 .Send(.AgentSend)
             } else if key == .Escape {
-                if s.agent_mode_menu {
-                    .Send(.AgentToggleModeMenu)
-                } else if s.agent_history_open {
+                if s.agent_history_open {
                     .Send(.AgentToggleHistory)
                 } else if s.agent_model_picker_open {
                     .Send(.AgentToggleModelPicker)
@@ -162,13 +159,8 @@ priv fn message_rows(s: island.State, from: u64) -> Vec<MsgRow> {
             continue
         }
         let start = i
-        let shown = false
-        while i < n && is_step(s.agent_current.messages[i].role) {
-            let role = s.agent_current.messages[i].role
-            if (role == .Thought && s.settings.agent_show_thoughts) || (role == .Tool && s.settings.agent_show_tools) { shown = true }
-            i += 1
-        }
-        if shown { rows.push(.Steps { start, end: i }) }
+        while i < n && is_step(s.agent_current.messages[i].role) { i += 1 }
+        rows.push(.Steps { start, end: i })
         if !changed_files_in_range(s, start, i).is_empty() { rows.push(.Files { start, end: i }) }
     }
     // The approval card says when it is the user who is awaited.
@@ -190,12 +182,9 @@ priv fn message_row(s: island.State, assets: island.Assets, mut v: ui.View<islan
         match row {
             .Earlier(count) => button(mut v, "earlier", "Earlier messages (${count})", .Secondary, .AgentShowEarlier)
             .Steps { start, end } => {
-                let shown: Vec<u64> = []
-                for i in start..end {
-                    let role = s.agent_current.messages[i].role
-                    if (role == .Thought && s.settings.agent_show_thoughts) || (role == .Tool && s.settings.agent_show_tools) { shown.push(i) }
-                }
-                chain_of_thought_group(s, assets, mut v, shown, s.agent_busy && end == n)
+                let steps: Vec<u64> = []
+                for i in start..end { steps.push(i) }
+                chain_of_thought_group(s, assets, mut v, steps, s.agent_busy && end == n)
             }
             .Files { start, end } => files_changed_trace(s, assets, mut v, "files-${start}", changed_files_in_range(s, start, end), change_diffs_in_range(s, start, end))
             .Message(i) => chat_row(s, assets, mut v, i, i == n - 1)
@@ -685,8 +674,6 @@ priv fn composer_key(s: island.State, ev: ui.InputEvent) -> ui.Reply<island.Msg>
             let below = !s.agent_draft.below.is_empty()
             if menu_key(s, key, mods) is .Some(msg) {
                 .Send(msg)
-            } else if key == .Tab && mods.shift && s.agent_modes.len() > 1 {
-                .Send(.AgentCycleMode)
             } else if key == .Enter && (mods.shift || mods.opt) {
                 .Send(.AgentLine(.Break))
             } else if mods.cmd && key == .Char('v') {
@@ -746,20 +733,6 @@ priv fn command_menu(s: island.State, mut v: ui.View<island.Msg>) {
     }
 }
 
-/// The ways the agent can work, each with what it says it allows.
-priv fn mode_menu(s: island.State, mut v: ui.View<island.Msg>) {
-    if !s.agent_mode_menu || s.agent_modes.len() < 2 { return }
-    let box_st = menu_box(mut v)
-    v.col("modes", ui.Box { w: .Fill, style: box_st }) { mut v =>
-        for i in 0..s.agent_modes.len() {
-            let mode = s.agent_modes[i].clone()
-            let current = mode.id == s.agent_mode
-            if !current && island.core.is_unsafe_mode(mode.id) { continue }
-            menu_row(mut v, "mode-${i}", mode.name, mode.description, current, .AgentSetMode(mode.id.clone()))
-        }
-    }
-}
-
 priv fn menu_box(mut v: ui.View<island.Msg>) -> ui.StyleId {
     v.style(ui.Style {
         bg: .Some(island.gray(0x0b))
@@ -789,32 +762,6 @@ priv fn menu_row(mut v: ui.View<island.Msg>, key: str, name: str, about: str, ma
     }
     v.on_click(move msg)
     v.describe_click_label("${name}: ${about}")
-}
-
-/// How the agent works, as a button that lists the other ways. Only shown for a choice.
-priv fn mode_pill(s: island.State, mut v: ui.View<island.Msg>, label: str) {
-    let st = v.style(ui.Style {
-        bg: .Some(island.gray(0x1a))
-        hover_bg: .Some(island.gray(0x30))
-        pressed_bg: .Some(island.gray(island.PRESSED))
-        corners: .Capsule
-        pad: ui.Insets.xy(9.0, 0.0)
-    })
-    v.row("mode-pill", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, style: st }) { mut v =>
-        // A way of working other than the usual first one stands out.
-        let usual = s.agent_modes[0].id == s.agent_mode
-        let t = type_style(mut v, 11.0, ui.FACE_MEDIUM, if usual { island.SECONDARY } else { island.BRIGHT })
-        v.text("name", label, t)
-    }
-    v.on_click(.AgentToggleModeMenu)
-    v.describe_click_label("Mode: ${label}. Click to change, or ⇧Tab for the next")
-}
-
-priv fn mode_label(s: island.State) -> str {
-    for i in 0..s.agent_modes.len() {
-        if s.agent_modes[i].id == s.agent_mode { return island.core.ellipsize(s.agent_modes[i].name, 14) }
-    }
-    island.core.ellipsize(s.agent_mode, 14)
 }
 
 /// `text` cut to fit `width`, as one line.
@@ -897,10 +844,8 @@ priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<is
         font: ui.Font.sized(14.0, ui.FACE_REGULAR)
         pad: ui.Insets.xy(0.0, if tall { 1.0 } else { 6.0 })
     })
-    let mode = if s.agent_modes.len() > 1 { mode_label(s) } else { "" }
-    let mode_w: f32 = if mode.is_empty() { 0.0 } else { v.measure_text(mode, ui.Font.sized(11.0, ui.FACE_MEDIUM)) + 26.0 }
     // What the lines have for width: the box less its insets and buttons.
-    let text_w = island.core.AGENT_W - 2.0 * island.core.CONTENT_INSET - (if s.mac { 122.0 } else { 94.0 }) - mode_w
+    let text_w = island.core.AGENT_W - 2.0 * island.core.CONTENT_INSET - (if s.mac { 122.0 } else { 94.0 })
     v.row("composer", ui.Box { h: if tall { .Hug } else { .Fixed { pt: AGENT_COMPOSER_H } }, gap: 8.0, align: if tall { .End } else { .Center }, style: bar }) { mut v =>
         if s.mac {
             let attach_btn = island.view.Button { side: 28.0, glyph: 13.0, fill: 0x1a, ink: island.ICON_DIM }
@@ -924,7 +869,6 @@ priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<is
             for k in here + 1..last { draft_row_view(mut v, k, island.core.draft_row(s.agent_draft, "", k), text_w) }
             if last < lines { hidden_rows(mut v, "more-below", lines - last, last) }
         }
-        if !mode.is_empty() { mode_pill(s, mut v, mode) }
         let mchip = v.style(ui.Style {
             bg: .Some(if s.agent_model_picker_open { island.gray(0x36) } else { island.gray(0x26) })
             hover_bg: .Some(island.gray(0x36))

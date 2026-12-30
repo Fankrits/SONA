@@ -338,6 +338,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         let acp_preset = state.settings.agent_preset
         let acp_command = state.settings.agent_command.clone()
         let acp_args = state.settings.agent_args.clone()
+        let approval = state.settings.agent_approval
         if acp_command != detected {
             detected = acp_command.clone()
             state.agent_available = island.detect_available_presets(acp_command, acp_args)
@@ -345,8 +346,8 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         for acp_cmd in outbox {
             match acp_cmd.clone() {
                 .NewSession => {
-                    let was_same = acp.matches(acp_preset, acp_command, acp_args, cwd)
-                    match acp.ensure_started(acp_preset, acp_command, acp_args, cwd) {
+                    let was_same = acp.matches(acp_preset, acp_command, acp_args, cwd, approval)
+                    match acp.ensure_started(acp_preset, acp_command, acp_args, cwd, approval) {
                         .Err(err) => {
                             state.agent_busy = false
                             state.agent_error = err
@@ -360,7 +361,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                     }
                 }
                 .Prompt { text, files } => {
-                    let was_running = acp.is_running() && !acp.session_id.is_empty()
+                    let was_running = acp.matches(acp_preset, acp_command, acp_args, cwd, approval) && !acp.session_id.is_empty()
                     let fresh = !was_running || state.agent_needs_memory
                     // A `/` command must lead the message, so the recap waits for the next one.
                     let command = island.core.is_command(text, state.agent_commands)
@@ -370,7 +371,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                     } else {
                         text
                     }
-                    let started = acp.ensure_started(acp_preset, acp_command, acp_args, cwd)
+                    let started = acp.ensure_started(acp_preset, acp_command, acp_args, cwd, approval)
                     match started {
                         .Err(err) => {
                             state.agent_busy = false
@@ -408,9 +409,15 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                 .Permission { request_id, option_id } => acp.send_permission_reply(request_id, option_id)
             }
         }
+        // A waiting prompt goes once its session is there, and after what the session's first
+        // events asked for above, such as the permission mode.
+        if acp.ready && !acp.session_id.is_empty() {
+            if std.mem.replace(mut pending_prompt, .None) is .Some((text, files)) {
+                acp.send_prompt(text, files)
+            }
+        }
         for ev in acp.poll() {
             let need_session = ev is .Initialized { .. } && state.settings.agent_preset != .Claude && state.settings.agent_preset != .Codex
-            let got_session = ev is .SessionReady { .. }
             let failed = ev is .RpcError { .. } || ev is .AuthRequired { .. }
             island.apply_acp_event(mut state, ev.clone())
             if failed { pending_prompt = .None }
@@ -424,11 +431,6 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                 }
             }
             if need_session { acp.request_new_session(cwd) }
-            if got_session {
-                if std.mem.replace(mut pending_prompt, .None) is .Some((text, files)) {
-                    acp.send_prompt(text, files)
-                }
-            }
             redraw = true
         }
         let query = state.search_field.value.trim().clone()

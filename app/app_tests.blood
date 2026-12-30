@@ -724,6 +724,7 @@ test "output is split into lines only where a line has ended" {
 test "questions from the agent wait their turn, and a new chat drops them" {
     let now = island.Now {}
     let s = open_state(.Agent)
+    s.settings.agent_approval = .Ask
     let options: Vec<island.core.PermissionOpt> = [island.core.PermissionOpt { option_id: "allow", name: "Allow", kind: "allow_once" }]
     apply_acp_event(mut s, .PermissionAsked { request_id: "1", tool_id: "", title: "first", kind: "execute", diff: "", options: options.clone() })
     apply_acp_event(mut s, .PermissionAsked { request_id: "2", tool_id: "", title: "second", kind: "execute", diff: "", options })
@@ -739,6 +740,7 @@ test "questions from the agent wait their turn, and a new chat drops them" {
 
 test "the approval shortcut allows once and nothing more lasting" {
     let s = open_state(.Agent)
+    s.settings.agent_approval = .Ask
     let options: Vec<island.core.PermissionOpt> = [
         island.core.PermissionOpt { option_id: "always", name: "Always allow", kind: "allow_always" }
         island.core.PermissionOpt { option_id: "once", name: "Allow", kind: "allow_once" }
@@ -823,16 +825,14 @@ test "pasted lines keep their breaks in the composer" {
     assert island.draft_is_empty(s)
 }
 
-test "typing / lists the agent's commands, and ⇧Tab changes its mode" {
+test "typing / lists the agent's commands" {
     let s = open_state(.Agent)
     let assets = island.Assets.new()
     let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
     w.prefer(.Instant)
     let sh = ui.FakeShell {}
     island.apply_acp_event(mut s, .CommandsUpdated { commands: [island.core.AgentCommand { name: "review" }, island.core.AgentCommand { name: "compact" }] })
-    island.apply_acp_event(mut s, .ModesUpdated { modes: [island.core.AgentMode { id: "default", name: "Ask first" }, island.core.AgentMode { id: "plan", name: "Plan" }], current: "default" })
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
-    assert !(w.rect_of(in_content("agent-tab").child("composer").child("mode-pill")) is .None)
     seen(mut w, mut s, mut sh, assets, .Focus { id: island.agent_input_id() })
     seen(mut w, mut s, mut sh, assets, .Commit { text: "/" })
     assert !(w.rect_of(in_content("agent-tab").child("commands").child("cmd-1")) is .None)
@@ -850,16 +850,37 @@ test "typing / lists the agent's commands, and ⇧Tab changes its mode" {
     w.invalidate()
     seen(mut w, mut s, mut sh, assets, .Key { key: .Enter })
     assert s.agent_current.messages.len() == 1 && s.agent_current.messages[0].text == "/review"
-    s.agent_outbox.clear()
-    seen(mut w, mut s, mut sh, assets, .Key { key: .Tab, mods: ui.Mods { shift: true } })
-    assert s.agent_mode == "plan"
-    assert s.agent_outbox == [.SetMode("plan")]
-    // The button lists the modes, so one is picked without passing through the others.
-    click(mut w, mut s, assets, in_content("agent-tab").child("composer").child("mode-pill"))
+}
+
+test "the Settings page alone decides what every agent may do" {
+    let s = open_state(.Agent)
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let modes: Vec<island.core.AgentMode> = [
+        island.core.AgentMode { id: "default", name: "Ask first" }
+        island.core.AgentMode { id: "acceptEdits", name: "Accept edits" }
+        island.core.AgentMode { id: "plan", name: "Plan" }
+    ]
+    // An agent that starts in a mode of its own is put in the setting's.
+    island.apply_acp_event(mut s, .ModesUpdated { modes, current: "acceptEdits" })
+    assert s.agent_mode == "default" && s.agent_outbox == [.SetMode("default")]
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
-    assert s.agent_mode == "plan" && !(w.rect_of(in_content("agent-tab").child("modes")) is .None)
-    click(mut w, mut s, assets, in_content("agent-tab").child("modes").child("mode-0"))
-    assert s.agent_mode == "default" && !s.agent_mode_menu
+    assert w.rect_of(in_content("agent-tab").child("composer").child("mode-pill")) is .None
+    s.agent_outbox.clear()
+    island.update(mut s, .SetAgentApproval(.AutoDeny), island.Now {})
+    assert s.agent_outbox == [.SetMode("plan")]
+    // An answer that would last is not offered in the chat.
+    island.update(mut s, .SetAgentApproval(.Ask), island.Now {})
+    let options: Vec<island.core.PermissionOpt> = [
+        island.core.PermissionOpt { option_id: "once", name: "Allow", kind: "allow_once" }
+        island.core.PermissionOpt { option_id: "always", name: "Always allow", kind: "allow_always" }
+        island.core.PermissionOpt { option_id: "no", name: "Deny", kind: "reject_once" }
+    ]
+    island.apply_acp_event(mut s, .PermissionAsked { request_id: "1", tool_id: "", title: "rm x", kind: "execute", diff: "", options })
+    let .Some(card) = s.agent_permission.clone() else { assert false; return }
+    assert card.options.len() == 2 && card.options[0].option_id == "once" && card.options[1].option_id == "no"
 }
 
 test "retry asks an interrupted message once more, and otherwise only reconnects" {

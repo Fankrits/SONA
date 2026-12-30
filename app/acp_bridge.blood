@@ -121,8 +121,10 @@ pub fn detect_catalog_agents() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
     out
 }
 
-priv fn build_preset_key(preset: island.core.AgentPreset, custom_cmd: str, custom_args: str, cwd: str) -> str {
-    "${island.preset_name(preset)}\n${custom_cmd.trim()}\n${custom_args.trim()}\n${cwd.trim()}"
+priv fn build_preset_key(preset: island.core.AgentPreset, custom_cmd: str, custom_args: str, cwd: str, approval: island.core.AgentApproval) -> str {
+    // OpenCode and Codex take the permission setting as they start, so a change restarts them.
+    let fixed: str = if preset == .OpenCode || preset == .Codex { "${approval}" } else { "" }
+    "${island.preset_name(preset)}\n${custom_cmd.trim()}\n${custom_args.trim()}\n${cwd.trim()}\n${fixed}"
 }
 
 @derive(Copy, Eq, Show)
@@ -158,6 +160,7 @@ pub linear struct AcpBridge {
     /// Claude Code's unanswered permission requests: the id and the input to send back.
     asks: Vec<(str, str)>
     cwd: str
+    approval: island.core.AgentApproval
     pub session_id: str
     pub preset_key: str
     pub ready: bool
@@ -181,6 +184,7 @@ pub fn AcpBridge.new() -> island.AcpBridge {
         mode_option: ""
         asks: []
         cwd: ""
+        approval: .Ask
         session_id: ""
         preset_key: ""
         ready: false
@@ -198,8 +202,9 @@ pub fn AcpBridge.matches(
     custom_cmd: str,
     custom_args: str,
     cwd: str,
+    approval: island.core.AgentApproval,
 ) -> bool {
-    b.is_running() && b.preset_key == island.build_preset_key(preset, custom_cmd, custom_args, cwd)
+    b.is_running() && b.preset_key == island.build_preset_key(preset, custom_cmd, custom_args, cwd, approval)
 }
 
 priv fn write_line(mut b: island.AcpBridge, line: str) needs { std.sys.Process } {
@@ -224,8 +229,9 @@ pub fn AcpBridge.ensure_started(
     custom_cmd: str,
     custom_args: str,
     cwd: str,
+    approval: island.core.AgentApproval,
 ) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let key = island.build_preset_key(preset, custom_cmd, custom_args, cwd)
+    let key = island.build_preset_key(preset, custom_cmd, custom_args, cwd, approval)
     if b.is_running() && b.preset_key == key { return .Ok(()) }
     b.stop()
 
@@ -251,7 +257,13 @@ pub fn AcpBridge.ensure_started(
         let rest = std.sys.Env.var_non_empty("PATH") ?? "/usr/bin:/bin"
         let path: str = "${dir}"
         for extra in island.tool_dirs() { path = "${path}:${extra}" }
-        let wrapped: Vec<str> = ["PATH=${path}:${rest}", bin.clone()]
+        let wrapped: Vec<str> = ["PATH=${path}:${rest}"]
+        // A config the user passes the same way is theirs, and is not replaced.
+        if preset == .OpenCode && std.sys.Env.var_non_empty("OPENCODE_CONFIG_CONTENT") is .None {
+            let rules = island.core.opencode_rules(approval)
+            if !rules.is_empty() { wrapped.push("OPENCODE_CONFIG_CONTENT=${rules}") }
+        }
+        wrapped.push(bin.clone())
         for arg in cmd.args { wrapped.push(arg.clone()) }
         cmd = std.sys.command("/usr/bin/env")
         cmd.args = wrapped
@@ -278,6 +290,7 @@ pub fn AcpBridge.ensure_started(
     b.preset_key = key
     b.proto = island.preset_protocol(preset)
     b.cwd = clean_cwd.clone()
+    b.approval = approval
     b.ready = false
     b.session_id = ""
     b.codex_turn_id = ""
@@ -321,7 +334,7 @@ pub fn AcpBridge.request_new_session(mut b: island.AcpBridge, cwd: str) needs { 
             let id = b.next_id
             b.next_id = b.next_id + 1
             b.new_session_id = id
-            island.write_line(mut b, island.core.codex_thread_start_line(id, cwd))
+            island.write_line(mut b, island.core.codex_thread_start_line(id, cwd, b.approval))
         }
     }
 }
@@ -528,7 +541,7 @@ pub fn AcpBridge.poll(mut b: island.AcpBridge) -> Vec<island.core.AcpEvent> need
                         b.next_id = b.next_id + 1
                         b.new_session_id = tid
                         let use_cwd: str = if b.cwd.is_empty() { "." } else { b.cwd.clone() }
-                        island.write_line(mut b, island.core.codex_thread_start_line(tid, use_cwd))
+                        island.write_line(mut b, island.core.codex_thread_start_line(tid, use_cwd, b.approval))
                         events.push(.Initialized { protocol: 1, can_load_session: false, agent_name: "Codex" })
                     }
                     .Models(models) => {

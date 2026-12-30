@@ -91,27 +91,40 @@ pub fn agent_command_of(name: str, description: str, hint: str) -> Option<island
     })
 }
 
-/// A mode that runs tools without asking is not offered here: the app's own approval setting
-/// is where that is chosen.
-pub fn is_unsafe_mode(id: str) -> bool {
-    let lower = std.text.lower(id)
-    for word in ["bypass", "yolo", "full-access", "full_access", "fullaccess", "danger"] {
-        if lower.contains(word) { return true }
+/// The agent's own mode that fits the permission setting, so that one choice holds for every
+/// agent. `.None` when it names none that does. Modes are known by the ids agents use.
+pub fn permission_mode(approval: island.core.AgentApproval, modes: [island.core.AgentMode]) -> Option<str> {
+    let wanted: Vec<str> = match approval {
+        .AcceptEdits => ["acceptEdits", "accept-edits", "autoEdit"]
+        .AutoDeny => ["plan"]
+        .Ask | .AutoAllow => []
     }
-    false
-}
-
-/// The mode after `current` that is safe to switch to, going round; `.None` when there is none.
-pub fn next_mode(modes: [island.core.AgentMode], current: str) -> Option<str> {
-    let at = modes.len()
-    for i in 0..modes.len() {
-        if modes[i].id == current { at = i }
-    }
-    for k in 1..=modes.len() {
-        let i = (at + k) % modes.len()
-        if modes[i].id != current && !island.core.is_unsafe_mode(modes[i].id) { return .Some(modes[i].id.clone()) }
+    // Otherwise the mode that asks before it acts.
+    for id in ["default", "build", "agent", "approve", "read-only"] { wanted.push(id.clone()) }
+    for i in 0..wanted.len() {
+        for j in 0..modes.len() {
+            if modes[j].id == wanted[i] { return .Some(modes[j].id.clone()) }
+        }
     }
     .None
+}
+
+/// The answers the chat offers. A lasting one is left out where the same can be said once: it
+/// would change what the agent may do behind the Settings page's back.
+pub fn chat_options(options: [island.core.PermissionOpt]) -> Vec<island.core.PermissionOpt> {
+    let allows = false
+    let rejects = false
+    for i in 0..options.len() {
+        if options[i].kind == "allow_once" { allows = true }
+        if options[i].kind == "reject_once" { rejects = true }
+    }
+    let offered: Vec<island.core.PermissionOpt> = []
+    for i in 0..options.len() {
+        if options[i].kind == "allow_always" && allows { continue }
+        if options[i].kind == "reject_always" && rejects { continue }
+        offered.push(options[i].clone())
+    }
+    offered
 }
 
 /// Which commands a message could mean while it is being started: "/" and part of a name.
