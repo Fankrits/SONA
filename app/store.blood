@@ -39,6 +39,39 @@ pub fn folder_of(settings_file: str) -> str { std.path.parent(settings_file) ?? 
 
 pub fn shelf_path(settings_file: str) -> str { std.path.join(island.folder_of(settings_file), "shelf.json") }
 
+pub fn clips_path(settings_file: str) -> str { std.path.join(island.folder_of(settings_file), "clipboard.json") }
+
+/// Where copied pictures are written.
+pub fn clips_dir(settings_file: str) -> str { std.path.join(island.folder_of(settings_file), "clips") }
+
+/// Removes the pictures that no entry of the history points at.
+pub fn prune_clips(dir: str, clips: island.core.Clips) needs { std.sys.Fs } {
+    let .Some(entries) = (try std.sys.Fs.list(dir)).ok() else { return }
+    let wanted = clips.images()
+    for entry in entries {
+        if entry.kind == .Dir || island.ends_one(wanted, "/${entry.name}") { continue }
+        if (try std.sys.Fs.remove(std.path.join(dir, entry.name))).is_err() { continue }
+    }
+}
+
+priv fn ends_one(paths: [str], suffix: str) -> bool {
+    for i in 0..paths.len() {
+        if paths[i].ends_with(suffix) { return true }
+    }
+    false
+}
+
+/// The pinned entries, none when none were saved yet, and `.None` when the file cannot be read.
+pub fn load_clips(path: str) -> Option<island.core.Clips> needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? true) { return .Some(island.core.Clips {}) }
+    let .Some(text) = (try std.sys.Fs.read_text(path)).ok() else { return .None }
+    island.core.decode_clips(text)
+}
+
+pub fn save_clips(path: str, clips: island.core.Clips) needs { std.sys.Fs } fails { std.sys.IoError } {
+    island.write_file(path, island.core.encode_clips(clips))?
+}
+
 /// Where files that did not exist before they were dropped (from Photos, say) are written.
 pub fn drops_dir(settings_file: str) -> str { std.path.join(island.folder_of(settings_file), "drops") }
 

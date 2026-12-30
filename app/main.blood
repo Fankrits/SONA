@@ -44,7 +44,7 @@ priv fn window_spec(s: island.State, screen: Option<island.core.Screen>) -> ui.a
     // switching tabs never resize the native NSPanel (which stretches and squishes during Mission
     // Control). Clicks outside the active silhouette pass through via native/pin_mac.m.
     let roomy = s.mac || s.presence.needs_room(s.now.mono_ns)
-    let tall = if s.mac { s.settings.search } else { s.search_room() || s.held_tall }
+    let tall = if s.mac { s.settings.search || s.settings.clipboard } else { s.search_room() || s.held_tall }
     let agent = if s.mac { s.settings.agent } else { s.agent_room() || s.held_agent }
     let size = island.core.extent_panel(
         s.settings.shape,
@@ -128,6 +128,7 @@ priv fn perform(mut state: island.State, settings_file: Option<str>, mut pending
                 island.Desktop.open_target(std.bytes.of_str(target).view_of())
             }
             .CopyText(text) => pending_copies.push(text.clone())
+            .CopyImage(path) => island.Desktop.copy_image(std.bytes.of_str(path).view_of())
             .ReadSendText(mode) => {
                 let buf: Vec<u8> = []
                 buf.resize_u8(65536, 0u8)
@@ -199,6 +200,48 @@ priv fn open_shelf(mut state: island.State, settings_file: str) -> Vec<str> need
     on_disk
 }
 
+/// Has the system watch for `shortcut`; an off one is let go.
+priv fn hold_hotkey(shortcut: island.core.Shortcut, slot: island.core.ShortcutSlot) needs { island.Desktop } {
+    let id: u32 = match slot {
+        .Search => 1
+        .Agent => 2
+        .Send => 3
+        .Clipboard => 4
+    }
+    let mods: u32 = (if shortcut.cmd { 1 } else { 0 }) + (if shortcut.shift { 2 } else { 0 })
+        + (if shortcut.option { 4 } else { 0 }) + (if shortcut.control { 8 } else { 0 })
+    let key = std.bytes.of_str(shortcut.key)
+    island.Desktop.set_hotkey(id, mods, key.view_of())
+}
+
+/// Restores the pinned entries and clears away other pictures. A damaged file is renamed to
+/// `clipboard.json.bad`, and the pictures it may point at are set aside with it.
+priv fn open_clips(mut state: island.State, settings_file: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let path = island.clips_path(settings_file)
+    if island.load_clips(path) is .Some(stored) {
+        state.clips = move stored
+    } else {
+        let pictures = island.clips_dir(settings_file)
+        if (try std.sys.Fs.rename(path, "${path}.bad")).is_err() || (try std.sys.Fs.rename(pictures, "${pictures}.bad")).is_err() {
+            std.sys.Stdio.eprintln("sona: could not set aside the damaged clipboard file")
+        }
+    }
+    island.prune_clips(island.clips_dir(settings_file), state.clips)
+}
+
+/// Takes up what was copied since the last turn. True when there was something.
+priv fn read_copied(mut state: island.State, folder: str, mut buf: Vec<u8>) -> bool needs { island.Desktop } {
+    if !state.mac { return false }
+    let on: u32 = if state.settings.clipboard { 1 } else { 0 }
+    let name = std.bytes.of_str(folder)
+    let len = island.Desktop.read_clipboard(on, name.view_of(), mut buf.view_of_mut())
+    if len < 2 { return false }
+    let body = std.text.from_utf8_lossy(buf.view_range(1, len)).clone()
+    let clip = if buf[0] == 105u8 { island.core.image_clip(body) } else { island.core.text_clip(body) }
+    island.update(mut state, .ClipSeen(clip), island.read_now())
+    true
+}
+
 /// Exchanges data with the media helper between two turns of the event loop.
 priv fn sync_media(mut state: island.State, mut bridge: island.media.Bridge, mut told: island.core.MediaSource) {
     // The helper starts on automatic and is told of any other choice.
@@ -260,6 +303,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         }
         // After the history, whose attachments keep their files.
         kept = island.open_shelf(mut state, p)
+        island.open_clips(mut state, p)
         drops = island.drops_dir(p)
     }
     // Detect installed ACP agent CLIs so the model picker only shows available providers.
@@ -271,6 +315,15 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
     let wake = island.Desktop.start(std.bytes.of_str(drops).view_of())
     let buffer: Vec<u8> = []
     buffer.resize_u8(EVENT_BYTES, 0u8)
+    let clip_buf: Vec<u8> = []
+    clip_buf.resize_u8(65536, 0u8)
+    let kept_pins = state.clips.pinned.clone()
+    let kept_pictures = state.clips.images()
+    // Without a folder, pictures are not recorded.
+    let clips_folder: str = match path {
+        .Some(p) => island.clips_dir(p)
+        .None => ""
+    }
     let assets = island.Assets.new()
     // The settings window's own images: an image belongs to the window it was uploaded to.
     let panel = island.Assets.new()
@@ -325,6 +378,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         let moved = island.read_scene(mut state, mut runner)
         // Changes made here, outside `update`, need the windows drawn again.
         let redraw = island.take_events(mut state, mut buffer, mut stale_thumbs) || moved
+        if island.read_copied(mut state, clips_folder, mut clip_buf) { redraw = true }
         let login = state.login
         let updates = state.updates
         if island.perform(mut state, path, mut pending_copies) { quit = true }
@@ -494,15 +548,16 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                     }
                 }
             }
+            if state.shown_tab() == .Some(.Clipboard) {
+                for picture in state.clips.images() { thumb_targets.push(picture.clone()) }
+            }
             if assets.show_thumbs(mut w, thumb_targets) { redraw = true }
             // The window exists by now, so it can be given file drops.
             let zones = state.zones()
             island.Desktop.accept_drops(if zones.shelf || zones.airdrop || zones.agent { 1 } else { 0 })
             island.Desktop.set_paste_attach(if zones.agent { 1 } else { 0 })
             island.Desktop.set_key_window(if state.wants_key_focus() { 1 } else { 0 })
-            island.Desktop.set_search_hotkey(if state.settings.search { island.search_hotkey_code(state.settings.search_shortcut) } else { 0 })
-            island.Desktop.set_agent_hotkey(if state.settings.agent { island.agent_hotkey_code(state.settings.agent_shortcut) } else { 0 })
-            island.Desktop.set_send_hotkey(if state.settings.agent { island.send_hotkey_code(state.settings.agent_send_shortcut) } else { 0 })
+            for slot in island.core.SHORTCUT_SLOTS { island.hold_hotkey(state.hotkey(slot), slot) }
             for clip in std.mem.take(mut pending_copies) {
                 let _ = w.clipboard_write(clip)
             }
@@ -579,6 +634,19 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                     kept = shelved
                 }
             }
+            let pictures = state.clips.images()
+            if pictures != kept_pictures {
+                island.prune_clips(clips_folder, state.clips)
+                kept_pictures = pictures
+            }
+            if state.clips.pinned != kept_pins {
+                if (try island.save_clips(island.clips_path(p), state.clips)).is_err() {
+                    std.sys.Stdio.eprintln("sona: could not save the pinned texts")
+                    retry_ns = state.now.mono_ns + LOOK_NS
+                } else {
+                    kept_pins = state.clips.pinned.clone()
+                }
+            }
             if state.settings.agent_keep_history && state.agent_history != kept_agent {
                 if (try island.save_agent_history(island.agent_history_path(p), state.agent_history)).is_err() {
                     std.sys.Stdio.eprintln("sona: could not save agent history")
@@ -588,6 +656,11 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                 }
             }
         }
+    }
+    // Only the pinned pictures outlast the app.
+    if path is .Some(p) {
+        state.clips.recent = []
+        island.prune_clips(island.clips_dir(p), state.clips)
     }
     if path is .Some(p) && state.settings.agent_keep_history {
         island.archive_current_chat(mut state)

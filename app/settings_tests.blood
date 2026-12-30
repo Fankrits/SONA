@@ -195,8 +195,10 @@ test "the system's numbers for the login item and the updater" {
 
 test "the search page toggles sources, engine, shortcut, max results and display options" {
     let s = window_state(.Search)
-    choose_in_window(mut s, in_page("what").child("shortcut").child("pick").child("items").child("⌃Space"))
-    assert s.settings.search_shortcut == .ControlSpace
+    choose_in_window(mut s, in_page("what").child("shortcut").child("pick"))
+    assert s.recording == .Some(.Search) && s.hotkey(.Agent).is_off()
+    island.update(mut s, .SetShortcut { slot: .Search, shortcut: island.core.Shortcut { key: "space", control: true } }, island.Now {})
+    assert s.recording is .None && s.settings.search_shortcut.label() == "⌃Space"
     choose_in_window(mut s, in_page("sources").child("files").child("action"))
     assert !s.settings.search_files_on
     choose_in_window(mut s, in_page("web").child("engine").child("pick").child("items").child("DDG"))
@@ -208,4 +210,35 @@ test "the search page toggles sources, engine, shortcut, max results and display
     assert !s.settings.search_icons && !s.settings.search_subtitles
     choose_in_window(mut s, in_page("sources").child("web").child("action"))
     assert !s.settings.search_web_on
+}
+
+/// Clicks the Clipboard page's shortcut as a pointer would, then presses `key`.
+priv fn press_at_recorder(mut s: island.State, key: ui.KeyIn, mods: ui.Mods) {
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, WINDOW_W, WINDOW_H)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.settings_window(s, assets, mut v) })
+    let .Some(at) = w.rect_of(in_page("what").child("shortcut").child("pick")) else { assert false; return }
+    let x = at.x + at.w / 2.0
+    let y = at.y + at.h / 2.0
+    for input in [ui.Input.Down { x, y }, ui.Input.Up { x, y }, ui.Input.Key { key, mods }] {
+        w.input_with(mut s, input, { s, mut v => island.view.settings_window(s, assets, mut v) }) { mut s, move msg, move cmds =>
+            island.update(mut s, msg, island.Now {})
+            move cmds
+        }
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.settings_window(s, assets, mut v) })
+    }
+}
+
+test "a shortcut is set by clicking it and pressing the keys" {
+    let s = window_state(.Clipboard)
+    press_at_recorder(mut s, .Char { ch: 'c' }, ui.Mods { opt: true, ctrl: true })
+    assert s.settings.clipboard_shortcut.stored() == "control-option-c" && s.recording is .None
+    // Command alone is not taken from every app; it goes on waiting.
+    press_at_recorder(mut s, .Char { ch: 'c' }, ui.Mods { cmd: true })
+    assert s.settings.clipboard_shortcut.stored() == "control-option-c" && s.recording == .Some(.Clipboard)
+    press_at_recorder(mut s, .Escape, ui.Mods {})
+    assert s.settings.clipboard_shortcut.stored() == "control-option-c" && s.recording is .None
+    press_at_recorder(mut s, .Backspace, ui.Mods {})
+    assert s.settings.clipboard_shortcut.is_off()
 }

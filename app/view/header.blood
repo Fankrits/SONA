@@ -104,6 +104,7 @@ priv fn tab_key(tab: island.Tab) -> str {
         .Shelf => "tab-shelf"
         .Timer => "tab-timer"
         .Agent => "tab-agent"
+        .Clipboard => "tab-clipboard"
         .Search => "tab-search"
     }
 }
@@ -114,6 +115,7 @@ priv fn tab_label(tab: island.Tab) -> str {
         .Shelf => "File shelf"
         .Timer => "Timer"
         .Agent => "Agent"
+        .Clipboard => "Clipboard"
         .Search => "Search"
     }
 }
@@ -124,6 +126,7 @@ priv fn tab_icon(tab: island.Tab) -> island.Icon {
         .Shelf => .Tray
         .Timer => .Timer
         .Agent => .Agent
+        .Clipboard => .Clipboard
         .Search => .Search
     }
 }

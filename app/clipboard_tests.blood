@@ -1,0 +1,60 @@
+namespace island
+
+priv fn clipboard_state() -> island.State {
+    island.State { mac: true, presence: island.core.Presence { open: true }, tab: .Clipboard }
+}
+
+test "a click copies, pins and removes on the clipboard tab" {
+    let s = clipboard_state()
+    update(mut s, .ClipSeen(island.core.text_clip("first")), island.Now {})
+    update(mut s, .ClipSeen(island.core.text_clip("second")), island.Now {})
+    assert s.is_tall()
+    let row = in_content("clipboard-tab").child("clips").index(1)
+    tap(mut s, row.child("body"))
+    assert s.actions.len() == 1 && s.actions[0] == .CopyText("first") && s.clip_copied == .Some(island.core.text_clip("first"))
+    tap(mut s, row.child("pin"))
+    assert s.clips.pinned == [island.core.text_clip("first")] && s.clips.recent == [island.core.text_clip("second")]
+    // Pinned ones are listed first.
+    tap(mut s, in_content("clipboard-tab").child("clips").index(1).child("remove"))
+    assert s.clips.pinned == [island.core.text_clip("first")] && s.clips.recent.is_empty()
+}
+
+test "turning the history off keeps only what is pinned" {
+    let s = clipboard_state()
+    update(mut s, .ClipSeen(island.core.text_clip("keep")), island.Now {})
+    update(mut s, .ClipPin(island.core.text_clip("keep")), island.Now {})
+    update(mut s, .ClipSeen(island.core.text_clip("drop")), island.Now {})
+    update(mut s, .Toggle(.Clipboard), island.Now {})
+    assert !s.settings.clipboard && s.clips.pinned == [island.core.text_clip("keep")] && s.clips.recent.is_empty()
+    assert !s.tabs().contains(.Clipboard) && s.shown_tab() == .Some(.Music)
+}
+
+test "a click on a picture copies the picture" {
+    let s = clipboard_state()
+    update(mut s, .ClipSeen(island.core.image_clip("/tmp/clips/a.png")), island.Now {})
+    tap(mut s, in_content("clipboard-tab").child("clips").index(0).child("body"))
+    assert s.actions.len() == 1 && s.actions[0] == .CopyImage("/tmp/clips/a.png")
+}
+
+test "pruning removes only the pictures no entry points at" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/clips")?
+        std.sys.write_text("/clips/kept.png", "k")?
+        std.sys.write_text("/clips/gone.png", "g")?
+        let clips = island.core.Clips {}
+        clips.add(island.core.image_clip("/clips/kept.png"))
+        island.prune_clips("/clips", clips)
+        assert std.sys.Fs.exists("/clips/kept.png")? && !std.sys.Fs.exists("/clips/gone.png")?
+    }
+}
+
+test "the shortcut opens the clipboard tab, and closes it again" {
+    let s = island.State { mac: true, tab: .Music }
+    on_native(mut s, .HotkeyClipboard, Now { mono_ns: 1 })
+    assert s.is_clipboard_open()
+    on_native(mut s, .HotkeyClipboard, Now { mono_ns: 2 })
+    assert !s.presence.open
+    update(mut s, .Toggle(.Clipboard), Now { mono_ns: 3 })
+    on_native(mut s, .HotkeyClipboard, Now { mono_ns: 4 })
+    assert !s.presence.open
+}

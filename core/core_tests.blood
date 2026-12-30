@@ -479,6 +479,7 @@ test "search returns nothing for blank input" {
 
 test "native parser decodes search hotkey and menu item" {
     assert parse_native(std.bytes.of_str("hotkey\0search").view_of()) == .Some(.HotkeySearch)
+    assert parse_native(std.bytes.of_str("hotkey\0clipboard").view_of()) == .Some(.HotkeyClipboard)
     assert parse_native(std.bytes.of_str("menu\0search").view_of()) == .Some(.Menu(.Search))
 }
 

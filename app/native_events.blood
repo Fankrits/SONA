@@ -68,6 +68,15 @@ pub fn on_native(mut s: island.State, event: island.core.NativeEvent, now: islan
                 island.open_island(mut s)
             }
         }
+        .HotkeyClipboard => {
+            if !(s.mac && s.settings.clipboard) { return }
+            if s.is_clipboard_open() {
+                island.close_island(mut s)
+            } else {
+                s.tab = .Clipboard
+                island.open_island(mut s)
+            }
+        }
         .HotkeySendToAgent => {
             if !s.settings.agent { return }
             let mode: u32 = if s.settings.agent_send_source == .SelectionSend { 1 } else { 0 }

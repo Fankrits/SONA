@@ -13,10 +13,13 @@ pub extern service Desktop {
     /// Lets plain Cmd+V attach clipboard files or images to the agent while `on` is non-zero.
     fn set_paste_attach(on: u32) = "sona_set_paste_attach";
     fn set_key_window(on: u32) = "sona_set_key_window";
-    fn set_search_hotkey(kind: u32) = "sona_set_search_hotkey";
-    fn set_agent_hotkey(kind: u32) = "sona_set_agent_hotkey";
-    fn set_send_hotkey(kind: u32) = "sona_set_send_hotkey";
+    fn set_hotkey(slot: u32, mods: u32, key: [u8]) = "sona_set_hotkey";
     fn read_text_input(mode: u32, mut buf: [u8]) -> u64 = "sona_read_text_input";
+    /// What was copied since the last call, or 0: `t` and the text, or `i` and the path of the
+    /// picture, written under `folder`. With `on` 0 it only keeps count.
+    fn read_clipboard(on: u32, folder: [u8], mut buf: [u8]) -> u64 = "sona_read_clipboard";
+    /// Puts the picture at `path` on the clipboard.
+    fn copy_image(path: [u8]) = "sona_copy_image";
     /// Copies the next event into `out` and returns its length, or 0 when none waits.
     fn next_event(mut out: [u8]) -> u64 = "sona_next_event";
     /// Drags the file from the pointer. A `dragend` event follows.

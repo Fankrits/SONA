@@ -1,0 +1,70 @@
+/// The clipboard history: pinned texts first, then what was copied, newest first.
+namespace island.view
+
+priv const CLIP_ROW_H: f32 = 32.0
+priv const CLIP_IMAGE_ROW_H: f32 = 52.0
+priv const CLIP_THUMB: f32 = 44.0
+
+priv fn clipboard(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    v.col("clipboard-tab", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+        let pinned = s.clips.pinned.len()
+        let count = pinned + s.clips.recent.len()
+        if count == 0 {
+            let frame = v.style(ui.Style { radius: 14.0, border_w: 1.0, border: .Some(island.gray(island.BORDER)) })
+            v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 6.0, align: .Center, justify: .Center, style: frame }) { mut v =>
+                glyph(mut v, assets, "icon", .Clipboard, 26.0, island.ICON_DIM)
+                let words = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.SECONDARY)
+                v.text("hint", "Text and pictures you copy appear here", words)
+            }
+        } else {
+            v.scroll("clips", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+                for i in 0..count {
+                    let clip = if i < pinned { s.clips.pinned[i].clone() } else { s.clips.recent[i - pinned].clone() }
+                    clip_row(s, assets, mut v, i, clip, i < pinned)
+                }
+            }
+            v.row("actions", ui.Box { h: .Fixed { pt: 28.0 }, gap: 6.0, align: .Center }) { mut v =>
+                let small = type_style(mut v, 12.0, ui.FACE_REGULAR, island.SECONDARY)
+                v.text("count", "${pinned} pinned, ${count - pinned} recent", small)
+                v.space()
+                if count > pinned { chip(mut v, assets, "clear", "Clear", .Some(.Trash), island.HOVER, .ClipClear) }
+            }
+        }
+    }
+}
+
+/// The text or picture, which a click copies, with its pin and remove buttons beside it.
+priv fn clip_row(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, i: u64, clip: island.core.Clip, pinned: bool) {
+    let preview: str = if clip.image { "picture" } else { island.core.clip_preview(clip.body) }
+    let copied = s.clip_copied == .Some(clip.clone())
+    let height = if clip.image { CLIP_IMAGE_ROW_H } else { CLIP_ROW_H }
+    v.row_ix(i, ui.Box { h: .Fixed { pt: height }, gap: 2.0, align: .Center }) { mut v =>
+        let look = v.style(ui.Style { radius: 8.0, hover_bg: .Some(island.gray(island.HOVER)), clip_children: true })
+        v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
+            if clip.image {
+                let picture = assets.thumb(clip.body)
+                if !picture.is_none() {
+                    v.image("picture", ui.Size { w: CLIP_THUMB, h: CLIP_THUMB }, picture)
+                }
+                let small = type_style(mut v, 12.0, ui.FACE_REGULAR, island.SECONDARY)
+                v.text("kind", "Picture", small)
+            } else {
+                let words = type_style(mut v, 12.0, ui.FACE_REGULAR, island.BRIGHT)
+                v.text("text", preview, words)
+            }
+            if copied {
+                v.space()
+                let small = type_style(mut v, 11.0, ui.FACE_MEDIUM, island.SECONDARY)
+                v.text("copied", "Copied", small)
+            }
+        }
+        v.on_click(.ClipCopy(clip.clone()))
+        v.describe_click_label("Copy ${preview}")
+        let pin = island.view.Button { side: 24.0, glyph: 13.0, ink: if pinned { 1.0 } else { island.ICON_DIM } }
+        let icon: island.Icon = if pinned { .Pinned } else { .Pin }
+        let label: str = if pinned { "Unpin ${preview}" } else { "Pin ${preview}" }
+        icon_button(mut v, assets, "pin", label, icon, pin, .ClipPin(clip.clone()))
+        let remove = island.view.Button { side: 24.0, glyph: 11.0, ink: island.ICON_DIM }
+        icon_button(mut v, assets, "remove", "Remove ${preview}", .Close, remove, .ClipRemove(clip.clone()))
+    }
+}

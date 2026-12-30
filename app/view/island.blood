@@ -10,7 +10,7 @@ pub fn draw(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) 
     let hovering = s.hovering
     let token = island.motion_token(s.settings.animation)
     let t = v.spring("open", if open { 1.0 } else { 0.0 }, token)
-    let tall_t = v.spring("search-h", if s.is_searching() { 1.0 } else { 0.0 }, token)
+    let tall_t = v.spring("search-h", if s.is_tall() { 1.0 } else { 0.0 }, token)
     let agent_t = v.spring("agent-t", if s.is_agent_open() { 1.0 } else { 0.0 }, token)
     let sil = island.core.morph_panel(s.settings.shape, s.notch(), s.settings.corners, t, tall_t, agent_t)
     let look = island.core.look(s.settings, assets.palette)
@@ -32,7 +32,7 @@ pub fn draw(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) 
     // be told the pointer left whenever the window grows under it, before the pointer moved.
     let swiping = s.swipe_progress() != 0.0
     let held = s.held_tall || s.held_agent
-    let rest = island.core.opened_panel(s.settings.shape, s.is_searching(), s.is_agent_open()).with_corners(s.settings.corners)
+    let rest = island.core.opened_panel(s.settings.shape, s.is_tall(), s.is_agent_open()).with_corners(s.settings.corners)
     let reach = s.reach().with_corners(s.settings.corners)
     v.on_input { move ev =>
         match ev.kind {
@@ -117,7 +117,7 @@ priv fn body(s: island.State, assets: island.Assets, look: island.core.Look, top
 }
 
 priv fn expanded(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, fade: ui.StyleId) {
-    let full = island.core.opened_panel(s.settings.shape, s.is_searching(), s.is_agent_open())
+    let full = island.core.opened_panel(s.settings.shape, s.is_tall(), s.is_agent_open())
     let side = island.core.CONTENT_INSET
     // The header and the tab pad their own sides, leaving the tab room to slide in.
     let edge = if s.drag is .None { 0.0 } else { side }
@@ -153,6 +153,7 @@ priv fn page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>,
         match s.shown_tab() {
             .Some(.Music) => music(s, assets, mut v)
             .Some(.Shelf) => shelf(s, assets, mut v)
+            .Some(.Clipboard) => clipboard(s, assets, mut v)
             .Some(.Timer) => timer(s, assets, mut v)
             .Some(.Search) => search(s, assets, mut v)
             .Some(.Agent) => agent(s, assets, mut v)

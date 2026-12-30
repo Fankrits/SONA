@@ -34,10 +34,6 @@ pub enum Animation { Standard, Calm, Snappy, Bouncy }
 @derive(Copy, Eq, Show)
 pub enum SearchEngine { Google, DuckDuckGo, Brave, Perplexity }
 
-/// Global hotkey that toggles Search open/closed (macOS).
-@derive(Copy, Eq, Show)
-pub enum SearchShortcut { Off, OptionSpace, ControlSpace, ShiftCommandK }
-
 /// Supported ACP-compatible AI agent presets.
 @derive(Copy, Eq, Show)
 pub enum AgentPreset { OpenCode, Antigravity, Claude, Codex, Cursor, Custom }
@@ -58,14 +54,6 @@ pub fn agent_catalog() -> [(str, str); 10] {
         ("Auggie", "auggie --acp"),
     ]
 }
-
-/// Global hotkey that toggles the Agent chat tab open/closed (macOS).
-@derive(Copy, Eq, Show)
-pub enum AgentShortcut { Off, OptionJ, ControlJ, ShiftCommandJ }
-
-/// Global hotkey that sends clipboard/selection to the Agent tab (macOS).
-@derive(Copy, Eq, Show)
-pub enum AgentSendShortcut { Off, OptionShiftJ, ControlShiftJ, ShiftCommandL }
 
 /// What the global "Send to Agent" shortcut sends.
 @derive(Copy, Eq, Show)
@@ -106,7 +94,7 @@ pub struct Settings {
     pub search_files_on: bool = true
     pub search_web_on: bool = true
     pub search_engine: island.core.SearchEngine = island.core.SearchEngine.Google
-    pub search_shortcut: island.core.SearchShortcut = island.core.SearchShortcut.OptionSpace
+    pub search_shortcut: island.core.Shortcut = island.core.Shortcut { key: "space", option: true }
     pub search_max: u64 = 6
     pub search_icons: bool = true
     pub search_subtitles: bool = true
@@ -118,8 +106,8 @@ pub struct Settings {
     pub agent_command: str = ""
     pub agent_args: str = ""
     pub agent_cwd: str = ""
-    pub agent_shortcut: island.core.AgentShortcut = island.core.AgentShortcut.OptionJ
-    pub agent_send_shortcut: island.core.AgentSendShortcut = island.core.AgentSendShortcut.OptionShiftJ
+    pub agent_shortcut: island.core.Shortcut = island.core.Shortcut { key: "j", option: true }
+    pub agent_send_shortcut: island.core.Shortcut = island.core.Shortcut { key: "j", option: true, shift: true }
     pub agent_send_source: island.core.AgentSendSource = island.core.AgentSendSource.ClipboardSend
     pub agent_approval: island.core.AgentApproval = island.core.AgentApproval.AutoAllow
     pub agent_keep_history: bool = true
@@ -128,6 +116,9 @@ pub struct Settings {
     pub open_when_done: bool = true
     pub timer_sound: bool = false
     pub shelf: bool = true
+    /// Show the clipboard tab and record what is copied (macOS).
+    pub clipboard: bool = true
+    pub clipboard_shortcut: island.core.Shortcut = island.core.Shortcut { key: "v", option: true }
     /// Keep the shelf's files after a restart.
     pub keep_shelf: bool = true
     /// Take a file off the shelf once it has been dragged somewhere else.
@@ -186,12 +177,41 @@ priv struct SettingsFile {
     open_when_done: bool = true
     timer_sound: bool = false
     shelf: bool = true
+    clipboard: bool = true
+    clipboard_shortcut: str = "option-v"
     keep_shelf: bool = true
     remove_dragged: bool = false
     airdrop: bool = true
     keep_airdropped: bool = false
     menu_bar: bool = true
     dock_icon: bool = false
+}
+
+pub fn Settings.shortcut(s: island.core.Settings, slot: island.core.ShortcutSlot) -> island.core.Shortcut {
+    match slot {
+        .Search => s.search_shortcut.clone()
+        .Agent => s.agent_shortcut.clone()
+        .Send => s.agent_send_shortcut.clone()
+        .Clipboard => s.clipboard_shortcut.clone()
+    }
+}
+
+priv fn put_shortcut(mut s: island.core.Settings, slot: island.core.ShortcutSlot, shortcut: island.core.Shortcut) {
+    match slot {
+        .Search => s.search_shortcut = shortcut.clone()
+        .Agent => s.agent_shortcut = shortcut.clone()
+        .Send => s.agent_send_shortcut = shortcut.clone()
+        .Clipboard => s.clipboard_shortcut = shortcut.clone()
+    }
+}
+
+/// Gives `slot` the shortcut, taking it from any other that had it: the system would only
+/// ever run one of them.
+pub fn Settings.set_shortcut(mut s: island.core.Settings, slot: island.core.ShortcutSlot, shortcut: island.core.Shortcut) {
+    for other in SHORTCUT_SLOTS {
+        if other != slot && s.shortcut(other) == shortcut { island.core.put_shortcut(mut s, other, island.core.Shortcut {}) }
+    }
+    island.core.put_shortcut(mut s, slot, shortcut)
 }
 
 pub fn encode_settings(s: island.core.Settings) -> str {
@@ -231,12 +251,6 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         .Brave => "brave"
         .Perplexity => "perplexity"
     }
-    let search_shortcut: str = match s.search_shortcut {
-        .Off => "off"
-        .OptionSpace => "option-space"
-        .ControlSpace => "control-space"
-        .ShiftCommandK => "shift-cmd-k"
-    }
     let agent_preset: str = match s.agent_preset {
         .OpenCode => "opencode"
         .Antigravity => "antigravity"
@@ -244,18 +258,6 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         .Codex => "codex"
         .Cursor => "cursor"
         .Custom => "custom"
-    }
-    let agent_shortcut: str = match s.agent_shortcut {
-        .Off => "off"
-        .OptionJ => "option-j"
-        .ControlJ => "control-j"
-        .ShiftCommandJ => "shift-cmd-j"
-    }
-    let agent_send_shortcut: str = match s.agent_send_shortcut {
-        .Off => "off"
-        .OptionShiftJ => "option-shift-j"
-        .ControlShiftJ => "control-shift-j"
-        .ShiftCommandL => "shift-cmd-l"
     }
     let agent_send_source: str = match s.agent_send_source {
         .ClipboardSend => "clipboard-send"
@@ -292,7 +294,7 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         search_files_on: s.search_files_on
         search_web_on: s.search_web_on
         search_engine: search_engine.clone()
-        search_shortcut: search_shortcut.clone()
+        search_shortcut: s.search_shortcut.stored()
         search_max: std.num.clamp(s.search_max, island.core.SEARCH_MAX_MIN, island.core.SEARCH_MAX_LIMIT)
         search_icons: s.search_icons
         search_subtitles: s.search_subtitles
@@ -303,8 +305,8 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         agent_command: s.agent_command.clone()
         agent_args: s.agent_args.clone()
         agent_cwd: s.agent_cwd.clone()
-        agent_shortcut: agent_shortcut.clone()
-        agent_send_shortcut: agent_send_shortcut.clone()
+        agent_shortcut: s.agent_shortcut.stored()
+        agent_send_shortcut: s.agent_send_shortcut.stored()
         agent_send_source: agent_send_source.clone()
         agent_approval: agent_approval.clone()
         agent_keep_history: s.agent_keep_history
@@ -312,6 +314,8 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         open_when_done: s.open_when_done
         timer_sound: s.timer_sound
         shelf: s.shelf
+        clipboard: s.clipboard
+        clipboard_shortcut: s.clipboard_shortcut.stored()
         keep_shelf: s.keep_shelf
         remove_dragged: s.remove_dragged
         airdrop: s.airdrop
@@ -388,15 +392,7 @@ pub fn decode_settings(text: str) -> island.core.Settings {
         } else {
             .Google
         }
-        search_shortcut: if file.search_shortcut == "off" {
-            .Off
-        } else if file.search_shortcut == "control-space" {
-            .ControlSpace
-        } else if file.search_shortcut == "shift-cmd-k" {
-            .ShiftCommandK
-        } else {
-            .OptionSpace
-        }
+        search_shortcut: island.core.parse_shortcut(file.search_shortcut) ?? island.core.Shortcut { key: "space", option: true }
         search_max: std.num.clamp(file.search_max, island.core.SEARCH_MAX_MIN, island.core.SEARCH_MAX_LIMIT)
         search_icons: file.search_icons
         search_subtitles: file.search_subtitles
@@ -419,24 +415,8 @@ pub fn decode_settings(text: str) -> island.core.Settings {
         agent_command: file.agent_command.clone()
         agent_args: file.agent_args.clone()
         agent_cwd: file.agent_cwd.clone()
-        agent_shortcut: if file.agent_shortcut == "off" {
-            .Off
-        } else if file.agent_shortcut == "control-j" {
-            .ControlJ
-        } else if file.agent_shortcut == "shift-cmd-j" {
-            .ShiftCommandJ
-        } else {
-            .OptionJ
-        }
-        agent_send_shortcut: if file.agent_send_shortcut == "off" {
-            .Off
-        } else if file.agent_send_shortcut == "control-shift-j" {
-            .ControlShiftJ
-        } else if file.agent_send_shortcut == "shift-cmd-l" {
-            .ShiftCommandL
-        } else {
-            .OptionShiftJ
-        }
+        agent_shortcut: island.core.parse_shortcut(file.agent_shortcut) ?? island.core.Shortcut { key: "j", option: true }
+        agent_send_shortcut: island.core.parse_shortcut(file.agent_send_shortcut) ?? island.core.Shortcut { key: "j", option: true, shift: true }
         agent_send_source: if file.agent_send_source == "clipboard-draft" {
             .ClipboardDraft
         } else if file.agent_send_source == "selection-send" {
@@ -458,6 +438,8 @@ pub fn decode_settings(text: str) -> island.core.Settings {
         open_when_done: file.open_when_done
         timer_sound: file.timer_sound
         shelf: file.shelf
+        clipboard: file.clipboard
+        clipboard_shortcut: island.core.parse_shortcut(file.clipboard_shortcut) ?? island.core.Shortcut { key: "v", option: true }
         keep_shelf: file.keep_shelf
         remove_dragged: file.remove_dragged
         airdrop: file.airdrop

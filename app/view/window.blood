@@ -19,6 +19,7 @@ pub fn settings_window(s: island.State, assets: island.Assets, mut v: ui.View<is
                 .Timer => timer_page(s, assets, mut v)
                 .Search => search_page(s, assets, mut v)
                 .Agent => agent_page(s, assets, mut v)
+                .Clipboard => clipboard_page(s, mut v)
                 .Shelf => shelf_page(s, mut v)
                 .Airdrop => airdrop_page(s, mut v)
                 .About => about_page(s, assets, mut v)
@@ -43,6 +44,7 @@ priv fn sidebar(s: island.State, assets: island.Assets, mut v: ui.View<island.Ms
         nav(s, assets, mut v, "search", "Search", .Search, .Search)
         nav(s, assets, mut v, "agent", "Agent", .Agent, .Agent)
         if s.mac {
+            nav(s, assets, mut v, "clipboard", "Clipboard", .Clipboard, .Clipboard)
             nav(s, assets, mut v, "shelf", "File Shelf", .Tray, .Shelf)
             nav(s, assets, mut v, "airdrop", "AirDrop", .Broadcast, .Airdrop)
         }

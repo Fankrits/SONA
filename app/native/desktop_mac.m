@@ -4,6 +4,7 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
+#import <CommonCrypto/CommonDigest.h>
 #import <ImageIO/ImageIO.h>
 #import <QuickLookThumbnailing/QuickLookThumbnailing.h>
 #import <ServiceManagement/ServiceManagement.h>
@@ -58,92 +59,81 @@ static OSStatus search_hotkey_pressed(EventHandlerCallRef next, EventRef event, 
         push(@[ @"hotkey", @"agent" ]);
     } else if (key_id.id == 3) {
         push(@[ @"hotkey", @"send-agent" ]);
+    } else if (key_id.id == 4) {
+        push(@[ @"hotkey", @"clipboard" ]);
     }
     return noErr;
 }
 
-static EventHotKeyRef hot_keys[3];
-static uint32_t current_hotkeys[3] = { 1, 1, 1 };
+// The key code of a shortcut's key, or UINT32_MAX: a named key, or the one that types the
+// character in the keyboard layout in use, else in the Latin one.
+uint32_t sona_key_code(NSString *key) {
+    static NSDictionary<NSString *, NSNumber *> *named;
+    if (!named) {
+        named = @{
+            @"space": @(kVK_Space), @"enter": @(kVK_Return), @"left": @(kVK_LeftArrow),
+            @"right": @(kVK_RightArrow), @"up": @(kVK_UpArrow), @"down": @(kVK_DownArrow),
+            @"home": @(kVK_Home), @"end": @(kVK_End), @"pageup": @(kVK_PageUp), @"pagedown": @(kVK_PageDown),
+            @"f1": @(kVK_F1), @"f2": @(kVK_F2), @"f3": @(kVK_F3), @"f4": @(kVK_F4), @"f5": @(kVK_F5),
+            @"f6": @(kVK_F6), @"f7": @(kVK_F7), @"f8": @(kVK_F8), @"f9": @(kVK_F9), @"f10": @(kVK_F10),
+            @"f11": @(kVK_F11), @"f12": @(kVK_F12), @"f13": @(kVK_F13), @"f14": @(kVK_F14),
+            @"f15": @(kVK_F15), @"f16": @(kVK_F16), @"f17": @(kVK_F17), @"f18": @(kVK_F18),
+            @"f19": @(kVK_F19), @"f20": @(kVK_F20),
+        };
+    }
+    if (named[key]) return named[key].unsignedIntValue;
+    if (!key.length) return UINT32_MAX;
+    for (int latin = 0; latin < 2; latin++) {
+        TISInputSourceRef source = latin ? TISCopyCurrentASCIICapableKeyboardLayoutInputSource()
+                                         : TISCopyCurrentKeyboardLayoutInputSource();
+        if (!source) continue;
+        CFDataRef data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
+        uint32_t found = UINT32_MAX;
+        for (UInt16 code = 0; data && code < 128 && found == UINT32_MAX; code++) {
+            UInt32 dead = 0;
+            UniChar typed[4];
+            UniCharCount count = 0;
+            if (UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(data), code, kUCKeyActionDown, 0,
+                               LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask, &dead, 4, &count, typed) == noErr &&
+                count && [[NSString stringWithCharacters:typed length:count].lowercaseString isEqualToString:key]) {
+                found = code;
+            }
+        }
+        CFRelease(source);
+        if (found != UINT32_MAX) return found;
+    }
+    return UINT32_MAX;
+}
 
-static void register_hotkey(uint32_t slot, uint32_t kind) {
-    if (slot < 1 || slot > 3) return;
+// The global shortcut of `slot` (1 search, 2 agent, 3 send, 4 clipboard). `mods` has 1 for
+// Command, 2 Shift, 4 Option, 8 Control. An empty key lets the shortcut go.
+void sona_set_hotkey(uint32_t slot, uint32_t mods, const uint8_t *key, uint64_t len) {
+    static EventHotKeyRef held[4];
+    static NSString *asked[4];
     static BOOL installed;
-    if (!installed) {
-        EventTypeSpec spec = { kEventClassKeyboard, kEventHotKeyPressed };
-        InstallApplicationEventHandler(&search_hotkey_pressed, 1, &spec, NULL, NULL);
-        installed = YES;
-    }
+    if (slot < 1 || slot > 4) return;
     uint32_t idx = slot - 1;
-    if (hot_keys[idx]) {
-        UnregisterEventHotKey(hot_keys[idx]);
-        hot_keys[idx] = NULL;
-    }
-    current_hotkeys[idx] = kind;
-    UInt32 key_code = 0;
-    UInt32 mods = 0;
-    if (slot == 1) {
-        if (kind == 1) {
-            key_code = kVK_Space;
-            mods = optionKey;
-        } else if (kind == 2) {
-            key_code = kVK_Space;
-            mods = controlKey;
-        } else if (kind == 3) {
-            key_code = kVK_ANSI_K;
-            mods = cmdKey | shiftKey;
-        } else {
-            return;
+    @autoreleasepool {
+        NSString *name = text_of(key, len);
+        NSString *wanted = [NSString stringWithFormat:@"%u %@", mods, name];
+        if ([asked[idx] isEqualToString:wanted]) return;
+        asked[idx] = wanted;
+        if (held[idx]) {
+            UnregisterEventHotKey(held[idx]);
+            held[idx] = NULL;
         }
-    } else if (slot == 2) {
-        if (kind == 1) {
-            key_code = kVK_ANSI_J;
-            mods = optionKey;
-        } else if (kind == 2) {
-            key_code = kVK_ANSI_J;
-            mods = controlKey;
-        } else if (kind == 3) {
-            key_code = kVK_ANSI_J;
-            mods = cmdKey | shiftKey;
-        } else {
-            return;
+        uint32_t code = sona_key_code(name);
+        if (code == UINT32_MAX) return;
+        if (!installed) {
+            EventTypeSpec spec = { kEventClassKeyboard, kEventHotKeyPressed };
+            InstallApplicationEventHandler(&search_hotkey_pressed, 1, &spec, NULL, NULL);
+            installed = YES;
         }
-    } else {
-        if (kind == 1) {
-            key_code = kVK_ANSI_J;
-            mods = optionKey | shiftKey;
-        } else if (kind == 2) {
-            key_code = kVK_ANSI_J;
-            mods = controlKey | shiftKey;
-        } else if (kind == 3) {
-            key_code = kVK_ANSI_L;
-            mods = cmdKey | shiftKey;
-        } else {
-            return;
-        }
+        UInt32 carbon = (mods & 1 ? cmdKey : 0) | (mods & 2 ? shiftKey : 0) |
+                        (mods & 4 ? optionKey : 0) | (mods & 8 ? controlKey : 0);
+        EventHotKeyID key_id = { 'BISR', slot };
+        RegisterEventHotKey(code, carbon, key_id, GetApplicationEventTarget(), 0, &held[idx]);
     }
-    EventHotKeyID key_id = { 'BISR', slot };
-    RegisterEventHotKey(key_code, mods, key_id, GetApplicationEventTarget(), 0, &hot_keys[idx]);
-}
-
-static void register_all_hotkeys(void) {
-    for (uint32_t slot = 1; slot <= 3; slot++) {
-        register_hotkey(slot, current_hotkeys[slot - 1]);
-    }
-}
-
-void sona_set_search_hotkey(uint32_t kind) {
-    if (kind == current_hotkeys[0]) return;
-    register_hotkey(1, kind);
-}
-
-void sona_set_agent_hotkey(uint32_t kind) {
-    if (kind == current_hotkeys[1]) return;
-    register_hotkey(2, kind);
-}
-
-void sona_set_send_hotkey(uint32_t kind) {
-    if (kind == current_hotkeys[2]) return;
-    register_hotkey(3, kind);
 }
 
 uint64_t sona_read_text_input(uint32_t mode, uint8_t *out, uint64_t cap) {
@@ -194,6 +184,83 @@ static BOOL is_http_url_text(NSString *text) {
     return url && url.host.length > 0 && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]);
 }
 
+// The board's picture as PNG, or nil.
+static NSData *png_of(NSPasteboard *board) {
+    NSData *png = [board dataForType:NSPasteboardTypePNG];
+    if (png.length) return png;
+    NSData *tiff = [board dataForType:NSPasteboardTypeTIFF];
+    NSBitmapImageRep *rep = tiff.length ? [NSBitmapImageRep imageRepWithData:tiff] : nil;
+    return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+}
+
+// ponytail: a larger picture is left out; raise this if real screenshots ever reach it.
+#define CLIP_IMAGE_MAX (20 * 1024 * 1024)
+
+// Writes a copied picture into `folder`, named by its content so a copy of it again is the same
+// file. Returns the path, or nil.
+static NSString *keep_picture(NSData *png, NSString *folder) {
+    if (!png.length || png.length > CLIP_IMAGE_MAX) return nil;
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(png.bytes, (CC_LONG)png.length, digest);
+    NSMutableString *name = [NSMutableString string];
+    for (int i = 0; i < 16; i++) [name appendFormat:@"%02x", digest[i]];
+    NSString *path = [folder stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
+    NSFileManager *files = NSFileManager.defaultManager;
+    if ([files fileExistsAtPath:path]) return path;
+    if (![files createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil]) return nil;
+    return [png writeToFile:path options:NSDataWritingAtomic error:nil] ? path : nil;
+}
+
+// What was copied, for the clipboard tab, if the board changed since the last call: 't' and its
+// text, or 'i' and the path of its picture, written into `folder`. Else 0. What its owner marked
+// as a password or as passing is never read, and text too long for `cap` is left out whole.
+uint64_t sona_clip_from(NSPasteboard *board, uint32_t on, NSString *folder, uint8_t *out, uint64_t cap) {
+    static NSInteger seen = -1;
+    static __weak NSPasteboard *seen_board;
+    NSInteger count = board.changeCount;
+    // The first look at a board only notes where it stands, so nothing copied before is taken.
+    BOOL changed = seen_board == board && seen != count;
+    seen = count;
+    seen_board = board;
+    if (!changed || !on || !out || !cap) return 0;
+    @autoreleasepool {
+        NSArray<NSString *> *hidden = @[ @"org.nspasteboard.ConcealedType", @"org.nspasteboard.TransientType",
+                                         @"org.nspasteboard.AutoGeneratedType" ];
+        if ([board availableTypeFromArray:hidden]) return 0;
+        NSString *text = [board stringForType:NSPasteboardTypeString];
+        // A picture with ordinary text beside it (cells, a file's name and icon) is taken as text.
+        BOOL picture = folder.length &&
+            [board availableTypeFromArray:@[ NSPasteboardTypePNG, NSPasteboardTypeTIFF ]] &&
+            (!text || is_http_url_text(text));
+        NSString *body = picture ? keep_picture(png_of(board), folder) : text;
+        NSData *utf8 = [body dataUsingEncoding:NSUTF8StringEncoding];
+        if (!utf8.length || utf8.length >= cap) return 0;
+        out[0] = picture ? 'i' : 't';
+        memcpy(out + 1, utf8.bytes, utf8.length);
+        return utf8.length + 1;
+    }
+}
+
+uint64_t sona_read_clipboard(uint32_t on, const uint8_t *folder, uint64_t folder_len, uint8_t *out, uint64_t cap) {
+    return sona_clip_from(NSPasteboard.generalPasteboard, on, text_of(folder, folder_len), out, cap);
+}
+
+// Puts the picture in the file at `path` back on `board`.
+void sona_put_image(NSPasteboard *board, NSString *path) {
+    NSData *png = [NSData dataWithContentsOfFile:path];
+    NSData *tiff = png.length ? [[NSImage alloc] initWithData:png].TIFFRepresentation : nil;
+    if (!tiff) return;
+    [board declareTypes:@[ NSPasteboardTypePNG, NSPasteboardTypeTIFF ] owner:nil];
+    [board setData:png forType:NSPasteboardTypePNG];
+    [board setData:tiff forType:NSPasteboardTypeTIFF];
+}
+
+void sona_copy_image(const uint8_t *path, uint64_t len) {
+    @autoreleasepool {
+        sona_put_image(NSPasteboard.generalPasteboard, text_of(path, len));
+    }
+}
+
 // Pastes files or a standalone image from `board` as agent attachments. Returns YES when handled.
 BOOL sona_paste_board(NSPasteboard *board) {
     if (!board) return NO;
@@ -222,12 +289,7 @@ BOOL sona_paste_board(NSPasteboard *board) {
     if (text && !is_http_url_text(text)) return NO;
 
     if (!drops_dir.length) return NO;
-    NSData *png = has_png ? [board dataForType:NSPasteboardTypePNG] : nil;
-    if (!png.length && has_tiff) {
-        NSData *tiff = [board dataForType:NSPasteboardTypeTIFF];
-        NSBitmapImageRep *rep = tiff.length ? [NSBitmapImageRep imageRepWithData:tiff] : nil;
-        png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-    }
+    NSData *png = png_of(board);
     if (!png.length) return NO;
 
     // A folder of its own, like a promised file, so it is pruned once nothing points at it.
@@ -304,7 +366,6 @@ int32_t sona_start(const uint8_t *drops, uint64_t len) {
         press = event;
         return event;
     }];
-    register_all_hotkeys();
     return wake[0];
 }
 

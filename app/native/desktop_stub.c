@@ -16,11 +16,11 @@ int32_t sona_start(const uint8_t *drops, uint64_t len) { (void)drops; (void)len;
 void sona_accept_drops(uint32_t on) { (void)on; }
 void sona_set_paste_attach(uint32_t on) { (void)on; }
 void sona_set_key_window(uint32_t on) { (void)on; }
-void sona_set_search_hotkey(uint32_t kind) { (void)kind; }
-void sona_set_agent_hotkey(uint32_t kind) { (void)kind; }
-void sona_set_send_hotkey(uint32_t kind) { (void)kind; }
+void sona_set_hotkey(uint32_t slot, uint32_t mods, const uint8_t *key, uint64_t len) { (void)slot; (void)mods; (void)key; (void)len; }
 uint64_t sona_read_text_input(uint32_t mode, uint8_t *out, uint64_t cap) { (void)mode; (void)out; (void)cap; return 0; }
 uint64_t sona_next_event(uint8_t *out, uint64_t cap) { (void)out; (void)cap; return 0; }
+uint64_t sona_read_clipboard(uint32_t on, const uint8_t *folder, uint64_t folder_len, uint8_t *out, uint64_t cap) { (void)on; (void)folder; (void)folder_len; (void)out; (void)cap; return 0; }
+void sona_copy_image(const uint8_t *path, uint64_t len) { (void)path; (void)len; }
 void sona_drag_file(const uint8_t *path, uint64_t len) { (void)path; (void)len; }
 void sona_menu(uint32_t flags) { (void)flags; }
 void sona_airdrop(const uint8_t *paths, uint64_t len) { (void)paths; (void)len; }

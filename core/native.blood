@@ -28,6 +28,8 @@ pub enum NativeEvent {
     HotkeyAgent
     /// The global send-to-agent shortcut was pressed.
     HotkeySendToAgent
+    /// The global clipboard shortcut was pressed.
+    HotkeyClipboard
 }
 
 /// One event, or `.None` for anything that does not follow the protocol.
@@ -77,6 +79,9 @@ pub fn parse_native(bytes: [u8]) -> Option<island.core.NativeEvent> {
     }
     if kind == "hotkey" && second == "agent" {
         return .Some(.HotkeyAgent)
+    }
+    if kind == "hotkey" && second == "clipboard" {
+        return .Some(.HotkeyClipboard)
     }
     if kind == "hotkey" && second == "send-agent" {
         return .Some(.HotkeySendToAgent)

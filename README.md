@@ -40,12 +40,13 @@ Each release's notes explain how to install the package and what the OS asks on 
 - **Tabs:** click a tab, or swipe sideways with two fingers on the open island.
 - **Timer:** set the time with − and + in 5-minute steps, or pick 5m, 10m, 30m or 1hr, then Start. Pause, reset, or add and take 5 minutes while it runs. The island opens itself when the timer finishes.
 - **File shelf** *(macOS)*: drag files onto the island to keep them handy, drag them back out into any app, click to open, or add them from a file picker.
+- **Clipboard** *(macOS)*: the text and pictures you copy are listed on their own tab; click one to copy it again. Pin the ones to keep after a restart. Only pinned entries are kept after quitting, what an app marks as a password is skipped, and the history can be turned off in Settings. `⌥V` opens and closes it from any app. Every global shortcut can be changed in Settings: click it and press the new keys.
 - **AirDrop** *(macOS)*: drop files onto the AirDrop side of the island (or pick them) and send them to a nearby device.
-- **Settings & updates:** a dedicated settings window for general options, island shape, media player selection, timers, file shelf, AirDrop, and about. On macOS, a menu bar icon opens it, the app can launch at login, and [Sparkle](https://sparkle-project.org) handles in-app updates from the About page.
+- **Settings & updates:** a dedicated settings window for general options, island shape, media player selection, timers, clipboard, file shelf, AirDrop, and about. On macOS, a menu bar icon opens it, the app can launch at login, and [Sparkle](https://sparkle-project.org) handles in-app updates from the About page.
 
 ## Platforms
 
-Desktop only. The file shelf, AirDrop, menu bar item, launch at login, and in-app updates are macOS-only right now; everything else works across platforms.
+Desktop only. The file shelf, clipboard history, AirDrop, menu bar item, launch at login, and in-app updates are macOS-only right now; everything else works across platforms.
 
 | System | Music source | Tested? |
 |---|---|---|
@@ -129,6 +130,7 @@ The pipeline builds on Ubuntu 22.04, macOS 15, and Windows Server 2025, installs
 | Settings | `~/.config/sona/settings.json` | `%APPDATA%\sona\settings.json` | `~/Library/Application Support/sona/settings.json` |
 | Cover cache | `~/.cache/sona/` | `%LOCALAPPDATA%\sona\` | `~/Library/Caches/sona/` |
 | File shelf | — | — | `shelf.json` beside `settings.json` |
+| Clipboard | — | — | `clipboard.json` (pinned entries) and `clips/` (pictures) beside `settings.json` |
 | Promised files & pasted images | — | — | `drops/` beside `settings.json` |
 
 `settings.json` falls back to defaults for any missing or unreadable field. `shelf.json` only stores file paths, so removing an item from the shelf never deletes the original file. `drops/` holds copies of files that didn't already exist on disk (like images pasted or dragged from Photos and Mail); on startup, anything not referenced by the shelf or a saved chat is cleaned up.

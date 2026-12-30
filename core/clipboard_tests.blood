@@ -1,0 +1,55 @@
+namespace island.core
+
+priv fn bodies(items: [Clip]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(items[i].body.clone()) }
+    out
+}
+
+test "copies go to the front once, and pinned ones stay where they are" {
+    let c = Clips {}
+    c.add(text_clip("one"))
+    c.add(text_clip("two"))
+    c.add(text_clip("  \n "))
+    c.add(text_clip("one"))
+    assert bodies(c.recent) == ["one", "two"]
+    c.toggle_pin(text_clip("two"))
+    assert bodies(c.pinned) == ["two"] && bodies(c.recent) == ["one"]
+    c.add(text_clip("two"))
+    assert bodies(c.pinned) == ["two"] && bodies(c.recent) == ["one"]
+    c.toggle_pin(text_clip("two"))
+    assert c.pinned.is_empty() && bodies(c.recent) == ["two", "one"]
+    c.remove(text_clip("two"))
+    assert bodies(c.recent) == ["one"]
+    for i in 0..CLIP_CAP + 5 { c.add(text_clip("text ${i}")) }
+    assert c.recent.len() == CLIP_CAP && c.recent[0].body == "text ${CLIP_CAP + 4}"
+}
+
+test "a picture is not the same entry as the text of its path" {
+    let c = Clips {}
+    c.add(image_clip("/a/1.png"))
+    c.add(text_clip("/a/1.png"))
+    assert c.recent.len() == 2 && c.images() == ["/a/1.png"]
+}
+
+test "only pinned entries are saved, exactly as copied" {
+    let c = Clips {}
+    c.add(text_clip("secret-ish"))
+    c.add(text_clip("  keep\n\tthis  "))
+    c.add(image_clip("/a/1.png"))
+    c.toggle_pin(text_clip("  keep\n\tthis  "))
+    c.toggle_pin(image_clip("/a/1.png"))
+    let saved = encode_clips(c)
+    assert !saved.contains("secret-ish")
+    let .Some(back) = decode_clips(saved) else { assert false; return }
+    assert back.pinned == c.pinned && back.recent.is_empty()
+    assert decode_clips("not json") is .None
+}
+
+test "a preview is one short line" {
+    assert clip_preview("\n  a\r\nb\tc  ") == "a b c"
+    assert clip_preview("é".trim()) == "é"
+    let long = "é"
+    for _ in 0..300 { long.push("é") }
+    assert clip_preview(long) == ellipsize(long, 48)
+}

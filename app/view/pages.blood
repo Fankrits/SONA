@@ -38,6 +38,66 @@ priv fn button(mut v: ui.View<island.Msg>, key: str, label: str, kind: ui.kit.Bu
     ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind, size: .Sm }, .Dark, move msg)
 }
 
+/// A shortcut, which a click sets to the next keys pressed.
+priv fn recorder(s: island.State, mut v: ui.View<island.Msg>, slot: island.core.ShortcutSlot) {
+    let recording = s.recording == .Some(slot)
+    let words: str = if recording { "Press keys…" } else { s.settings.shortcut(slot).label() }
+    let style = v.style(ui.Style {
+        bg: .Some(island.gray(if recording { island.SELECTED } else { island.TILE }))
+        hover_bg: .Some(island.gray(island.HOVER))
+        radius: 6.0
+        border_w: 1.0
+        border: .Some(island.gray(island.BORDER))
+    })
+    v.col("pick", ui.Box { w: .Fixed { pt: 130.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style }) { mut v =>
+        let small = type_style(mut v, 12.0, ui.FACE_MEDIUM, island.BRIGHT)
+        v.text("keys", words, small)
+    }
+    v.on_click(.RecordShortcut(slot))
+    v.describe_click_label("Change shortcut, now ${words}")
+    v.on_input { move ev => island.view.record_reply(ev, slot, recording) }
+}
+
+priv fn record_reply(ev: ui.InputEvent, slot: island.core.ShortcutSlot, recording: bool) -> ui.Reply<island.Msg> {
+    match ev.kind {
+        // A press also takes the keyboard, so the keys come here.
+        .Down { button: .Left, .. } => .Send(.RecordShortcut(slot))
+        .Blur if recording => .Send(.StopRecording(slot))
+        .Key { key, .. } if recording => island.view.pressed_reply(key, ev.mods, slot)
+        _ => .Pass
+    }
+}
+
+/// Esc cancels, Delete turns the shortcut off, and keys that make a usable one set it.
+priv fn pressed_reply(key: ui.KeyIn, mods: ui.Mods, slot: island.core.ShortcutSlot) -> ui.Reply<island.Msg> {
+    let bare = !mods.cmd && !mods.shift && !mods.opt && !mods.ctrl
+    let name: str = match key {
+        .Char { ch } => {
+            let one = ""
+            one.push_char(std.text.Char(ch))
+            one
+        }
+        .Space => "space"
+        .Enter => "enter"
+        .Left => "left"
+        .Right => "right"
+        .Up => "up"
+        .Down => "down"
+        .Home => "home"
+        .End => "end"
+        .PageUp => "pageup"
+        .PageDown => "pagedown"
+        .F { n } => "f${n}"
+        .Escape => return .Send(.StopRecording(slot))
+        .Backspace if bare => return .Send(.SetShortcut { slot, shortcut: island.core.Shortcut {} })
+        .Delete if bare => return .Send(.SetShortcut { slot, shortcut: island.core.Shortcut {} })
+        // Tab goes on moving between controls.
+        _ => return .Pass
+    }
+    let shortcut = island.core.Shortcut { key: move name, cmd: mods.cmd, shift: mods.shift, option: mods.opt, control: mods.ctrl }
+    if shortcut.usable() { .Send(.SetShortcut { slot, shortcut }) } else { .Take }
+}
+
 priv fn general_page(s: island.State, mut v: ui.View<island.Msg>) {
     title(mut v, "General")
     if s.mac {
@@ -310,44 +370,8 @@ priv fn agent_page(s: island.State, assets: island.Assets, mut v: ui.View<island
     group(mut v, "provider") { mut v => agents(s, assets, mut v) }
     if s.mac {
         group(mut v, "shortcuts") { mut v =>
-            line(mut v, "toggle", "Open / close Agent") { mut v =>
-                let choice: u64 = match s.settings.agent_shortcut {
-                    .Off => 0
-                    .OptionJ => 1
-                    .ControlJ => 2
-                    .ShiftCommandJ => 3
-                }
-                ui.kit.segments(mut v, "pick", ["Off", "⌥J", "⌃J", "⇧⌘J"], choice, 250.0, .Dark) { i =>
-                    if i == 3 {
-                        .SetAgentShortcut(.ShiftCommandJ)
-                    } else if i == 2 {
-                        .SetAgentShortcut(.ControlJ)
-                    } else if i == 1 {
-                        .SetAgentShortcut(.OptionJ)
-                    } else {
-                        .SetAgentShortcut(.Off)
-                    }
-                }
-            }
-            line(mut v, "send", "Send to Agent") { mut v =>
-                let choice: u64 = match s.settings.agent_send_shortcut {
-                    .Off => 0
-                    .OptionShiftJ => 1
-                    .ControlShiftJ => 2
-                    .ShiftCommandL => 3
-                }
-                ui.kit.segments(mut v, "pick", ["Off", "⌥⇧J", "⌃⇧J", "⇧⌘L"], choice, 260.0, .Dark) { i =>
-                    if i == 3 {
-                        .SetAgentSendShortcut(.ShiftCommandL)
-                    } else if i == 2 {
-                        .SetAgentSendShortcut(.ControlShiftJ)
-                    } else if i == 1 {
-                        .SetAgentSendShortcut(.OptionShiftJ)
-                    } else {
-                        .SetAgentSendShortcut(.Off)
-                    }
-                }
-            }
+            line(mut v, "toggle", "Open / close Agent") { mut v => recorder(s, mut v, .Agent) }
+            line(mut v, "send", "Send to Agent") { mut v => recorder(s, mut v, .Send) }
             line(mut v, "source", "Send source") { mut v =>
                 let choice: u64 = match s.settings.agent_send_source {
                     .ClipboardSend => 0
@@ -365,6 +389,7 @@ priv fn agent_page(s: island.State, assets: island.Assets, mut v: ui.View<island
                 }
             }
         }
+        note(mut v, "keys", "Click a shortcut, then press the new keys. Delete turns it off; Esc cancels.")
     }
     group(mut v, "safety") { mut v =>
         // Four choices need a row of their own to fit the narrowest window.
@@ -412,27 +437,10 @@ priv fn search_page(s: island.State, assets: island.Assets, mut v: ui.View<islan
     group(mut v, "what") { mut v =>
         option(mut v, "on", "Show search on the island", s.settings.search, .Search)
         if s.mac {
-            line(mut v, "shortcut", "Global shortcut") { mut v =>
-                let choice: u64 = match s.settings.search_shortcut {
-                    .Off => 0
-                    .OptionSpace => 1
-                    .ControlSpace => 2
-                    .ShiftCommandK => 3
-                }
-                ui.kit.segments(mut v, "pick", ["Off", "⌥Space", "⌃Space", "⇧⌘K"], choice, 280.0, .Dark) { i =>
-                    if i == 3 {
-                        .SetSearchShortcut(.ShiftCommandK)
-                    } else if i == 2 {
-                        .SetSearchShortcut(.ControlSpace)
-                    } else if i == 1 {
-                        .SetSearchShortcut(.OptionSpace)
-                    } else {
-                        .SetSearchShortcut(.Off)
-                    }
-                }
-            }
+            line(mut v, "shortcut", "Global shortcut") { mut v => recorder(s, mut v, .Search) }
         }
     }
+    if s.mac { note(mut v, "keys", "Click a shortcut, then press the new keys. Delete turns it off; Esc cancels.") }
     group(mut v, "sources") { mut v =>
         option(mut v, "apps", "Search applications", s.settings.search_apps_on, .SearchApps)
         option(mut v, "files", "Search files on this device", s.settings.search_files_on, .SearchFiles)
@@ -505,6 +513,21 @@ priv fn shelf_page(s: island.State, mut v: ui.View<island.Msg>) {
     }
     note(mut v, "hint", "Drag files onto the island to keep them there, and drag them out again.")
     note(mut v, "links", "The shelf points at your files where they are; it does not copy them.")
+}
+
+priv fn clipboard_page(s: island.State, mut v: ui.View<island.Msg>) {
+    title(mut v, "Clipboard")
+    group(mut v, "what") { mut v =>
+        option(mut v, "on", "Keep a clipboard history", s.settings.clipboard, .Clipboard)
+        line(mut v, "shortcut", "Global shortcut") { mut v => recorder(s, mut v, .Clipboard) }
+    }
+    if s.mac { note(mut v, "keys", "Click a shortcut, then press the new keys. Delete turns it off; Esc cancels.") }
+    group(mut v, "history") { mut v =>
+        let words: str = "${s.clips.pinned.len()} pinned, ${s.clips.recent.len()} recent"
+        line(mut v, "count", words) { mut v => button(mut v, "clear", "Clear recent", .Secondary, .ClipClear) }
+    }
+    note(mut v, "hint", "Text and pictures you copy appear on the island. Pin one to keep it after a restart.")
+    note(mut v, "private", "Only what you pin is kept after quitting. Passwords marked private by their app are skipped.")
 }
 
 priv fn airdrop_page(s: island.State, mut v: ui.View<island.Msg>) {

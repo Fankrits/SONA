@@ -1,0 +1,108 @@
+/// Global keyboard shortcuts (macOS), as chosen by pressing them.
+namespace island.core
+
+/// A key and what is held with it. `key` is the character, or a name such as `space` or `f5`;
+/// an empty one is off.
+@derive(Eq, Show)
+pub struct Shortcut {
+    pub key: str = ""
+    pub cmd: bool = false
+    pub shift: bool = false
+    pub option: bool = false
+    pub control: bool = false
+}
+
+/// The things a global shortcut can do.
+@derive(Copy, Eq, Show)
+pub enum ShortcutSlot { Search, Agent, Send, Clipboard }
+
+pub const SHORTCUT_SLOTS: [island.core.ShortcutSlot; 4] = [.Search, .Agent, .Send, .Clipboard]
+
+/// Keys that are not a character, with how each is shown.
+priv const NAMED_KEYS: [(str, str); 10] = [
+    ("space", "Space"), ("enter", "↩"), ("left", "←"), ("right", "→"), ("up", "↑"),
+    ("down", "↓"), ("home", "↖"), ("end", "↘"), ("pageup", "⇞"), ("pagedown", "⇟")
+]
+
+priv fn is_function_key(key: str) -> bool {
+    for n in 1..21 {
+        if key == "f${n}" { return true }
+    }
+    false
+}
+
+pub fn Shortcut.is_off(s: island.core.Shortcut) -> bool { s.key.is_empty() }
+
+/// Whether it can be taken from every app: with Control or Option, or two of Command and Shift.
+/// Command alone would take Copy, Paste and Quit away. A function key needs nothing held.
+pub fn Shortcut.usable(s: island.core.Shortcut) -> bool {
+    let function = island.core.is_function_key(s.key)
+    let named = false
+    for i in 0..NAMED_KEYS.len() {
+        if NAMED_KEYS[i].0 == s.key { named = true }
+    }
+    let known = function || named || island.core.char_count(s.key) == 1
+    s.is_off() || (known && (function || s.control || s.option || (s.cmd && s.shift)))
+}
+
+/// The text kept in the settings file, such as `control-option-v`.
+pub fn Shortcut.stored(s: island.core.Shortcut) -> str {
+    if s.is_off() { return "off" }
+    let out = ""
+    if s.control { out.push("control-") }
+    if s.option { out.push("option-") }
+    if s.shift { out.push("shift-") }
+    if s.cmd { out.push("cmd-") }
+    out.push(s.key)
+    out
+}
+
+/// `.None` for text that names no usable shortcut.
+pub fn parse_shortcut(text: str) -> Option<island.core.Shortcut> {
+    if text == "off" { return .Some(island.core.Shortcut {}) }
+    let out = island.core.Shortcut {}
+    let rest: str = text.clone()
+    loop {
+        let skip: u64 = if rest.starts_with("control-") {
+            out.control = true
+            8
+        } else if rest.starts_with("option-") {
+            out.option = true
+            7
+        } else if rest.starts_with("shift-") {
+            out.shift = true
+            6
+        } else if rest.starts_with("cmd-") {
+            out.cmd = true
+            4
+        } else {
+            0
+        }
+        if skip == 0 { break }
+        rest = rest[skip..rest.len()].clone()
+    }
+    out.key = move rest
+    if out.is_off() || !out.usable() { return .None }
+    .Some(out)
+}
+
+/// The shortcut as macOS menus write it, such as `⌃⌥V`.
+pub fn Shortcut.label(s: island.core.Shortcut) -> str {
+    if s.is_off() { return "Off" }
+    let out = ""
+    if s.control { out.push("⌃") }
+    if s.option { out.push("⌥") }
+    if s.shift { out.push("⇧") }
+    if s.cmd { out.push("⌘") }
+    for i in 0..NAMED_KEYS.len() {
+        if NAMED_KEYS[i].0 == s.key {
+            out.push(NAMED_KEYS[i].1)
+            return out
+        }
+    }
+    // Keys are written in capitals. Only ASCII letters need raising.
+    for c in s.key.chars() {
+        out.push_char(std.text.Char(if c >= 'a' && c <= 'z' { c - 32 } else { c }))
+    }
+    out
+}

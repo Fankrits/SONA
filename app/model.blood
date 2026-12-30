@@ -2,11 +2,11 @@
 namespace island
 
 @derive(Copy, Eq, Show)
-pub enum Tab { Music, Shelf, Timer, Search, Agent }
+pub enum Tab { Music, Shelf, Timer, Search, Agent, Clipboard }
 
 /// The pages of the settings window, in sidebar order.
 @derive(Copy, Eq, Show)
-pub enum Page { General, Island, Appearance, Media, Timer, Search, Agent, Shelf, Airdrop, About }
+pub enum Page { General, Island, Appearance, Media, Timer, Search, Agent, Clipboard, Shelf, Airdrop, About }
 
 /// An on or off switch, as a message names it.
 @derive(Copy, Eq, Show)
@@ -33,6 +33,7 @@ pub enum Flag {
     TimerSound
     Shelf
     KeepShelf
+    Clipboard
     RemoveDragged
     Airdrop
     KeepAirdropped
@@ -85,8 +86,11 @@ pub enum Msg {
     SetCoverShape(island.core.CoverShape)
     SetAnimation(island.core.Animation)
     SetSearchEngine(island.core.SearchEngine)
-    SetSearchShortcut(island.core.SearchShortcut)
     StepSearchMax(bool)
+    /// Takes the next keys pressed in Settings as this shortcut.
+    RecordShortcut(island.core.ShortcutSlot)
+    StopRecording(island.core.ShortcutSlot)
+    SetShortcut { slot: island.core.ShortcutSlot, shortcut: island.core.Shortcut }
     /// Typing in Settings' custom agent command.
     CommandEdit { change: ui.FieldChange }
     /// Starts the custom agent now, to show whether the command works.
@@ -98,8 +102,6 @@ pub enum Msg {
     SetAgentModel(str)
     SetAgentThinkingModel(str)
     AgentToggleModelPicker
-    SetAgentShortcut(island.core.AgentShortcut)
-    SetAgentSendShortcut(island.core.AgentSendShortcut)
     SetAgentSendSource(island.core.AgentSendSource)
     SetAgentApproval(island.core.AgentApproval)
     AgentEdit { change: ui.FieldChange }
@@ -161,6 +163,13 @@ pub enum Msg {
     ShelfDrag(u64)
     ShelfClear
     ShelfAirdrop
+    /// Something was copied, here or in another app.
+    ClipSeen(island.core.Clip)
+    ClipCopy(island.core.Clip)
+    ClipPin(island.core.Clip)
+    ClipRemove(island.core.Clip)
+    /// Empties the history but for what is pinned.
+    ClipClear
     /// Choose files in a panel, for the shelf or to send.
     Pick(island.core.DropZone)
     CheckUpdates
@@ -210,6 +219,8 @@ pub enum Action {
     SetAutoUpdates(bool)
     OpenLink(island.Link)
     CopyText(str)
+    /// The picture in this file.
+    CopyImage(str)
     /// Reads clipboard (0) or selected text with clipboard fallback (1) and sends/drafts to Agent.
     ReadSendText(u32)
     Quit
@@ -280,6 +291,9 @@ pub struct State {
     /// The shelf, AirDrop, the menu bar item and updates exist: on macOS.
     pub mac: bool = false
     pub shelf: island.core.Shelf = island.core.Shelf {}
+    pub clips: island.core.Clips = island.core.Clips {}
+    /// The entry last copied from the clipboard tab, to say so beside it.
+    pub clip_copied: Option<island.core.Clip> = .None
     /// The pointer is on the island.
     pub hovering: bool = false
     /// The taller or larger tab the island shrank from, while the pointer may still be where
@@ -293,6 +307,8 @@ pub struct State {
     /// The shelf file being dragged somewhere else.
     pub dragging_out: Option<str> = .None
     pub settings_open: bool = false
+    /// The shortcut Settings is waiting to be pressed.
+    pub recording: Option<island.core.ShortcutSlot> = .None
     pub page: island.Page = island.Page.General
     /// The settings window should come to the front.
     pub focus_settings: bool = false
@@ -396,6 +412,18 @@ pub fn agent_input_id() -> ui.Id {
     ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("page").child("agent-tab").child("composer").child("input-wrap").child("prompt")
 }
 
+/// The shortcut the system should hold for `slot`: off while its feature is, and while
+/// Settings is recording, which must see the keys itself.
+pub fn State.hotkey(s: island.State, slot: island.core.ShortcutSlot) -> island.core.Shortcut {
+    let on = match slot {
+        .Search => s.settings.search
+        .Agent => s.settings.agent
+        .Send => s.settings.agent
+        .Clipboard => s.mac && s.settings.clipboard
+    }
+    if on && s.recording is .None { s.settings.shortcut(slot) } else { island.core.Shortcut {} }
+}
+
 /// True while the search tab is the active tab in the expanded island.
 pub fn State.is_searching(s: island.State) -> bool {
     s.presence.open && s.shown_tab() == .Some(.Search) && s.drag is .None
@@ -406,10 +434,20 @@ pub fn State.is_agent_open(s: island.State) -> bool {
     s.presence.open && s.shown_tab() == .Some(.Agent) && s.drag is .None
 }
 
+/// True while the clipboard tab is the active tab in the expanded island.
+pub fn State.is_clipboard_open(s: island.State) -> bool {
+    s.presence.open && s.shown_tab() == .Some(.Clipboard) && s.drag is .None
+}
+
+/// True while the open island is at its tall size.
+pub fn State.is_tall(s: island.State) -> bool {
+    s.is_searching() || s.is_clipboard_open()
+}
+
 /// Where the pointer has to leave for the open island to close. A tab change can shrink the
 /// island from under a still pointer, so what it shrank from counts until the pointer is back.
 pub fn State.reach(s: island.State) -> island.core.Silhouette {
-    island.core.opened_panel(s.settings.shape, s.is_searching() || s.held_tall, s.is_agent_open() || s.held_agent)
+    island.core.opened_panel(s.settings.shape, s.is_tall() || s.held_tall, s.is_agent_open() || s.held_agent)
 }
 
 /// True when the overlay panel should accept keyboard input (Search or Agent tab).
@@ -425,26 +463,6 @@ pub fn State.search_room(s: island.State) -> bool {
 /// True while the window needs extra width/height for the Agent panel or its closing spring.
 pub fn State.agent_room(s: island.State) -> bool {
     s.is_agent_open() || s.now.mono_ns < s.agent_settles_ns
-}
-
-/// Numeric code passed to `Desktop.set_agent_hotkey`.
-pub fn agent_hotkey_code(shortcut: island.core.AgentShortcut) -> u32 {
-    match shortcut {
-        .Off => 0
-        .OptionJ => 1
-        .ControlJ => 2
-        .ShiftCommandJ => 3
-    }
-}
-
-/// Numeric code passed to `Desktop.set_send_hotkey`.
-pub fn send_hotkey_code(shortcut: island.core.AgentSendShortcut) -> u32 {
-    match shortcut {
-        .Off => 0
-        .OptionShiftJ => 1
-        .ControlShiftJ => 2
-        .ShiftCommandL => 3
-    }
 }
 
 /// Recomputes `search_results` from the current query, apps, and files.
@@ -464,16 +482,6 @@ pub fn State.refresh_search(mut s: island.State) {
         s.search_selected = 0
     } else if s.search_selected >= s.search_results.len() {
         s.search_selected = s.search_results.len() - 1
-    }
-}
-
-/// Numeric code passed to `Desktop.set_search_hotkey`.
-pub fn search_hotkey_code(shortcut: island.core.SearchShortcut) -> u32 {
-    match shortcut {
-        .Off => 0
-        .OptionSpace => 1
-        .ControlSpace => 2
-        .ShiftCommandK => 3
     }
 }
 
@@ -554,18 +562,22 @@ pub fn State.shown_tab(s: island.State) -> Option<island.Tab> {
     let timer = s.settings.timer
     let search = s.settings.search
     let agent = s.settings.agent
+    let clipboard = s.mac && s.settings.clipboard
     match s.tab {
         .Music if music => .Some(.Music)
         .Shelf if shelf => .Some(.Shelf)
         .Timer if timer => .Some(.Timer)
         .Search if search => .Some(.Search)
         .Agent if agent => .Some(.Agent)
+        .Clipboard if clipboard => .Some(.Clipboard)
         _ => if music {
             .Some(.Music)
         } else if shelf {
             .Some(.Shelf)
         } else if timer {
             .Some(.Timer)
+        } else if clipboard {
+            .Some(.Clipboard)
         } else if search {
             .Some(.Search)
         } else if agent {
@@ -613,8 +625,9 @@ priv fn header_place(tab: island.Tab) -> u32 {
         .Music => 0
         .Shelf => 1
         .Timer => 2
-        .Agent => 3
-        .Search => 4
+        .Clipboard => 3
+        .Agent => 4
+        .Search => 5
     }
 }
 
@@ -624,6 +637,7 @@ pub fn State.tabs(s: island.State) -> Vec<island.Tab> {
     if s.settings.music { tabs.push(.Music) }
     if s.zones().shelf { tabs.push(.Shelf) }
     if s.settings.timer { tabs.push(.Timer) }
+    if s.mac && s.settings.clipboard { tabs.push(.Clipboard) }
     if s.settings.agent { tabs.push(.Agent) }
     if s.settings.search { tabs.push(.Search) }
     tabs
@@ -712,7 +726,7 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             let was_agent = s.tab == .Agent
             if s.shown_tab() is .Some(from) && from != tab {
                 s.tab_step += if header_place(tab) > header_place(from) { 1.0 } else { -1.0 }
-                s.held_tall = s.held_tall || s.is_searching()
+                s.held_tall = s.held_tall || s.is_tall()
                 s.held_agent = s.held_agent || s.is_agent_open()
             }
             s.tab = tab
@@ -776,7 +790,6 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             s.settings.search_engine = engine
             s.refresh_search()
         }
-        .SetSearchShortcut(shortcut) => s.settings.search_shortcut = shortcut
         .AgentSwitchProvider(preset) => {
             if s.settings.agent_preset != preset {
                 island.reset_provider(mut s)
@@ -830,8 +843,6 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
                 }
             }
         }
-        .SetAgentShortcut(shortcut) => s.settings.agent_shortcut = shortcut
-        .SetAgentSendShortcut(shortcut) => s.settings.agent_send_shortcut = shortcut
         .SetAgentSendSource(source) => s.settings.agent_send_source = source
         .SetAgentApproval(approval) => {
             s.settings.agent_approval = approval
@@ -1047,7 +1058,18 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .ResetAppearance => island.reset_appearance(mut s)
         .Toggle(flag) => island.toggle(mut s, flag)
         .ShowSettings(page) => island.show_settings(mut s, page)
-        .CloseSettings => s.settings_open = false
+        .CloseSettings => {
+            s.settings_open = false
+            s.recording = .None
+        }
+        .RecordShortcut(slot) => s.recording = .Some(slot)
+        .StopRecording(slot) => {
+            if s.recording == .Some(slot) { s.recording = .None }
+        }
+        .SetShortcut { slot, shortcut } => {
+            s.recording = .None
+            if shortcut.usable() { s.settings.set_shortcut(slot, shortcut) }
+        }
         .ResetSettings => {
             s.settings = island.core.Settings {}
             s.command_field.set("")
@@ -1063,6 +1085,17 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             }
         }
         .ShelfClear => s.shelf.clear()
+        .ClipSeen(clip) => {
+            if s.clip_copied != .Some(clip.clone()) { s.clip_copied = .None }
+            s.clips.add(clip)
+        }
+        .ClipCopy(clip) => {
+            s.clip_copied = .Some(clip.clone())
+            s.actions.push(if clip.image { .CopyImage(clip.body.clone()) } else { .CopyText(clip.body.clone()) })
+        }
+        .ClipPin(clip) => s.clips.toggle_pin(clip)
+        .ClipRemove(clip) => s.clips.remove(clip)
+        .ClipClear => s.clips.recent = []
         .ShelfAirdrop => {
             if !s.shelf.files.is_empty() { s.actions.push(.Airdrop(s.shelf.files.clone())) }
         }
@@ -1170,6 +1203,7 @@ fn open_island(mut s: island.State) {
 
 fn close_island(mut s: island.State) {
     s.opens_ns = .None
+    s.clip_copied = .None
     s.held_tall = false
     s.held_agent = false
     let settle = s.now.mono_ns + island.close_ns(island.motion_token(s.settings.animation))
@@ -1832,6 +1866,7 @@ priv fn reset_appearance(mut s: island.State) {
 
 fn show_settings(mut s: island.State, page: island.Page) {
     s.agent_clear_armed = false
+    s.recording = .None
     s.page = page
     s.settings_open = true
     s.focus_settings = true
@@ -1884,6 +1919,10 @@ priv fn toggle(mut s: island.State, flag: island.Flag) {
         .TimerSound => s.settings.timer_sound = !s.settings.timer_sound
         .Shelf => s.settings.shelf = !s.settings.shelf
         .KeepShelf => s.settings.keep_shelf = !s.settings.keep_shelf
+        .Clipboard => {
+            s.settings.clipboard = !s.settings.clipboard
+            if !s.settings.clipboard { s.clips.recent = [] }
+        }
         .RemoveDragged => s.settings.remove_dragged = !s.settings.remove_dragged
         .Airdrop => s.settings.airdrop = !s.settings.airdrop
         .KeepAirdropped => s.settings.keep_airdropped = !s.settings.keep_airdropped

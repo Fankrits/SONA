@@ -1,0 +1,98 @@
+/// The clipboard history: pinned entries, which stay and are saved, and recent ones, newest
+/// first, which only live while the app runs.
+namespace island.core
+
+/// How many entries each list holds.
+pub const CLIP_CAP: u64 = 50
+
+/// One copy: its text, or the file a copied picture was written to.
+@derive(Eq, Show, std.Json)
+pub struct Clip {
+    pub body: str = ""
+    pub image: bool = false
+}
+
+pub fn text_clip(text: str) -> island.core.Clip { island.core.Clip { body: text.clone() } }
+
+pub fn image_clip(path: str) -> island.core.Clip { island.core.Clip { body: path.clone(), image: true } }
+
+@derive(Eq, Show)
+pub struct Clips {
+    pub pinned: Vec<island.core.Clip> = []
+    pub recent: Vec<island.core.Clip> = []
+}
+
+/// `clip` first, then what `items` held besides it, up to the cap.
+priv fn in_front(clip: island.core.Clip, items: [island.core.Clip]) -> Vec<island.core.Clip> {
+    let out: Vec<island.core.Clip> = [clip.clone()]
+    for i in 0..items.len() {
+        if out.len() < CLIP_CAP && items[i] != clip { out.push(items[i].clone()) }
+    }
+    out
+}
+
+priv fn without(clip: island.core.Clip, items: [island.core.Clip]) -> Vec<island.core.Clip> {
+    let out: Vec<island.core.Clip> = []
+    for i in 0..items.len() {
+        if items[i] != clip { out.push(items[i].clone()) }
+    }
+    out
+}
+
+/// Records a copy. One already there moves to the front; a pinned one stays put.
+pub fn Clips.add(mut c: island.core.Clips, clip: island.core.Clip) {
+    if (!clip.image && clip.body.trim().is_empty()) || c.pinned.contains(clip.clone()) { return }
+    c.recent = island.core.in_front(clip, c.recent)
+}
+
+/// Pins a recent entry, or lets a pinned one go back to the front of the recent ones. A full
+/// pinned list takes no more.
+pub fn Clips.toggle_pin(mut c: island.core.Clips, clip: island.core.Clip) {
+    if c.pinned.contains(clip.clone()) {
+        c.pinned = island.core.without(clip, c.pinned)
+        c.recent = island.core.in_front(clip, c.recent)
+    } else if c.recent.contains(clip.clone()) && c.pinned.len() < CLIP_CAP {
+        c.recent = island.core.without(clip, c.recent)
+        c.pinned = island.core.in_front(clip, c.pinned)
+    }
+}
+
+pub fn Clips.remove(mut c: island.core.Clips, clip: island.core.Clip) {
+    c.pinned = island.core.without(clip, c.pinned)
+    c.recent = island.core.without(clip, c.recent)
+}
+
+/// The files of the pictures in either list.
+pub fn Clips.images(c: island.core.Clips) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..c.pinned.len() {
+        if c.pinned[i].image { out.push(c.pinned[i].body.clone()) }
+    }
+    for i in 0..c.recent.len() {
+        if c.recent[i].image { out.push(c.recent[i].body.clone()) }
+    }
+    out
+}
+
+/// A copied text on one short line, as the list shows it.
+pub fn clip_preview(text: str) -> str {
+    let t = text.trim()
+    let head = t[0..t.floor_char_boundary(std.num.min(t.len(), 400))].clone()
+    island.core.ellipsize(head.replace("\r", "").replace("\n", " ").replace("\t", " "), 48)
+}
+
+@derive(std.Json)
+priv struct ClipsFile {
+    pinned: Vec<island.core.Clip> = []
+}
+
+/// Only the pinned entries are kept.
+pub fn encode_clips(c: island.core.Clips) -> str {
+    std.json.encode(ClipsFile { pinned: c.pinned.clone() })
+}
+
+/// `.None` when the text is not such a file, which is not the same as an empty one.
+pub fn decode_clips(text: str) -> Option<island.core.Clips> {
+    let .Some(file) = (try std.json.decode<ClipsFile>(text)).ok() else { return .None }
+    .Some(island.core.Clips { pinned: file.pinned.clone() })
+}

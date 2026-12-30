@@ -40,10 +40,13 @@ pub enum Icon {
     Warning
     Folder
     Paperclip
+    Clipboard
+    Pin
+    Pinned
 }
 
-pub const ALL_ICONS: [island.Icon; 36] = [
-    .Music, .Timer, .Gear, .Play, .Pause, .SkipBack, .SkipForward, .Reset, .Power, .Bell, .Note, .Tray, .Broadcast, .Close, .Plus, .Minus, .Trash, .File, .Info, .Window, .Palette, .Search, .Globe, .Agent, .Send, .Stop, .Copy, .History, .Terminal, .Check, .CaretRight, .CaretDown, .ListChecks, .Warning, .Folder, .Paperclip
+pub const ALL_ICONS: [island.Icon; 39] = [
+    .Music, .Timer, .Gear, .Play, .Pause, .SkipBack, .SkipForward, .Reset, .Power, .Bell, .Note, .Tray, .Broadcast, .Close, .Plus, .Minus, .Trash, .File, .Info, .Window, .Palette, .Search, .Globe, .Agent, .Send, .Stop, .Copy, .History, .Terminal, .Check, .CaretRight, .CaretDown, .ListChecks, .Warning, .Folder, .Paperclip, .Clipboard, .Pin, .Pinned
 ]
 
 /// The SVG document for `icon`.
@@ -156,5 +159,8 @@ priv fn icon_path(icon: island.Icon) -> str {
         .Folder => r"M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.89A15.13,15.13,0,0,0,39.38,216h177.51A15.4,15.4,0,0,0,232,200.62V88A16,16,0,0,0,216,72Z"
         // paperclip-bold
         .Paperclip => r"M212.48,136.49l-82.06,82a60,60,0,0,1-84.85-84.88l98.16-97.89a40,40,0,0,1,56.56,56.59l-.17.16-95.8,92.22a12,12,0,1,1-16.64-17.3l95.71-92.12a16,16,0,0,0-22.7-22.56L62.53,150.57a36,36,0,0,0,50.93,50.91l82.06-82a12,12,0,0,1,17,17Z"
+        .Clipboard => r"M200,32H163.74a47.92,47.92,0,0,0-71.48,0H56A16,16,0,0,0,40,48V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V48A16,16,0,0,0,200,32Zm-72,0a32,32,0,0,1,32,32H96A32,32,0,0,1,128,32Zm32,128H96a8,8,0,0,1,0-16h64a8,8,0,0,1,0,16Zm0-32H96a8,8,0,0,1,0-16h64a8,8,0,0,1,0,16Z"
+        .Pin => r"M238.15,78.54,177.46,17.86a20,20,0,0,0-28.3,0L97.2,70c-12.43-3.33-36.68-5.72-61.74,14.5a20,20,0,0,0-1.6,29.73l45.46,45.47-39.8,39.8a12,12,0,0,0,17,17l39.8-39.81,45.47,45.46A20,20,0,0,0,155.91,228c.46,0,.93,0,1.4-.05A20,20,0,0,0,171.87,220c4.69-6.23,11-16.13,14.44-28s3.45-22.88.16-33.4l51.7-51.87A20,20,0,0,0,238.15,78.54Zm-74.26,68.79a12,12,0,0,0-2.23,13.84c3.43,6.86,6.9,21-6.28,40.65L54.08,100.53c21.09-14.59,39.53-6.64,41-6a11.67,11.67,0,0,0,13.81-2.29l54.43-54.61,55,55Z"
+        .Pinned => r"M235.33,104l-53.47,53.65c4.56,12.67,6.45,33.89-13.19,60A15.93,15.93,0,0,1,157,224c-.38,0-.75,0-1.13,0a16,16,0,0,1-11.32-4.69L96.29,171,53.66,213.66a8,8,0,0,1-11.32-11.32L85,159.71l-48.3-48.3A16,16,0,0,1,38,87.63c25.42-20.51,49.75-16.48,60.4-13.14L152,20.7a16,16,0,0,1,22.63,0l60.69,60.68A16,16,0,0,1,235.33,104Z"
     }
 }
