@@ -652,9 +652,9 @@ test "agent AI elements track reasoning duration, tool merges, plans, usage, and
     update(mut s, .AgentTogglePanel("tool-2"), now)
     assert s.agent_open_panels.is_empty()
 
-    // Switching provider mid-thread marks memory for injection on the next prompt.
+    // Switching provider mid-thread keeps the chat, to be told to the next agent.
     update(mut s, .AgentSwitchProvider(.Claude), now)
-    assert s.agent_needs_memory && s.agent_name.is_empty()
+    assert s.agent_name.is_empty()
     let mem = build_memory_prompt(s.agent_current, "Follow up?")
     assert mem.contains("Build feature") && mem.contains("Follow up?")
 
@@ -1464,6 +1464,26 @@ test "a picker result for Agent while on Search stays on Search" {
     on_native(mut s, .Picked(.Agent, ["/tmp/pic.png"]), Now { mono_ns: 1 })
     assert s.agent_attachments == ["/tmp/pic.png"]
     assert s.presence.open && s.tab == .Search && s.focus_search
+}
+
+test "a session that has not had this chat is told it once, before the first message" {
+    provide { std.sys.SystemProcess } {
+        let chat = island.core.Conversation { id: "c-1" }
+        chat.messages.push(island.core.ChatMessage { role: .User, text: "What can be cleaned?" })
+        chat.messages.push(island.core.ChatMessage { role: .Assistant, text: "${"x".repeat(2000)} 1. Caches" })
+        chat.messages.push(island.core.ChatMessage { role: .User, text: "proceed 1" })
+        let b = island.AcpBridge.new()
+        b.session_id = "a"
+        // A `/` command must lead, so it goes bare and the chat still follows.
+        assert b.with_recap(chat, "/help", true) == "/help"
+        // The end of a long reply is kept: that is where its choices are.
+        assert b.with_recap(chat, "proceed 1", false).contains("1. Caches")
+        assert b.with_recap(chat, "proceed 1", false) == "proceed 1"
+        // Another session, however it came about, has not heard it.
+        b.session_id = "b"
+        assert b.with_recap(chat, "proceed 1", false).contains("1. Caches")
+        b.close()
+    }
 }
 
 test "restore checkpoint restores attached files and build_memory_prompt names them" {

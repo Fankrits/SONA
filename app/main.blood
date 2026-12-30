@@ -453,16 +453,6 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                     }
                 }
                 .Prompt { text, files } => {
-                    let was_running = acp.matches(acp_preset, acp_command, acp_args, cwd, approval) && !acp.session_id.is_empty()
-                    let fresh = !was_running || state.agent_needs_memory
-                    // A `/` command must lead the message, so the recap waits for the next one.
-                    let command = island.core.is_command(text, state.agent_commands)
-                    state.agent_needs_memory = fresh && command
-                    let wire_text = if fresh && !command {
-                        island.build_memory_prompt(state.agent_current, text)
-                    } else {
-                        text
-                    }
                     let started = acp.ensure_started(acp_preset, acp_command, acp_args, cwd, approval)
                     match started {
                         .Err(err) => {
@@ -475,9 +465,10 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                         }
                         .Ok(()) => {
                             if !acp.ready || acp.session_id.is_empty() {
-                                pending_prompt = .Some((wire_text, files))
+                                pending_prompt = .Some((text, files))
                             } else {
-                                acp.send_prompt(wire_text, files)
+                                let command = island.core.is_command(text, state.agent_commands)
+                                acp.send_prompt(acp.with_recap(state.agent_current, text, command), files)
                             }
                         }
                     }
@@ -506,14 +497,19 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         // events asked for above, such as the permission mode.
         if acp.ready && !acp.session_id.is_empty() {
             if std.mem.replace(mut pending_prompt, .None) is .Some((text, files)) {
-                acp.send_prompt(text, files)
+                let command = island.core.is_command(text, state.agent_commands)
+                acp.send_prompt(acp.with_recap(state.agent_current, text, command), files)
             }
         }
         for ev in acp.poll() {
             let need_session = ev is .Initialized { .. } && state.settings.agent_preset != .Claude && state.settings.agent_preset != .Codex
             let failed = ev is .RpcError { .. } || ev is .AuthRequired { .. }
             island.apply_acp_event(mut state, ev.clone())
-            if failed { pending_prompt = .None }
+            // A turn that failed may not have been kept, so the chat is told again: twice does no harm.
+            if failed {
+                pending_prompt = .None
+                acp.heard = ""
+            }
             // A handshake that failed leaves a program that will never take a prompt.
             if ev is .RpcError { .. } && acp.session_id.is_empty() { acp.stop() }
             // The chosen model goes first, or the first prompt is answered by the default one.

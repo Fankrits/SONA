@@ -388,7 +388,6 @@ pub struct State {
     pub agent_installed: Vec<str> = []
     pub agent_connecting: bool = false
     pub agent_connected: bool = false
-    pub agent_needs_memory: bool = false
     pub agent_name: str = ""
     pub agent_status: str = ""
     pub agent_error: str = ""
@@ -1062,7 +1061,6 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
                 s.agent_show_earlier = false
                 island.follow_messages(mut s)
                 s.agent_current = chosen
-                s.agent_needs_memory = !s.agent_current.messages.is_empty()
                 s.agent_history_open = false
                 s.agent_open_thoughts = []
                 s.agent_open_panels = []
@@ -1338,7 +1336,6 @@ pub fn restore_agent_checkpoint(mut s: island.State, index: u64) {
     }
     s.agent_current.messages = kept
     s.agent_current.plan = []
-    s.agent_needs_memory = !s.agent_current.messages.is_empty()
     s.agent_open_thoughts = []
     s.agent_open_panels = []
     s.agent_thought = ""
@@ -1517,7 +1514,6 @@ pub fn start_new_agent_chat(mut s: island.State) {
     s.agent_show_earlier = false
     island.follow_messages(mut s)
     s.agent_current = island.core.Conversation { id: "c-${s.now.mono_ns}" }
-    s.agent_needs_memory = false
     s.agent_thought = ""
     s.agent_thought_start_ns = 0
     s.agent_open_thoughts = []
@@ -1566,7 +1562,6 @@ priv fn reset_provider(mut s: island.State) {
     s.agent_commands = []
     s.agent_model_picker_open = false
     s.agent_ready = false
-    s.agent_needs_memory = !s.agent_current.messages.is_empty()
     s.agent_error = ""
     s.agent_auth_url = ""
     s.agent_ctx_used = 0
@@ -1651,19 +1646,33 @@ pub fn retry_agent(mut s: island.State) {
     s.agent_attachments = chips
 }
 
-/// Builds a compact context prefix from recent turns when continuing a restored chat on a fresh ACP session.
+/// Most of one message, and of the whole chat, that a new session is told.
+priv const RECAP_MESSAGE: u64 = 6000
+priv const RECAP_BYTES: u64 = 24000
+
+/// The chat so far in front of `prompt`, for a session that was not there for it.
+// ponytail: text only, so tool results and thoughts are gone. ACP `session/load` would bring
+// back the agent's own memory, for the agents that offer it.
 pub fn build_memory_prompt(conv: island.core.Conversation, prompt: str) -> str {
     let msgs = conv.messages
     // Only inject context if there are prior turns besides the brand-new trailing user prompt.
     if msgs.len() <= 1 { return prompt.clone() }
-    let start: u64 = if msgs.len() > 9 { msgs.len() - 9 } else { 0 }
+    // Newest first until the room is spent, so a long chat keeps its end.
+    let last = msgs.len() - 1
+    let start = last
+    let used: u64 = 0
+    while start > 0 {
+        used += std.num.min(msgs[start - 1].text.len(), RECAP_MESSAGE)
+        if used > RECAP_BYTES && start < last { break }
+        start -= 1
+    }
     let buf = std.bytes.Bytes.new()
     buf.push_str("Previous conversation context (continue naturally):\n")
-    for i in start..msgs.len() - 1 {
+    for i in start..last {
         let m = msgs[i].clone()
         if m.role == .User {
             buf.push_str("User: ")
-            buf.push_str(island.core.ellipsize(m.text, 400))
+            buf.push_str(island.core.ellipsize(m.text, RECAP_MESSAGE))
             if !m.files.is_empty() {
                 buf.push_str(" [attached: ")
                 buf.push_str(std.text.join(m.files, ", "))
@@ -1672,7 +1681,7 @@ pub fn build_memory_prompt(conv: island.core.Conversation, prompt: str) -> str {
             buf.push_str("\n")
         } else if m.role == .Assistant {
             buf.push_str("Assistant: ")
-            buf.push_str(island.core.ellipsize(m.text, 600))
+            buf.push_str(island.core.ellipsize(m.text, RECAP_MESSAGE))
             buf.push_str("\n")
         }
     }

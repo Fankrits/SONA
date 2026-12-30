@@ -162,6 +162,8 @@ pub linear struct AcpBridge {
     cwd: str
     approval: island.core.AgentApproval
     pub session_id: str
+    /// The session that has been given the chat on screen, so it is not told twice.
+    heard: str
     pub preset_key: str
     pub ready: bool
 }
@@ -186,6 +188,7 @@ pub fn AcpBridge.new() -> island.AcpBridge {
         cwd: ""
         approval: .Ask
         session_id: ""
+        heard: ""
         preset_key: ""
         ready: false
     }
@@ -337,6 +340,15 @@ pub fn AcpBridge.request_new_session(mut b: island.AcpBridge, cwd: str) needs { 
             island.write_line(mut b, island.core.codex_thread_start_line(id, cwd, b.approval))
         }
     }
+}
+
+/// What to send for `prompt`: a session that has not had this chat is told it first, however
+/// that session came about.
+pub fn AcpBridge.with_recap(mut b: island.AcpBridge, chat: island.core.Conversation, prompt: str, command: bool) -> str {
+    // A `/` command must lead the message, so the recap waits for the next one.
+    if command || b.session_id == b.heard { return prompt.clone() }
+    b.heard = b.session_id.clone()
+    island.build_memory_prompt(chat, prompt)
 }
 
 /// Sends a user prompt to the active session.
@@ -604,6 +616,7 @@ pub fn AcpBridge.stop(mut b: island.AcpBridge) needs { std.sys.Process } {
     b.mode_option = ""
     b.asks = []
     b.session_id = ""
+    b.heard = ""
     b.preset_key = ""
     b.ready = false
 }
