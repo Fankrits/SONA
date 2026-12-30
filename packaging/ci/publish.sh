@@ -20,10 +20,10 @@ sed "s/@VERSION@/$version/g" "$root/packaging/release-notes.md" >"$notes"
 # The release may exist already (a rerun, or one started on the GitHub website): complete it.
 if gh release view "$tag" >/dev/null 2>&1; then
     gh release upload "$tag" "$dir"/* --clobber
-    gh release edit "$tag" --notes-file "$notes" --prerelease --draft=false
+    gh release edit "$tag" --notes-file "$notes" --draft=false
 else
     gh release create "$tag" "$dir"/* --title "SONA $version" --notes-file "$notes" \
-        --prerelease --verify-tag
+        --verify-tag
 fi
 
 # Installed apps read the feed at one address, so it has a release of its own.

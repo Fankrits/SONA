@@ -129,7 +129,7 @@ It writes the number into `app/package.blood` and `app/version.blood`, commits, 
 pushes. A tag alone cannot change those files, so do not tag by hand.
 
 The pipeline builds on Ubuntu 22.04, macOS 15 and Windows Server 2025, installs and starts every
-package, and publishes them as a pre-release. It signs the macOS update feed and puts it on the
+package, and publishes them as a GitHub release. It signs the macOS update feed and puts it on the
 release named `updates`, which installed apps read. They read it without signing in, so it works only
 while the repository is public. Other branch pushes only check, lint and test (on `main`, on macOS
 too). To build and test without
