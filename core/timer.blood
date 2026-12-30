@@ -37,6 +37,20 @@ pub fn Countdown.reset(mut c: island.core.Countdown) {
     c.phase = .Idle
 }
 
+/// Adds `by_ns` to a running or paused countdown, or takes it off. It goes no higher than
+/// `most_ns`, and taking off all that is left changes nothing.
+pub fn Countdown.adjust(mut c: island.core.Countdown, add: bool, by_ns: u64, most_ns: u64, now_ns: u64) {
+    let left = c.remaining_ns(now_ns)
+    if !c.is_active() || (add && left + by_ns > most_ns) || (!add && left <= by_ns) { return }
+    let now_left = if add { left + by_ns } else { left - by_ns }
+    c.duration_ns = if add { c.duration_ns + by_ns } else { c.duration_ns - by_ns }
+    match c.phase {
+        .Running { .. } => c.phase = .Running { deadline_ns: now_ns + now_left }
+        .Paused { .. } => c.phase = .Paused { remaining_ns: now_left }
+        .Idle | .Done => {}
+    }
+}
+
 /// Moves an expired running countdown to `Done`.
 pub fn Countdown.tick(mut c: island.core.Countdown, now_ns: u64) {
     if c.phase is .Running { .. } && c.remaining_ns(now_ns) == 0 {

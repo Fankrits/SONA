@@ -261,7 +261,7 @@ test "every setting survives a round trip" {
         accent_controls: false, outline: true, shadow: false
         corners: .Round, cover_shape: .Circle, animation: .Bouncy
         closed_art: false, closed_equalizer: false
-        presets: [2, 10, 45], open_when_done: false, timer_sound: true, shelf: false, keep_shelf: false
+        open_when_done: false, timer_sound: true, shelf: false, keep_shelf: false
         remove_dragged: true, airdrop: false, keep_airdropped: true, menu_bar: false, dock_icon: true
     }
     assert decode_settings(encode_settings(changed)) == changed
@@ -352,19 +352,21 @@ test "look resolves accent and background modes" {
     assert faded_custom.top == black && faded_custom.bottom == shade(Rgb { r: 0, g: 0, b: 235 }, 50)
 }
 
-test "presets out of range fall back to the defaults" {
-    assert decode_settings("{\"presets\":[0,5,25]}").presets == [1, 5, 25]
-    assert decode_settings("{\"presets\":[1,5]}").presets == [1, 5, 25]
-    assert decode_settings("{\"presets\":[1,5,181]}").presets == [1, 5, 25]
-}
-
-test "preset steps are single minutes up to ten and fives after, within bounds" {
-    assert step_preset(5, true) == 6
-    assert step_preset(10, true) == 15
-    assert step_preset(15, false) == 10
-    assert step_preset(10, false) == 9
-    assert step_preset(1, false) == 1
-    assert step_preset(PRESET_MAX, true) == PRESET_MAX
+test "five minutes can be added to or taken from a countdown under way" {
+    let minute = 60 * NS_PER_SEC
+    let c = Countdown {}
+    c.adjust(true, 5 * minute, 180 * minute, 0)
+    assert c.phase is .Idle
+    c.start(600, 0)
+    c.adjust(true, 5 * minute, 180 * minute, minute)
+    assert c.remaining_ns(minute) == 14 * minute && c.duration_ns == 15 * minute
+    c.toggle(minute)
+    c.adjust(false, 5 * minute, 180 * minute, minute)
+    assert c.remaining_ns(minute) == 9 * minute && c.duration_ns == 10 * minute
+    // Taking off all that is left, or going over the most, changes nothing.
+    c.adjust(false, 9 * minute, 180 * minute, minute)
+    c.adjust(true, 5 * minute, 10 * minute, minute)
+    assert c.remaining_ns(minute) == 9 * minute
 }
 
 test "the shelf puts new files first, moves duplicates up and stays capped" {

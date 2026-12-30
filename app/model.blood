@@ -146,8 +146,10 @@ pub enum Msg {
     AgentOpenAuth(str)
     StartAgentFromSearch
     ResetAppearance
-    /// Steps the timer preset in this slot up or down.
-    StepPreset(u64, bool)
+    /// Sets the time the timer will start with, in minutes.
+    TimerChoose(u64)
+    /// Five minutes more or less: on the time set, or on the countdown once started.
+    TimerStep(bool)
     Toggle(island.Flag)
     /// Opens the settings window on a page, or brings it forward.
     ShowSettings(island.Page)
@@ -262,6 +264,8 @@ pub struct State {
     pub tab_step: f32 = 0.0
     pub now: island.Now = island.Now {}
     pub timer: island.core.Countdown = island.core.Countdown {}
+    /// The time set for the next countdown.
+    pub timer_minutes: u64 = 5
     pub media: island.core.Track = island.core.Track {}
     /// When `media.position_ms` was true, for counting on between reports.
     pub media_ns: u64 = 0
@@ -729,6 +733,20 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         .StartTimer(seconds) => s.timer.start(seconds, now.mono_ns)
         .ToggleTimer => s.timer.toggle(now.mono_ns)
         .ResetTimer => s.timer.reset()
+        .TimerChoose(minutes) => s.timer_minutes = minutes
+        .TimerStep(up) => {
+            let step = island.core.TIMER_STEP
+            if s.timer.phase is .Idle {
+                s.timer_minutes = if up {
+                    std.num.min(s.timer_minutes + step, island.core.TIMER_MAX)
+                } else {
+                    std.num.max(s.timer_minutes, step * 2) - step
+                }
+            } else {
+                let minute = 60 * island.core.NS_PER_SEC
+                s.timer.adjust(up, step * minute, island.core.TIMER_MAX * minute, now.mono_ns)
+            }
+        }
         .Media(command) => s.outbox = .Some(command)
         .Scrub(ms) => {
             s.scrubbing = true
@@ -1027,9 +1045,6 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             s.refresh_search()
         }
         .ResetAppearance => island.reset_appearance(mut s)
-        .StepPreset(slot, up) => {
-            if slot < 3 { s.settings.presets[slot] = island.core.step_preset(s.settings.presets[slot], up) }
-        }
         .Toggle(flag) => island.toggle(mut s, flag)
         .ShowSettings(page) => island.show_settings(mut s, page)
         .CloseSettings => s.settings_open = false

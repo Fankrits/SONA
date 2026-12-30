@@ -145,10 +145,12 @@ test "the island stays open when its window grows under a still pointer" {
     assert !s.presence.open
 }
 
-test "clicking a preset starts the countdown" {
+test "a quick choice sets the time and Start runs it" {
     let s = open_state(.Timer)
-    tap(mut s, in_content("timer-tab").child("presets").child("second"))
-    assert s.timer.remaining_ns(0) == 300 * SEC
+    tap(mut s, in_content("timer-tab").child("actions").child("30m"))
+    assert s.timer_minutes == 30 && s.timer.phase is .Idle
+    tap(mut s, in_content("timer-tab").child("actions").child("start"))
+    assert s.timer.remaining_ns(0) == 1800 * SEC
 }
 
 test "the header switches tabs and the gear opens settings" {
@@ -285,11 +287,23 @@ test "switching music off leaves out its tab" {
     assert !(w2.rect_of(in_content("notice")) is .None)
 }
 
-test "the timer tab offers the chosen presets" {
+test "the timer's − and + move five minutes at a time, set or running" {
     let s = open_state(.Timer)
-    s.settings.presets = [2, 10, 45]
-    tap(mut s, in_content("timer-tab").child("presets").child("third"))
-    assert s.timer.remaining_ns(0) == 2700 * SEC
+    let dial = in_content("timer-tab").child("dial")
+    tap(mut s, dial.child("less"))
+    assert s.timer_minutes == 5
+    tap(mut s, dial.child("more"))
+    assert s.timer_minutes == 10
+    s.timer_minutes = 180
+    tap(mut s, dial.child("more"))
+    assert s.timer_minutes == 180
+    tap(mut s, in_content("timer-tab").child("actions").child("start"))
+    tap(mut s, dial.child("less"))
+    assert s.timer.remaining_ns(0) == 175 * 60 * SEC
+    tap(mut s, in_content("timer-tab").child("actions").child("toggle"))
+    assert s.timer.phase is .Paused { .. }
+    tap(mut s, in_content("timer-tab").child("actions").child("reset"))
+    assert s.timer.phase is .Idle
 }
 
 test "appearance messages update, clamp and toggle the expected fields" {
@@ -325,7 +339,7 @@ test "reset appearance restores only appearance fields" {
             accent_controls: false, outline: true, shadow: false
             corners: .Sharp, cover_shape: .Square, animation: .Calm
             closed_art: false, closed_equalizer: false
-            presets: [2, 10, 45], open_when_done: false, timer_sound: true
+            open_when_done: false, timer_sound: true
             shelf: false, keep_shelf: false, remove_dragged: true
             airdrop: false, keep_airdropped: true, menu_bar: false, dock_icon: true
         }
@@ -342,7 +356,7 @@ test "reset appearance restores only appearance fields" {
     assert !s.settings.equalizer && s.settings.cover_shape == .Square
     assert !s.settings.closed_art && !s.settings.closed_equalizer
     assert s.settings.shape == .Pill && s.settings.hover == .Long && !s.settings.music
-    assert s.settings.source == .Spotify && s.settings.presets == [2, 10, 45]
+    assert s.settings.source == .Spotify
     assert !s.settings.open_when_done && s.settings.timer_sound
     assert !s.settings.shelf && !s.settings.keep_shelf && s.settings.remove_dragged
     assert !s.settings.airdrop && s.settings.keep_airdropped && !s.settings.menu_bar && s.settings.dock_icon

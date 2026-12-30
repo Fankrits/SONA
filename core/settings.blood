@@ -5,8 +5,9 @@ namespace island.core
 @derive(Copy, Eq, Show)
 pub enum HoverDelay { Instant, Short, Long }
 
-/// The longest a timer preset can be, in minutes.
-pub const PRESET_MAX: u64 = 180
+/// The longest the timer can be set to, in minutes, and what − and + change it by.
+pub const TIMER_MAX: u64 = 180
+pub const TIMER_STEP: u64 = 5
 /// Bounds for the appearance numbers.
 pub const HUE_MAX: u64 = 359
 pub const STRENGTH_MAX: u64 = 100
@@ -124,8 +125,6 @@ pub struct Settings {
     pub agent_keep_history: bool = true
     /// Whether the island shows the timer tab.
     pub timer: bool = true
-    /// The timer's three presets, in minutes.
-    pub presets: [u64; 3] = [1, 5, 25]
     pub open_when_done: bool = true
     pub timer_sound: bool = false
     pub shelf: bool = true
@@ -184,7 +183,6 @@ priv struct SettingsFile {
     agent_approval: str = "auto-allow"
     agent_keep_history: bool = true
     timer: bool = true
-    presets: Vec<u64> = [1, 5, 25]
     open_when_done: bool = true
     timer_sound: bool = false
     shelf: bool = true
@@ -311,7 +309,6 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         agent_approval: agent_approval.clone()
         agent_keep_history: s.agent_keep_history
         timer: s.timer
-        presets: [s.presets[0], s.presets[1], s.presets[2]]
         open_when_done: s.open_when_done
         timer_sound: s.timer_sound
         shelf: s.shelf
@@ -458,7 +455,6 @@ pub fn decode_settings(text: str) -> island.core.Settings {
         }
         agent_keep_history: file.agent_keep_history
         timer: file.timer
-        presets: island.core.presets_from(file.presets)
         open_when_done: file.open_when_done
         timer_sound: file.timer_sound
         shelf: file.shelf
@@ -471,31 +467,11 @@ pub fn decode_settings(text: str) -> island.core.Settings {
     }
 }
 
-/// Three presets from the file, or the defaults if any is missing or out of range.
-priv fn presets_from(values: [u64]) -> [u64; 3] {
-    if values.len() != 3 { return [1, 5, 25] }
-    for i in 0..3u64 {
-        if values[i] == 0 || values[i] > PRESET_MAX { return [1, 5, 25] }
-    }
-    [values[0], values[1], values[2]]
-}
-
 /// How long the hover must last before the island opens.
 pub fn hover_delay_ns(delay: island.core.HoverDelay) -> u64 {
     match delay {
         .Instant => 0
         .Short => 200000000
         .Long => 500000000
-    }
-}
-
-/// The next preset length up or down: single minutes up to ten, then steps of five.
-pub fn step_preset(minutes: u64, up: bool) -> u64 {
-    if up {
-        let step: u64 = if minutes < 10 { 1 } else { 5 }
-        std.num.min(minutes + step, PRESET_MAX)
-    } else {
-        let step: u64 = if minutes <= 10 { 1 } else { 5 }
-        if minutes <= step { 1 } else { minutes - step }
     }
 }

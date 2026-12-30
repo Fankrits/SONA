@@ -1,40 +1,61 @@
-/// The timer tab: presets, then the countdown, then the alert when it ends.
+/// The timer tab: the time between − and +, quick choices and Start below it, and the alert
+/// when it ends.
 namespace island.view
 
-priv const PRESET_KEYS: [str; 3] = ["first", "second", "third"]
+priv const QUICK: [u64; 4] = [5, 10, 30, 60]
+priv const QUICK_WORDS: [str; 4] = ["5m", "10m", "30m", "1hr"]
 
 priv fn timer(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     v.col("timer-tab", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+        if s.timer.phase is .Done {
+            finished(assets, mut v)
+        } else {
+            dial(s, assets, mut v)
+            actions(s, assets, mut v)
+        }
+    }
+}
+
+/// The time set, or left, with a button on each side to change it.
+priv fn dial(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    let active = s.timer.is_active()
+    let left = if active {
+        s.timer.remaining_ns(s.now.mono_ns)
+    } else {
+        s.timer_minutes * 60 * island.core.NS_PER_SEC
+    }
+    let side = island.view.Button { side: 36.0, glyph: 16.0, fill: island.HOVER }
+    v.row("dial", ui.Box { h: .Fill, gap: 20.0, align: .Center, justify: .Center }) { mut v =>
+        icon_button(mut v, assets, "less", "5 minutes less", .Minus, side, .TimerStep(false))
+        v.col("time", ui.Box { w: .Fixed { pt: 200.0 }, gap: 2.0, align: .Center }) { mut v =>
+            let big = type_style(mut v, 52.0, ui.FACE_TABULAR_MONO, island.BRIGHT)
+            v.text("remaining", island.core.countdown_text(left), big)
+            if active {
+                progress(mut v, "progress", s.timer.fraction_left(s.now.mono_ns), 160.0, control_color(s, assets, 0xee, 100))
+            }
+        }
+        icon_button(mut v, assets, "more", "5 minutes more", .Plus, side, .TimerStep(true))
+    }
+}
+
+/// Bottom left: the quick choices, or Reset once started. Bottom right: Start, Pause or Resume.
+priv fn actions(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+    v.row("actions", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        if s.timer.is_active() {
+            chip(mut v, assets, "reset", "Reset", .Some(.Reset), island.HOVER, .ResetTimer)
+        } else {
+            for i in 0..4u64 {
+                let fill = if s.timer_minutes == QUICK[i] { island.PRESSED } else { island.HOVER }
+                chip(mut v, assets, QUICK_WORDS[i], QUICK_WORDS[i], .None, fill, .TimerChoose(QUICK[i]))
+            }
+        }
+        v.space()
+        let main = island.SELECTED
         match s.timer.phase {
-            .Idle => presets(s, assets, mut v)
-            .Running { .. } | .Paused { .. } => countdown(s, assets, mut v)
-            .Done => finished(assets, mut v)
+            .Running { .. } => chip(mut v, assets, "toggle", "Pause", .Some(.Pause), main, .ToggleTimer)
+            .Paused { .. } => chip(mut v, assets, "toggle", "Resume", .Some(.Play), main, .ToggleTimer)
+            .Idle | .Done => chip(mut v, assets, "start", "Start", .Some(.Play), main, .StartTimer(s.timer_minutes * 60))
         }
-    }
-}
-
-priv fn presets(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
-    v.row("presets", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
-        for i in 0..3u64 {
-            let minutes = s.settings.presets[i]
-            chip(mut v, assets, PRESET_KEYS[i], "${minutes} min", .None, island.HOVER, .StartTimer(minutes * 60))
-        }
-    }
-}
-
-priv fn countdown(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
-    let left = island.core.countdown_text(s.timer.remaining_ns(s.now.mono_ns))
-    let big = type_style(mut v, 34.0, ui.FACE_TABULAR_MONO, island.BRIGHT)
-    v.text("remaining", left, big)
-    progress(mut v, "progress", s.timer.fraction_left(s.now.mono_ns), 260.0, control_color(s, assets, 0xee, 100))
-    let paused = s.timer.phase is .Paused { .. }
-    let toggle: island.Icon = if paused { .Play } else { .Pause }
-    let name: str = if paused { "Resume" } else { "Pause" }
-    let main = island.view.Button { side: 34.0, glyph: 18.0, fill: island.SELECTED }
-    let side = island.view.Button { side: 34.0, glyph: 18.0, fill: island.HOVER }
-    v.row("controls", ui.Box { w: .Hug, gap: 14.0 }) { mut v =>
-        icon_button(mut v, assets, "toggle", name, toggle, main, .ToggleTimer)
-        icon_button(mut v, assets, "reset", "Reset", .Reset, side, .ResetTimer)
     }
 }
 
