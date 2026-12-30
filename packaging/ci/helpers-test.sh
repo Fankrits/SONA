@@ -55,7 +55,7 @@ say() { printf '%s\n' "$1" >&3; }
 # Waits for TEXT in the newest line of FILE.
 expect() { # FILE TEXT
     for _ in $(seq 60); do
-        if tail -n 1 "$1" 2>/dev/null | grep -qF -- "$2"; then return 0; fi
+        if grep -qF -- "$2" < <(tail -n 1 "$1" 2>/dev/null); then return 0; fi
         sleep 0.1
     done
     echo "FAIL: expected '$2' in $(basename "$1"), got: $(tail -n 1 "$1" 2>/dev/null)" >&2

@@ -1,7 +1,8 @@
-# Builds the Linux, macOS and Windows packages, and tests each by installing it and starting the
-# app. Pushing a tag v<version> (the version in app/package.blood) publishes them as a GitHub
-# release, with the macOS update feed; a run started by hand with `package` set builds and tests
-# without publishing. Other pushes run nothing. The scripts are in packaging/.
+# Every branch push checks, lints and tests on Linux; pushes to main also on macOS, with the
+# native self-test. Pushing a tag v<version> (the version in app/package.blood) builds the Linux,
+# macOS and Windows packages, tests each by installing it and starting the app, and publishes them
+# as a GitHub release, with the macOS update feed; a run started by hand with `package` set builds
+# and tests them without publishing. The scripts are in packaging/.
 version: 2.1
 
 functions:
@@ -51,6 +52,46 @@ commands:
           paths: [packages]
 
 jobs:
+  check:
+    executor: linux
+    steps:
+      - checkout
+      - run:
+          name: Lint the scripts
+          command: shellcheck packaging/*/*.sh
+      - run:
+          name: Install build dependencies
+          command: bash packaging/linux/install-deps.sh
+      - run:
+          name: Get Blood
+          command: bash packaging/ci/get-blood.sh "$HOME/blood"
+      - run:
+          name: Check, lint, test and build
+          command: |
+            blood pkg fetch
+            blood check
+            blood lint
+            blood test
+            bash packaging/ci/helpers-test.sh
+            blood build island.main -o dist/bin/sona
+
+  check-macos:
+    executor: macos
+    steps:
+      - checkout
+      - run:
+          name: Get Blood
+          command: bash packaging/ci/get-blood.sh "$HOME/blood"
+      - run:
+          name: Check, test and build
+          command: |
+            blood pkg fetch
+            blood check
+            blood test
+            bash packaging/ci/helpers-test.sh
+            bash packaging/macos/selftest.sh
+            blood build island.main -o dist/bin/sona
+
   version:
     executor: small
     steps:
@@ -171,6 +212,15 @@ jobs:
           command: bash packaging/ci/publish.sh dist/packages dist/appcast
 
 workflows:
+  check:
+    jobs:
+      - version:
+          filters: &push not (pipeline.git.tag matches /^v.*/) and not pipeline.parameters.package
+      - check:
+          filters: *push
+      - check-macos:
+          filters: pipeline.git.branch == "main" and not pipeline.parameters.package
+
   release:
     jobs:
       - version:

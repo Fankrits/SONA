@@ -62,7 +62,7 @@ Install Blood (Linux and macOS):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh -o install.sh
-sh install.sh --version 0.0.25
+sh install.sh --version 0.0.26
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
@@ -119,7 +119,8 @@ Then, for each release:
 The pipeline builds on Ubuntu 22.04, macOS 15 and Windows Server 2025, installs and starts every
 package, and publishes them as a pre-release. It signs the macOS update feed and puts it on the
 release named `updates`, which installed apps read. They read it without signing in, so it works only
-while the repository is public. Other pushes run nothing. To build and test without
+while the repository is public. Other branch pushes only check, lint and test (on `main`, on macOS
+too). To build and test without
 publishing, trigger a pipeline by hand with the parameter `package` set to `true`. macOS minutes
 cost the most credits.
 
