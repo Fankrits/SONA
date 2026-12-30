@@ -2,4 +2,4 @@
 /// version in app/package.blood.
 namespace island
 
-pub const VERSION: str = "0.2.1"
+pub const VERSION: str = "0.2.2"
