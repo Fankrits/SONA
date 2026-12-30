@@ -44,8 +44,8 @@ priv fn window_spec(s: island.State, screen: Option<island.core.Screen>) -> ui.a
     // switching tabs never resize the native NSPanel (which stretches and squishes during Mission
     // Control). Clicks outside the active silhouette pass through via native/pin_mac.m.
     let roomy = s.mac || s.presence.needs_room(s.now.mono_ns)
-    let tall = if s.mac { s.settings.search } else { s.search_room() }
-    let agent = if s.mac { s.settings.agent } else { s.agent_room() }
+    let tall = if s.mac { s.settings.search } else { s.search_room() || s.held_tall }
+    let agent = if s.mac { s.settings.agent } else { s.agent_room() || s.held_agent }
     let size = island.core.extent_panel(
         s.settings.shape,
         s.notch(),
@@ -303,6 +303,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
                 sh.every("focus", std.time.millis(FRAME_MS), .Tick)
             }
             if s.opens_ns is .Some(at) { sh.at("open", at, .Tick) }
+            if s.swipe_progress() != 0.0 { sh.at("swipe-end", s.swipe_ns + island.SWIPE_HOLD_NS, .Tick) }
             if s.agent_busy || (s.agent_connecting && s.agent_error.is_empty()) || (s.is_agent_open() && (!s.agent_ready || s.agent_models.is_empty()) && s.agent_error.is_empty()) { sh.every("agent-stream", std.time.millis(FRAME_MS), .Tick) }
             if s.media.playback == .Playing && s.settings.music && s.settings.equalizer {
                 sh.every("equalizer", std.time.millis(FRAME_MS), .Frame)
@@ -547,7 +548,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             if state.mac {
                 let active = state.presence.open || !(state.drag is .None) || !(state.dragging_out is .None)
                 let base_sil = if state.presence.open {
-                    island.core.opened_panel(state.settings.shape, state.is_searching(), state.is_agent_open())
+                    state.reach()
                 } else {
                     island.core.closed(state.settings.shape, state.notch())
                 }

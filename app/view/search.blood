@@ -124,7 +124,7 @@ priv fn search(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg
             search_results(s, assets, mut v)
         }
     }
-    v.on_input { move ev => search_handle_input(s, move ev) }
+    v.on_input_masked(ui.InputMask.keys(), { move ev => search_handle_input(s, move ev) })
 }
 
 /// Single clean capsule search bar with a borderless input inside (no double focus box).
@@ -156,7 +156,7 @@ priv fn search_bar(s: island.State, assets: island.Assets, mut v: ui.View<island
                 ui.FieldSpec { style: input_style },
                 search_changed,
             )
-            v.on_input { move ev => search_handle_input(s, move ev) }
+            v.on_input_masked(ui.InputMask.keys(), { move ev => search_handle_input(s, move ev) })
         }
         if !s.search_field.value.is_empty() {
             let clear = island.view.Button { side: 24.0, glyph: 11.0, fill: 0x22, ink: island.ICON_DIM }

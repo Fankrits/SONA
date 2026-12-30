@@ -30,16 +30,37 @@ pub fn draw(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) 
     }
     // Listen on the whole window and test the shape here. A handler on the shape itself would
     // be told the pointer left whenever the window grows under it, before the pointer moved.
+    let swiping = s.swipe_progress() != 0.0
+    let held = s.held_tall || s.held_agent
+    let rest = island.core.opened_panel(s.settings.shape, s.is_searching(), s.is_agent_open()).with_corners(s.settings.corners)
+    let reach = s.reach().with_corners(s.settings.corners)
     v.on_input { move ev =>
         match ev.kind {
             .Move => {
-                let on = sil.covers(ev.rect.w, ev.x, ev.y)
-                // An island opened by a timer or a drop also closes when the pointer leaves it.
-                if on != hovering || (!on && open) { .Send(.Hover(on)) } else { .Pass }
+                if held && rest.covers(ev.rect.w, ev.x, ev.y) {
+                    .Send(.PointerBack)
+                } else {
+                    let on = sil.covers(ev.rect.w, ev.x, ev.y) || (held && reach.covers(ev.rect.w, ev.x, ev.y))
+                    // An island opened by a timer or a drop also closes when the pointer leaves it.
+                    if on != hovering || (!on && open) { .Send(.Hover(on)) } else { .Pass }
+                }
             }
             .Leave if open || hovering => .Send(.Hover(false))
+            .Wheel if open => swipe_reply(ev.kind, swiping)
             _ => .Pass
         }
+    }
+}
+
+/// A sideways two-finger swipe changes tab; anything else is left to scroll. One under way
+/// keeps going though the fingers drift up or down.
+priv fn swipe_reply(kind: ui.InputKind, swiping: bool) -> ui.Reply<island.Msg> {
+    match kind {
+        .Wheel { dx, dy, precise } => {
+            let sideways = std.f32.abs(dx) * (if swiping { 2.0 } else { 1.0 }) > std.f32.abs(dy)
+            if precise && sideways { .Send(.Swipe(dx)) } else { .Pass }
+        }
+        _ => .Pass
     }
 }
 
@@ -98,23 +119,44 @@ priv fn body(s: island.State, assets: island.Assets, look: island.core.Look, top
 priv fn expanded(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, fade: ui.StyleId) {
     let full = island.core.opened_panel(s.settings.shape, s.is_searching(), s.is_agent_open())
     let side = island.core.CONTENT_INSET
-    let inset = ui.Insets { left: side, top: 8.0, right: side, bottom: 14.0 }
+    // The header and the tab pad their own sides, leaving the tab room to slide in.
+    let edge = if s.drag is .None { 0.0 } else { side }
+    let inset = ui.Insets { left: edge, top: 8.0, right: edge, bottom: 14.0 }
     v.col("expanded", ui.Box { h: .Fill, align: .Center, style: fade }) { mut v =>
         // Laid out at the open size throughout, so opening reveals it instead of reflowing it.
         v.col("content", ui.Box { w: .Fixed { pt: full.w }, h: .Fixed { pt: full.h }, gap: 6.0, pad: inset }) { mut v =>
             if s.drag is .Some(dx) {
                 drop_zones(s, assets, mut v, dx)
             } else {
-                header(s, assets, mut v)
-                match s.shown_tab() {
-                    .Some(.Music) => music(s, assets, mut v)
-                    .Some(.Shelf) => shelf(s, assets, mut v)
-                    .Some(.Timer) => timer(s, assets, mut v)
-                    .Some(.Search) => search(s, assets, mut v)
-                    .Some(.Agent) => agent(s, assets, mut v)
-                    .None => notice(s.settings.cover_shape, mut v, assets, "No tabs enabled", "Turn a feature back on in Settings")
-                }
+                // Eased, so that a swipe let go springs back. Named per tab: a new one starts at rest.
+                let drag = v.spring("swipe-${s.tab_step}", s.swipe_progress(), motion.SNAP)
+                header(s, assets, mut v, full.w)
+                page(s, assets, mut v, drag)
             }
+        }
+    }
+}
+
+/// The chosen tab. A swipe pushes it aside, and a new one fades up while sliding in from the
+/// side it sits on.
+priv fn page(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, drag: f32) {
+    let token = island.motion_token(s.settings.animation)
+    // One spring for both ways: its quicker exit would make the leftward slide differ.
+    let at = v.spring("tab-step", s.tab_step, motion.Token { enter: token.enter, exit: token.enter })
+    let entry = std.f32.min(std.f32.max(s.tab_step - at, -1.0), 1.0)
+    let off = std.f32.min(std.f32.max(entry - drag, -1.0), 1.0)
+    let side = island.core.CONTENT_INSET
+    let pad = ui.Insets { left: side * (1.0 + off), top: 0.0, right: side * (1.0 - off), bottom: 0.0 }
+    // Never fully clear: a field there would not take the keyboard.
+    let fade = v.style(ui.Style { opacity: 1.0 - 0.9 * std.f32.abs(entry) })
+    v.col("page", ui.Box { h: .Fill, pad, style: fade }) { mut v =>
+        match s.shown_tab() {
+            .Some(.Music) => music(s, assets, mut v)
+            .Some(.Shelf) => shelf(s, assets, mut v)
+            .Some(.Timer) => timer(s, assets, mut v)
+            .Some(.Search) => search(s, assets, mut v)
+            .Some(.Agent) => agent(s, assets, mut v)
+            .None => notice(s.settings.cover_shape, mut v, assets, "No tabs enabled", "Turn a feature back on in Settings")
         }
     }
 }

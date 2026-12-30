@@ -37,6 +37,7 @@ Each release's notes explain how to install the package and what the OS asks on 
 - **Music:** cover art, title, artist, playback controls, and a scrubbable seek bar. When closed, it shrinks down to the album cover and a live equalizer.
 - **Agent chat:** talk to OpenCode, Antigravity, Claude Code, Codex, Cursor, or any agent you add. Replies render with formatting and syntax-highlighted code. Edits show as a diff before you approve them (`⌘↵` allows once). `⇧↵` adds a newline, `/` opens the agent's commands, and saved chats are searchable. What an agent may do unasked is one choice in Settings, for all of them. It starts as **Allow all**, so agents edit files and run commands without asking; choose **Ask first** to approve each one.
 - **Chat attachments:** attach up to 10 files per message. On macOS, drop files onto the chat or search tab, paste screenshots or copied files with `⌘V`, or click the paperclip. Images show as thumbnails. In search, `⌘⇧A` attaches the highlighted file and Enter asks the agent about it.
+- **Tabs:** click a tab, or swipe sideways with two fingers on the open island.
 - **Timer:** three editable presets with pause and reset. The island opens itself when the timer finishes.
 - **File shelf** *(macOS)*: drag files onto the island to keep them handy, drag them back out into any app, click to open, or add them from a file picker.
 - **AirDrop** *(macOS)*: drop files onto the AirDrop side of the island (or pick them) and send them to a nearby device.

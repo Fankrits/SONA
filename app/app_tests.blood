@@ -12,7 +12,8 @@ priv fn open_state(tab: island.Tab) -> island.State {
 
 /// The id of `key` inside the open island's content.
 priv fn in_content(key: str) -> ui.Id {
-    ui.key("island").child("silhouette").child("body").child("expanded").child("content").child(key)
+    let content = ui.key("island").child("silhouette").child("body").child("expanded").child("content")
+    if key == "header" || key == "zones" { content.child(key) } else { content.child("page").child(key) }
 }
 
 /// Lays `s` out once, then activates the control at `id`.
@@ -152,9 +153,9 @@ test "clicking a preset starts the countdown" {
 
 test "the header switches tabs and the gear opens settings" {
     let s = open_state(.Music)
-    tap(mut s, in_content("header").child("tab-timer"))
+    tap(mut s, in_content("header").child("tabs").child("tab-timer"))
     assert s.tab == .Timer && s.presence.open
-    tap(mut s, in_content("header").child("tab-settings"))
+    tap(mut s, in_content("header").child("tabs").child("tab-settings"))
     assert s.settings_open && s.page == .General && s.focus_settings && !s.presence.open
 }
 
@@ -272,7 +273,7 @@ test "switching music off leaves out its tab" {
     let w = ui.Scene.open<island.Msg>(256, OPEN_W, OPEN_H)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
-    assert w.rect_of(in_content("header").child("tab-music")) is .None
+    assert w.rect_of(in_content("header").child("tabs").child("tab-music")) is .None
     assert !(w.rect_of(in_content("timer-tab")) is .None)
     s.settings.timer = false
     s.settings.search = false
@@ -280,7 +281,7 @@ test "switching music off leaves out its tab" {
     assert s.shown_tab() is .None
     let w2 = ui.Scene.open<island.Msg>(256, OPEN_W, OPEN_H)
     let _ = w2.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
-    assert w2.rect_of(in_content("header").child("tab-timer")) is .None
+    assert w2.rect_of(in_content("header").child("tabs").child("tab-timer")) is .None
     assert !(w2.rect_of(in_content("notice")) is .None)
 }
 
@@ -645,7 +646,7 @@ test "agent tab renders AI elements: plan, context strip, chain of thought, term
     let w = ui.Scene.open<island.Msg>(512, 516.0, 480.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
-    let body = ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("agent-tab")
+    let body = in_content("agent-tab")
     assert !(w.rect_of(body.child("toolbar").child("ctx-pill")) is .None)
     assert !(w.rect_of(body.child("ctx-strip")) is .None)
     let card = body.child("stage").child("main-layer").child("body-card")
@@ -1051,6 +1052,192 @@ test "a long reply stays at its end, holds still when scrolled up, and jumps bac
     laid(mut w, mut s, mut sh, assets)
     let .Some(last) = w.rect_of(list.child("end")) else { assert false; return }
     assert s.agent_scrolled == 0.0 && std.f32.abs(last.y - bottom) < 1.0
+}
+
+test "one swipe moves one tab, in the header's order, and stops at the ends" {
+    let s = open_state(.Timer)
+    let ms: u64 = 1_000_000
+    island.update(mut s, .Swipe(80.0), island.Now { mono_ns: 1000 * ms })
+    assert s.tab == .Timer && s.swipe_progress() == 0.5
+    // Held still a moment it stays; turning back takes it back.
+    island.update(mut s, .Tick, island.Now { mono_ns: 1200 * ms })
+    island.update(mut s, .Swipe(-40.0), island.Now { mono_ns: 1210 * ms })
+    assert s.swipe_progress() == 0.25
+    // Let go, it springs back.
+    island.update(mut s, .Tick, island.Now { mono_ns: 1700 * ms })
+    assert s.swipe_progress() == 0.0 && s.tab == .Timer
+    island.update(mut s, .Swipe(100.0), island.Now { mono_ns: 2000 * ms })
+    island.update(mut s, .Swipe(100.0), island.Now { mono_ns: 2010 * ms })
+    assert s.tab == .Agent && s.swipe_progress() == 0.0
+    // The rest of the same swipe, its coasting and a jitter as the fingers lift.
+    island.update(mut s, .Swipe(-2.0), island.Now { mono_ns: 2020 * ms })
+    island.update(mut s, .Swipe(300.0), island.Now { mono_ns: 2030 * ms })
+    assert s.tab == .Agent
+    island.update(mut s, .Swipe(200.0), island.Now { mono_ns: 2300 * ms })
+    assert s.tab == .Search
+    island.update(mut s, .Swipe(80.0), island.Now { mono_ns: 2600 * ms })
+    assert s.tab == .Search && s.swipe_progress() == 0.125
+    // Turning back counts without a pause.
+    island.update(mut s, .Swipe(120.0), island.Now { mono_ns: 2610 * ms })
+    island.update(mut s, .Swipe(-200.0), island.Now { mono_ns: 2620 * ms })
+    assert s.tab == .Agent
+}
+
+test "the circle sits behind the chosen tab, and stretches towards the next in a swipe" {
+    let s = open_state(.Timer)
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let tabs = in_content("header").child("tabs")
+    let dot = in_content("header").child("track").child("dot")
+    for tab in [island.Tab.Timer, island.Tab.Search, island.Tab.Music] {
+        island.update(mut s, .Select(tab), island.Now {})
+        laid(mut w, mut s, mut sh, assets)
+        let key = if tab == .Timer { "tab-timer" } else if tab == .Search { "tab-search" } else { "tab-music" }
+        let .Some(button) = w.rect_of(tabs.child(key)) else { assert false; return }
+        let .Some(circle) = w.rect_of(dot) else { assert false; return }
+        assert std.f32.abs(circle.x - button.x) < 0.5 && std.f32.abs(circle.w - button.w) < 0.5 && circle.y == button.y
+    }
+
+    island.update(mut s, .Select(.Timer), island.Now {})
+    laid(mut w, mut s, mut sh, assets)
+    let .Some(rest) = w.rect_of(dot) else { assert false; return }
+    island.update(mut s, .Swipe(80.0), island.Now {})
+    laid(mut w, mut s, mut sh, assets)
+    let .Some(half) = w.rect_of(dot) else { assert false; return }
+    let .Some(next) = w.rect_of(tabs.child("tab-agent")) else { assert false; return }
+    assert std.f32.abs(half.x - rest.x) < 0.5 && std.f32.abs(half.w - (rest.w + (next.x - rest.x) / 2.0)) < 1.0
+
+    island.update(mut s, .Swipe(-160.0 + 1.0), island.Now {})
+    laid(mut w, mut s, mut sh, assets)
+    let .Some(back) = w.rect_of(dot) else { assert false; return }
+    assert back.x < rest.x && std.f32.abs(back.x + back.w - rest.x - rest.w) < 0.5
+}
+
+test "a new tab slides in from the side it sits on, then rests in place" {
+    let s = open_state(.Timer)
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    let sh = ui.FakeShell {}
+    let page = in_content("timer-tab")
+    laid(mut w, mut s, mut sh, assets)
+    let .Some(rest) = w.rect_of(page) else { assert false; return }
+
+    island.update(mut s, .Select(.Music), island.Now {})
+    assert s.tab_step == -1.0
+    island.update(mut s, .Select(.Timer), island.Now {})
+    island.update(mut s, .Select(.Timer), island.Now {})
+    assert s.tab_step == 0.0
+    island.update(mut s, .Select(.Music), island.Now {})
+    island.update(mut s, .Select(.Timer), island.Now {})
+    s.tab_step = 1.0
+    laid(mut w, mut s, mut sh, assets)
+    let .Some(entering) = w.rect_of(page) else { assert false; return }
+    assert entering.x > rest.x + 10.0 && entering.w == rest.w
+
+    for i in 1..200u64 { feed(mut w, mut s, assets, .Tick { now_ns: i * 16_000_000 }) }
+    laid(mut w, mut s, mut sh, assets)
+    let .Some(settled) = w.rect_of(page) else { assert false; return }
+    assert settled.x == rest.x
+
+    // The field takes typing while its tab is still fading up.
+    island.update(mut s, .Select(.Search), island.Now {})
+    laid(mut w, mut s, mut sh, assets)
+    feed(mut w, mut s, assets, .Focus { id: island.search_input_id() })
+    feed(mut w, mut s, assets, .Commit { text: "a" })
+    assert s.search_field.value == "a"
+}
+
+/// Swipe events 16 ms apart, as a trackpad sends them, from `at` ms on.
+priv fn push(mut s: island.State, mut at: u64, deltas: [f32]) {
+    for i in 0..deltas.len() {
+        at += 16
+        island.update(mut s, .Swipe(deltas[i]), island.Now { mono_ns: at * 1_000_000 })
+    }
+}
+
+test "a second swipe counts while the first one is still coasting" {
+    let s = open_state(.Timer)
+    let at: u64 = 1000
+    push(mut s, mut at, [8.0, 30.0, 60.0, 70.0])
+    assert s.tab == .Agent
+    // Coasting: ever slower, and no pause anywhere.
+    push(mut s, mut at, [66.0, 58.0, 50.0, 43.0, 37.0, 31.0, 26.0, 22.0, 18.0, 15.0])
+    assert s.tab == .Agent
+    // The fingers land again and push the same way, before the coasting would have ended.
+    push(mut s, mut at, [2.0, 9.0, 28.0, 45.0, 55.0, 55.0, 40.0])
+    assert s.tab == .Search
+}
+
+test "a gentle second swipe counts too" {
+    let s = open_state(.Timer)
+    let at: u64 = 1000
+    push(mut s, mut at, [8.0, 30.0, 60.0, 70.0, 60.0, 45.0, 34.0, 25.0, 18.0])
+    assert s.tab == .Agent
+    push(mut s, mut at, [2.0, 3.0, 5.0, 7.0])
+    let slow: Vec<f32> = []
+    for _ in 0..24u64 { slow.push(8.0) }
+    push(mut s, mut at, slow)
+    assert s.tab == .Search
+}
+
+test "a swipe to a smaller tab leaves the island open under the pointer" {
+    let assets = island.Assets.new()
+    let s = open_state(.Agent)
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    laid(mut w, mut s, mut sh, assets)
+    let x = OPEN_W / 2.0
+    feed(mut w, mut s, assets, .Move { x, y: 300.0 })
+    feed(mut w, mut s, assets, .Wheel { x, y: 300.0, dy: 0.0, dx: -200.0, precise: true })
+    assert s.tab == .Timer
+    // macOS reports the still pointer again with every scroll event.
+    laid(mut w, mut s, mut sh, assets)
+    feed(mut w, mut s, assets, .Move { x, y: 300.0 })
+    assert s.presence.open
+    // Back on the island, it closes as usual when the pointer leaves.
+    feed(mut w, mut s, assets, .Move { x, y: 100.0 })
+    laid(mut w, mut s, mut sh, assets)
+    feed(mut w, mut s, assets, .Move { x, y: 300.0 })
+    assert !s.presence.open
+}
+
+test "after a swipe the island still closes once the pointer leaves where it was" {
+    let assets = island.Assets.new()
+    let s = open_state(.Agent)
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    laid(mut w, mut s, mut sh, assets)
+    feed(mut w, mut s, assets, .Move { x: OPEN_W / 2.0, y: 300.0 })
+    feed(mut w, mut s, assets, .Wheel { x: OPEN_W / 2.0, y: 300.0, dy: 0.0, dx: -200.0, precise: true })
+    laid(mut w, mut s, mut sh, assets)
+    feed(mut w, mut s, assets, .Move { x: OPEN_W / 2.0, y: 470.0 })
+    assert !s.presence.open
+}
+
+test "one swipe that speeds up and coasts still moves one tab" {
+    let s = open_state(.Music)
+    s.mac = true
+    let at: u64 = 1000
+    push(mut s, mut at, [4.0, 20.0, 45.0, 90.0, 140.0, 180.0, 200.0, 170.0, 150.0, 120.0, 90.0, 60.0, 62.0, 40.0, 20.0, 21.0, 8.0, 3.0, 1.0, 1.0])
+    assert s.tab == .Shelf
+}
+
+test "a sideways swipe reaches the island over the fields and lists of a tab" {
+    let assets = island.Assets.new()
+    for tab in [island.Tab.Search, island.Tab.Agent] {
+        let s = open_state(tab)
+        let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+        w.prefer(.Instant)
+        let sh = ui.FakeShell {}
+        laid(mut w, mut s, mut sh, assets)
+        // Just under the header, where the search bar and the chat are.
+        feed(mut w, mut s, assets, .Wheel { x: OPEN_W / 2.0, y: 70.0, dy: 0.0, dx: -200.0, precise: true })
+        assert s.tab != tab
+    }
 }
 
 test "bold and code stay in the paragraph, which wraps inside the reply" {

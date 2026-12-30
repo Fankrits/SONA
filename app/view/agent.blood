@@ -51,7 +51,7 @@ priv fn agent(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>
         command_menu(s, mut v)
         agent_composer(s, assets, mut v)
     }
-    v.on_input { move ev => agent_key(s, ev) }
+    v.on_input_masked(ui.InputMask.keys(), { move ev => agent_key(s, ev) })
 }
 
 /// The Agent tab's keys, wherever in it they are typed.
@@ -222,9 +222,13 @@ priv fn message_list(s: island.State, assets: island.Assets, mut v: ui.View<isla
             v.col("end", ui.Box { w: .Fill, h: .Fixed { pt: 0.0 } }) { mut _v => }
         }
         if long {
+            let swiping = s.swipe_progress() != 0.0
             v.on_input { move ev =>
                 match ev.kind {
-                    .Wheel { dy, .. } => .Send(.AgentScroll(dy))
+                    .Wheel { dy, .. } => {
+                        let swipe = swipe_reply(ev.kind, swiping)
+                        if swipe is .Pass { .Send(.AgentScroll(dy)) } else { swipe }
+                    }
                     _ => .Pass
                 }
             }
@@ -521,7 +525,7 @@ priv fn filter_field(s: island.State, mut v: ui.View<island.Msg>, placeholder: s
     })
     v.text_field("find", placeholder, s.filter_field, ui.FieldSpec { h: .Fixed { pt: 26.0 }, style: st }, filter_changed)
     let typed = !s.filter_field.value.is_empty()
-    v.on_input { move ev =>
+    v.on_input_masked(ui.InputMask.keys(), { move ev =>
         match ev.kind {
             .Key { key, .. } => {
                 // ⌘↵ is the approval's, not the search's.
@@ -538,7 +542,7 @@ priv fn filter_field(s: island.State, mut v: ui.View<island.Msg>, placeholder: s
             }
             _ => .Pass
         }
-    }
+    })
 }
 
 priv fn agent_history_list(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
@@ -865,7 +869,7 @@ priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<is
                 ui.FieldSpec { h: .Fixed { pt: if tall { DRAFT_ROW_H } else { 34.0 } }, style: input_style },
                 agent_changed,
             )
-            v.on_input { move ev => composer_key(s, ev) }
+            v.on_input_masked(ui.InputMask.keys(), { move ev => composer_key(s, ev) })
             for k in here + 1..last { draft_row_view(mut v, k, island.core.draft_row(s.agent_draft, "", k), text_w) }
             if last < lines { hidden_rows(mut v, "more-below", lines - last, last) }
         }

@@ -1,27 +1,129 @@
 /// The open island's top bar: the tabs on the left, settings on the right.
 namespace island.view
 
-priv fn header(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
+priv const TAB_SIDE: f32 = 30.0
+priv const TAB_GAP: f32 = 4.0
+
+/// The tabs and the gear, over the circle behind the chosen tab.
+priv fn header(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, width: f32) {
     let current = s.shown_tab()
-    let tint = control_tint(s, assets, 35)
-    v.row("header", ui.Box { h: .Fixed { pt: 30.0 }, gap: 4.0, align: .Center }) { mut v =>
-        if s.settings.music { tab(mut v, assets, "tab-music", "Music", .Music, .Music, current, tint) }
-        if s.zones().shelf { tab(mut v, assets, "tab-shelf", "File shelf", .Tray, .Shelf, current, tint) }
-        if s.settings.timer { tab(mut v, assets, "tab-timer", "Timer", .Timer, .Timer, current, tint) }
-        v.space()
-        if s.settings.agent { tab(mut v, assets, "tab-agent", "Agent", .Agent, .Agent, current, tint) }
-        if s.settings.search { tab(mut v, assets, "tab-search", "Search", .Search, .Search, current, tint) }
-        let look = island.view.Button { ink: island.ICON_DIM }
-        icon_button(mut v, assets, "tab-settings", "Settings", .Gear, look, .ShowSettings(.General))
+    let tabs = s.tabs()
+    let xs = tab_places(tabs, width)
+    // The chosen tab's place in the row.
+    let chosen = 0.0
+    for i in 0..tabs.len() {
+        if current == .Some(tabs[i]) { chosen = i.to_f32() }
+    }
+    v.stack("header", ui.Box { h: .Fixed { pt: TAB_SIDE } }) { mut v =>
+        // A swipe stretches the circle towards the next tab. Once the tab changes, its two sides
+        // follow at different speeds, so it draws in on the new one.
+        let lead = v.spring("lead", chosen + s.swipe_progress(), one_way(motion.SNAP))
+        let trail = v.spring("trail", chosen, one_way(motion.REFLOW))
+        let a = place_at(xs, lead)
+        let b = place_at(xs, trail)
+        let left = std.f32.min(a, b)
+        let span = TAB_SIDE + std.f32.abs(a - b)
+        if current is .Some(_) {
+            let ink = match control_tint(s, assets, 35) {
+                .Some(c) => island.rgb(c)
+                .None => island.gray(island.SELECTED)
+            }
+            let dot = v.style(ui.Style { bg: .Some(ink), corners: .Capsule })
+            v.row("track", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("before", ui.Box { w: .Fixed { pt: std.f32.max(left, 0.0) }, h: .Fill }) { mut _v => }
+                v.col("dot", ui.Box { w: .Fixed { pt: span }, h: .Fill, style: dot }) { mut _v => }
+            }
+        }
+        let pad = ui.Insets.xy(island.core.CONTENT_INSET, 0.0)
+        v.row("tabs", ui.Box { h: .Fill, gap: TAB_GAP, align: .Center, pad }) { mut v =>
+            let gear = false
+            for i in 0..tabs.len() {
+                let t = tabs[i]
+                // The agent and search sit on the right, by the gear.
+                if !gear && (t == .Agent || t == .Search) {
+                    v.space()
+                    gear = true
+                }
+                // How much of the button the circle covers.
+                let over = std.f32.min(left + span, xs[i] + TAB_SIDE) - std.f32.max(left, xs[i])
+                let lit = std.f32.min(std.f32.max(over / TAB_SIDE, 0.0), 1.0)
+                tab(mut v, assets, t, current == .Some(t), lit)
+            }
+            if !gear { v.space() }
+            let look = island.view.Button { ink: island.ICON_DIM }
+            icon_button(mut v, assets, "tab-settings", "Settings", .Gear, look, .ShowSettings(.General))
+        }
     }
 }
 
-priv fn tab(mut v: ui.View<island.Msg>, assets: island.Assets, key: str, label: str, icon: island.Icon, target: island.Tab, current: Option<island.Tab>, tint: Option<island.core.Rgb>) {
-    let selected = current == .Some(target)
-    let look = island.view.Button {
-        fill: if selected { island.SELECTED } else { 0 }
-        tint: if selected { tint } else { .None }
-        ink: if selected { 1.0 } else { island.ICON_DIM }
+/// A spring that is as quick going left as going right.
+priv fn one_way(token: motion.Token) -> motion.Token { motion.Token { enter: token.enter, exit: token.enter } }
+
+/// Where each tab's button starts across the header: from the left, but for the agent and
+/// search, which end at the gear on the right.
+priv fn tab_places(tabs: [island.Tab], width: f32) -> Vec<f32> {
+    let step = TAB_SIDE + TAB_GAP
+    let side = island.core.CONTENT_INSET
+    let places: Vec<f32> = []
+    for i in 0..tabs.len() {
+        places.push(if tabs[i] == .Agent || tabs[i] == .Search {
+            width - side - TAB_SIDE - (tabs.len() - i).to_f32() * step
+        } else {
+            side + i.to_f32() * step
+        })
     }
-    icon_button(mut v, assets, key, label, icon, look, .Select(target))
+    places
+}
+
+/// The point `at` places along the buttons: 1.5 is half way from the second to the third.
+priv fn place_at(xs: [f32], at: f32) -> f32 {
+    if xs.is_empty() { return 0.0 }
+    let last = xs.len() - 1
+    if at <= 0.0 { return xs[0] + at * (TAB_SIDE + TAB_GAP) }
+    if at >= last.to_f32() { return xs[last] + (at - last.to_f32()) * (TAB_SIDE + TAB_GAP) }
+    let i = std.f32.floor(at).to_u64()
+    island.core.lerp(xs[i], xs[i + 1], at - i.to_f32())
+}
+
+/// A tab's button. It paints no circle of its own when chosen: the header's slides behind it.
+priv fn tab(mut v: ui.View<island.Msg>, assets: island.Assets, target: island.Tab, selected: bool, lit: f32) {
+    let style = v.style(if selected {
+        ui.Style { corners: .Capsule, hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) }
+    } else {
+        pressable(0, ui.Insets.zero())
+    })
+    let size = ui.Box { w: .Fixed { pt: TAB_SIDE }, h: .Fixed { pt: TAB_SIDE }, align: .Center, justify: .Center, style }
+    v.col(tab_key(target), size) { mut v => glyph(mut v, assets, "glyph", tab_icon(target), 16.0, island.core.lerp(island.ICON_DIM, 1.0, lit)) }
+    v.on_click(.Select(target))
+    v.describe_click_label(tab_label(target))
+}
+
+priv fn tab_key(tab: island.Tab) -> str {
+    match tab {
+        .Music => "tab-music"
+        .Shelf => "tab-shelf"
+        .Timer => "tab-timer"
+        .Agent => "tab-agent"
+        .Search => "tab-search"
+    }
+}
+
+priv fn tab_label(tab: island.Tab) -> str {
+    match tab {
+        .Music => "Music"
+        .Shelf => "File shelf"
+        .Timer => "Timer"
+        .Agent => "Agent"
+        .Search => "Search"
+    }
+}
+
+priv fn tab_icon(tab: island.Tab) -> island.Icon {
+    match tab {
+        .Music => .Music
+        .Shelf => .Tray
+        .Timer => .Timer
+        .Agent => .Agent
+        .Search => .Search
+    }
 }

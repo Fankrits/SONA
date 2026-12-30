@@ -60,7 +60,11 @@ pub enum Msg {
     /// Another animation frame for the equalizer.
     Frame
     Hover(bool)
+    /// The pointer is on the island again after a tab change made it smaller.
+    PointerBack
     Select(island.Tab)
+    /// Sideways trackpad travel over the open island: positive is towards the tabs on the right.
+    Swipe(f32)
     StartTimer(u64)
     ToggleTimer
     ResetTimer
@@ -247,6 +251,15 @@ pub struct Now {
 pub struct State {
     pub presence: island.core.Presence = island.core.Presence {}
     pub tab: island.Tab = island.Tab.Music
+    /// How far the current two-finger swipe has gone, and when it last moved.
+    pub swipe_x: f32 = 0.0
+    pub swipe_ns: u64 = 0
+    /// The fastest a swipe that has changed tab has gone, and the slowest it has been since.
+    pub swipe_peak: f32 = 0.0
+    pub swipe_low: f32 = 0.0
+    /// Goes up by one for a move to a tab on the right and down for one to the left; the view
+    /// slides the new tab in by it.
+    pub tab_step: f32 = 0.0
     pub now: island.Now = island.Now {}
     pub timer: island.core.Countdown = island.core.Countdown {}
     pub media: island.core.Track = island.core.Track {}
@@ -265,6 +278,10 @@ pub struct State {
     pub shelf: island.core.Shelf = island.core.Shelf {}
     /// The pointer is on the island.
     pub hovering: bool = false
+    /// The taller or larger tab the island shrank from, while the pointer may still be where
+    /// that one was.
+    pub held_tall: bool = false
+    pub held_agent: bool = false
     /// When a hover still waiting out its delay opens the island.
     pub opens_ns: Option<u64> = .None
     /// Files are being dragged over the island, this many points right of its center.
@@ -367,12 +384,12 @@ pub struct State {
 
 /// The UI id of the search input field for programmatic focus.
 pub fn search_input_id() -> ui.Id {
-    ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("search-tab").child("bar").child("input-wrap").child("query")
+    ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("page").child("search-tab").child("bar").child("input-wrap").child("query")
 }
 
 /// The UI id of the Agent composer field for programmatic focus.
 pub fn agent_input_id() -> ui.Id {
-    ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("agent-tab").child("composer").child("input-wrap").child("prompt")
+    ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("page").child("agent-tab").child("composer").child("input-wrap").child("prompt")
 }
 
 /// True while the search tab is the active tab in the expanded island.
@@ -383,6 +400,12 @@ pub fn State.is_searching(s: island.State) -> bool {
 /// True while the agent chat tab is the active tab in the expanded island.
 pub fn State.is_agent_open(s: island.State) -> bool {
     s.presence.open && s.shown_tab() == .Some(.Agent) && s.drag is .None
+}
+
+/// Where the pointer has to leave for the open island to close. A tab change can shrink the
+/// island from under a still pointer, so what it shrank from counts until the pointer is back.
+pub fn State.reach(s: island.State) -> island.core.Silhouette {
+    island.core.opened_panel(s.settings.shape, s.is_searching() || s.held_tall, s.is_agent_open() || s.held_agent)
 }
 
 /// True when the overlay panel should accept keyboard input (Search or Agent tab).
@@ -572,10 +595,96 @@ pub fn seek_position(ratio: f32, duration_ms: u64) -> u64 {
     (std.f32.max(ratio, 0.0) * duration_ms.to_f32()).to_u64()
 }
 
+/// Sideways travel that changes the tab; less than this only shows where it would go.
+priv const SWIPE_PT: f32 = 160.0
+/// A swipe that has not got there is let go after this long without moving.
+pub const SWIPE_HOLD_NS: u64 = 400_000_000
+/// One that has ends at a shorter pause. macOS goes on reporting the coasting after the
+/// fingers lift, so one swipe moves one tab however far it coasts.
+priv const SWIPE_GAP_NS: u64 = 150_000_000
+
+/// Where a tab sits in the header, left to right.
+priv fn header_place(tab: island.Tab) -> u32 {
+    match tab {
+        .Music => 0
+        .Shelf => 1
+        .Timer => 2
+        .Agent => 3
+        .Search => 4
+    }
+}
+
+/// The tabs that are switched on, in the header's order.
+pub fn State.tabs(s: island.State) -> Vec<island.Tab> {
+    let tabs: Vec<island.Tab> = []
+    if s.settings.music { tabs.push(.Music) }
+    if s.zones().shelf { tabs.push(.Shelf) }
+    if s.settings.timer { tabs.push(.Timer) }
+    if s.settings.agent { tabs.push(.Agent) }
+    if s.settings.search { tabs.push(.Search) }
+    tabs
+}
+
+/// The tab beside the shown one, if there is one that way.
+pub fn State.neighbour_tab(s: island.State, right: bool) -> Option<island.Tab> {
+    let tabs = s.tabs()
+    let shown = s.shown_tab()
+    for i in 0..tabs.len() {
+        if shown != .Some(tabs[i]) { continue }
+        if right && i + 1 < tabs.len() { return .Some(tabs[i + 1]) }
+        if !right && i > 0 { return .Some(tabs[i - 1]) }
+    }
+    .None
+}
+
+/// How far the current swipe has got towards changing tab, from -1 (left) to 1 (right).
+pub fn State.swipe_progress(s: island.State) -> f32 {
+    if std.f32.abs(s.swipe_x) >= SWIPE_PT || s.drag is .Some { return 0.0 }
+    let progress = s.swipe_x / SWIPE_PT
+    // With no tab that way it only gives a little.
+    if s.neighbour_tab(progress > 0.0) is .None { progress * 0.25 } else { progress }
+}
+
+/// Whether the fingers have pushed again while a swipe that changed tab was still coasting.
+/// The events do not say, but coasting only slows: speed that fell well off and climbs again
+/// is a new push.
+priv fn pushed_again(mut s: island.State, speed: f32) -> bool {
+    if speed > s.swipe_peak {
+        s.swipe_peak = speed
+        s.swipe_low = speed
+        return false
+    }
+    if speed > s.swipe_low * 2.0 + 3.0 && s.swipe_low < s.swipe_peak / 2.0 { return true }
+    s.swipe_low = std.f32.min(s.swipe_low, speed)
+    false
+}
+
+/// Follows a two-finger swipe, and moves one tab once it has gone far enough.
+priv fn swipe(mut s: island.State, dx: f32, now: island.Now) {
+    let quiet = now.mono_ns - s.swipe_ns
+    let speed = std.f32.abs(dx)
+    let over = if std.f32.abs(s.swipe_x) >= SWIPE_PT {
+        (dx * s.swipe_x < 0.0 && speed >= 4.0) || quiet > SWIPE_GAP_NS || pushed_again(mut s, speed)
+    } else {
+        quiet > SWIPE_HOLD_NS
+    }
+    if over { s.swipe_x = 0.0 }
+    s.swipe_ns = now.mono_ns
+    // This swipe has moved its tab already.
+    if std.f32.abs(s.swipe_x) >= SWIPE_PT { return }
+    s.swipe_x += dx
+    if std.f32.abs(s.swipe_x) < SWIPE_PT { return }
+    s.swipe_peak = speed
+    s.swipe_low = speed
+    if s.drag is .None && s.neighbour_tab(s.swipe_x > 0.0) is .Some(tab) { update(mut s, .Select(tab), now) }
+}
+
 pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
     s.now = now
     match msg {
         .Tick => {
+            // A swipe let go short of the mark springs back.
+            if std.f32.abs(s.swipe_x) < SWIPE_PT && now.mono_ns >= s.swipe_ns + SWIPE_HOLD_NS { s.swipe_x = 0.0 }
             if s.opens_ns is .Some(at) && now.mono_ns >= at { island.open_island(mut s) }
             let was_done = s.timer.phase is .Done
             s.timer.tick(now.mono_ns)
@@ -589,9 +698,19 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
         }
         .Frame => {}
         .Hover(inside) => island.hover(mut s, inside)
+        .PointerBack => {
+            s.held_tall = false
+            s.held_agent = false
+        }
+        .Swipe(dx) => swipe(mut s, dx, now)
         .Select(tab) => {
             let was_search = s.tab == .Search
             let was_agent = s.tab == .Agent
+            if s.shown_tab() is .Some(from) && from != tab {
+                s.tab_step += if header_place(tab) > header_place(from) { 1.0 } else { -1.0 }
+                s.held_tall = s.held_tall || s.is_searching()
+                s.held_agent = s.held_agent || s.is_agent_open()
+            }
             s.tab = tab
             let settle = now.mono_ns + island.close_ns(island.motion_token(s.settings.animation))
             if was_search && tab != .Search { s.search_settles_ns = settle }
@@ -1036,6 +1155,8 @@ fn open_island(mut s: island.State) {
 
 fn close_island(mut s: island.State) {
     s.opens_ns = .None
+    s.held_tall = false
+    s.held_agent = false
     let settle = s.now.mono_ns + island.close_ns(island.motion_token(s.settings.animation))
     if s.tab == .Search { s.search_settles_ns = settle }
     if s.tab == .Agent { s.agent_settles_ns = settle }
@@ -1112,7 +1233,7 @@ pub fn current_turn(conv: island.core.Conversation) -> u64 {
 
 /// The id of the Agent tab's message list.
 pub fn messages_id() -> ui.Id {
-    ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("agent-tab").child("stage").child("main-layer").child("body-card").child("messages-area").child("messages")
+    ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("page").child("agent-tab").child("stage").child("main-layer").child("body-card").child("messages-area").child("messages")
 }
 
 /// Takes the heights the messages were drawn at. True when they must be drawn again.
