@@ -1513,6 +1513,28 @@ test "AgentSend with only attachments sends once, clears them, and keeps them wh
     assert s.agent_attachments == ["/tmp/next.png"]
 }
 
+/// Whether a field asks for the keyboard once `msg` is handled.
+priv fn takes_keyboard(mut s: island.State, move msg: island.Msg) -> bool {
+    s.focus_agent = false
+    s.focus_search = false
+    update(mut s, msg, island.Now { mono_ns: 1 })
+    s.focus_agent || s.focus_search
+}
+
+test "a field keeps the keyboard after a click on a button beside it" {
+    let chat = State { tab: .Agent }
+    assert takes_keyboard(mut chat, .AgentSend) && chat.focus_agent
+    assert takes_keyboard(mut chat, .AgentCancel)
+    assert takes_keyboard(mut chat, .AgentPermission { request_id: "1", option_id: "allow" })
+    assert takes_keyboard(mut chat, .AttachRemove(0))
+    assert takes_keyboard(mut chat, .Pick(.Agent))
+    // The history list has a search field of its own, so only closing it gives it back.
+    assert !takes_keyboard(mut chat, .AgentToggleHistory)
+    assert takes_keyboard(mut chat, .AgentToggleHistory)
+    let search = State { tab: .Search }
+    assert takes_keyboard(mut search, .AttachRemove(0)) && search.focus_search
+}
+
 test "a drop on the Agent tab attaches and leaves the shelf alone" {
     let s = State { tab: .Agent }
     on_native(mut s, .Drop(-100.0, ["/tmp/note.md"]), Now { mono_ns: 1 })

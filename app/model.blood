@@ -454,6 +454,20 @@ pub fn agent_input_id() -> ui.Id {
     ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("page").child("agent-tab").child("composer").child("input-wrap").child("prompt")
 }
 
+/// Whether `msg` comes from a button of the chat or of search. A button keeps the keyboard once
+/// clicked, so what is typed next would go nowhere unless the field takes it back.
+priv fn leaves_field(s: island.State, msg: island.Msg) -> bool {
+    match msg {
+        .AgentSend | .AgentCancel | .AgentRetry | .AgentClear | .AgentPermission { .. } => true
+        .SetAgentModel(_) | .AgentSwitchProvider(_) | .AttachRemove(_) => true
+        .Pick(zone) => zone == .Agent
+        // The chat history and the model list have a search field of their own: only on closing.
+        .AgentToggleHistory => s.agent_history_open
+        .AgentToggleModelPicker => s.agent_model_picker_open
+        _ => false
+    }
+}
+
 /// The desktop's name for a slot's keys, where it holds them.
 pub fn State.desktop_shortcut(s: island.State, slot: island.core.ShortcutSlot) -> str {
     for i in 0..island.core.SHORTCUT_SLOTS.len() {
@@ -817,6 +831,10 @@ priv fn swipe(mut s: island.State, dx: f32, now: island.Now) {
 
 pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
     s.now = now
+    // Asked before the change, which can end the update early or close what was open.
+    if island.leaves_field(s, msg) {
+        if s.shown_tab() == .Some(.Search) { s.focus_search = true } else { s.focus_agent = true }
+    }
     match msg {
         .Tick => {
             // All global shortcuts are let go while one is recorded, so it cannot wait for ever.
