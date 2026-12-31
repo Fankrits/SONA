@@ -52,6 +52,28 @@ priv fn agent(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>
         agent_composer(s, assets, mut v)
     }
     v.on_input_masked(ui.InputMask.keys(), { move ev => agent_key(s, ev) })
+    // A button keeps the keyboard after a click and passes none of this on.
+    v.key(.Escape, ui.Mods {}, escape_action(s))
+    v.key(.Char('n'), ui.Mods { cmd: true }, .AgentNewChat)
+    v.key(.Char('c'), ui.Mods { cmd: true, shift: true }, .AgentCopyLast)
+    if s.agent_permission is .Some(perm) && allow_once(perm) is .Some(i) {
+        v.key(.Enter, ui.Mods { cmd: true }, .AgentPermission { request_id: perm.request_id.clone(), option_id: perm.options[i].option_id.clone() })
+    }
+}
+
+/// Escape closes what is open, then stops the reply, clears the message or closes the island.
+priv fn escape_action(s: island.State) -> island.Msg {
+    if s.agent_history_open {
+        .AgentToggleHistory
+    } else if s.agent_model_picker_open {
+        .AgentToggleModelPicker
+    } else if s.agent_busy {
+        .AgentCancel
+    } else if !island.draft_is_empty(s) {
+        .AgentClear
+    } else {
+        .Hover(false)
+    }
 }
 
 /// The Agent tab's keys, wherever in it they are typed.
@@ -66,17 +88,7 @@ priv fn agent_key(s: island.State, ev: ui.InputEvent) -> ui.Reply<island.Msg> {
             } else if key == .Enter {
                 .Send(.AgentSend)
             } else if key == .Escape {
-                if s.agent_history_open {
-                    .Send(.AgentToggleHistory)
-                } else if s.agent_model_picker_open {
-                    .Send(.AgentToggleModelPicker)
-                } else if s.agent_busy {
-                    .Send(.AgentCancel)
-                } else if !island.draft_is_empty(s) {
-                    .Send(.AgentClear)
-                } else {
-                    .Send(.Hover(false))
-                }
+                .Send(escape_action(s))
             } else if ev.mods.cmd && key == .Char('n') {
                 .Send(.AgentNewChat)
             } else if ev.mods.cmd && ev.mods.shift && key == .Char('c') {

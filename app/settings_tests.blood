@@ -317,6 +317,25 @@ test "Command and Space can open search" {
     assert s.settings.clipboard_shortcut.label(.Mac) == "⌘Space"
 }
 
+/// What the Clipboard shortcut's button makes of typed text while it waits for keys.
+priv fn type_at_recorder(mut s: island.State, text: str, mods: ui.Mods) {
+    let event = ui.InputEvent {
+        kind: .Text { text: text.clone() },
+        x: 0.0, y: 0.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods, time_ns: 0
+    }
+    if island.view.record_reply(event, .Clipboard, true) is .Send(msg) { island.update(mut s, msg, island.Now {}) }
+}
+
+test "Alt with a letter, which Linux delivers as typed text, is recorded" {
+    let s = window_state(.Clipboard)
+    s.os = .Linux
+    island.update(mut s, .RecordShortcut(.Clipboard), island.Now {})
+    type_at_recorder(mut s, "b", ui.Mods {})
+    assert s.shortcut_error == .Some((.Clipboard, "Add Ctrl or Alt"))
+    type_at_recorder(mut s, "B", ui.Mods { opt: true, shift: true })
+    assert s.recording is .None && s.settings.clipboard_shortcut.label(.Linux) == "Alt+Shift+B"
+}
+
 test "keys another action has are refused with its name" {
     let s = window_state(.Clipboard)
     // Search's own keys.

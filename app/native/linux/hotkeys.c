@@ -253,19 +253,19 @@ uint32_t sona_system_hotkey(uint32_t mods, const uint8_t *key, size_t len) {
     return taken;
 }
 
-// A recorded key's name as the Latin layout has it, for the same physical key.
+// A recorded key's name as the Latin layout has it, for the same physical key, without Shift:
+// Alt with a key arrives as the character it types, so Shift+1 comes as "!".
 uint64_t sona_latin_key(const uint8_t *key, size_t len, uint8_t *out, size_t cap) {
-    if (!sona_x.conn || !len || len >= KEY_CAP) return 0;
+    if (!sona_x.conn || !len || len >= KEY_CAP || !cap) return 0;
     char name[KEY_CAP] = { 0 };
     memcpy(name, key, len);
     xcb_keysym_t sym = sona_keysym_of(name);
-    if (sym >= 0x20 && sym < 0x7f) return 0; // Latin already
     Keymap map = keymap_open();
     xcb_keycode_t code = keycode_of(&map, sym);
     uint64_t written = 0;
     for (int column = 0; code && !written && column < map.reply->keysyms_per_keycode; column++) {
         xcb_keysym_t latin = sym_at(&map, code, column);
-        if (latin > 0x20 && latin < 0x7f && cap >= 1) {
+        if (latin > 0x20 && latin < 0x7f) {
             out[0] = (uint8_t)(latin >= 'A' && latin <= 'Z' ? latin - 'A' + 'a' : latin);
             written = 1;
         }

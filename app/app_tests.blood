@@ -1024,6 +1024,37 @@ test "chat history is searched, opens the chat picked, and forgets one or, on a 
     assert s.agent_history.is_empty()
 }
 
+test "the agent tab's keys work after a button has taken the keyboard" {
+    let s = open_state(.Agent)
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let tab = in_content("agent-tab")
+    click(mut w, mut s, assets, tab.child("toolbar").child("history"))
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    assert s.agent_history_open
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Escape })
+    assert !s.agent_history_open
+    click(mut w, mut s, assets, tab.child("composer").child("model-pill"))
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    assert s.agent_model_picker_open
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Escape })
+    assert !s.agent_model_picker_open
+    // Ctrl+N as well, from the history button.
+    s.agent_current = chat("old", "Old")
+    click(mut w, mut s, assets, tab.child("toolbar").child("history"))
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true } })
+    assert s.agent_current.messages.is_empty() && !s.agent_history_open
+    // Typed in the message field, Escape is answered once, not twice.
+    island.update(mut s, .AgentToggleHistory, island.Now {})
+    seen(mut w, mut s, mut sh, assets, .Focus { id: island.agent_input_id() })
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Escape })
+    assert !s.agent_history_open
+}
+
 test "a long model list is searched, and Enter takes the first match" {
     let s = open_state(.Agent)
     for i in 0..8u64 { s.agent_models.push(island.core.AcpModel { id: "m${i}", name: "Model ${i}" }) }

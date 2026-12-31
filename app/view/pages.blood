@@ -97,12 +97,18 @@ priv fn recorder(s: island.State, mut v: ui.View<island.Msg>, slot: island.core.
     v.on_input { move ev => island.view.record_reply(ev, slot, recording) }
 }
 
-priv fn record_reply(ev: ui.InputEvent, slot: island.core.ShortcutSlot, recording: bool) -> ui.Reply<island.Msg> {
+/// What an event at a shortcut's button means.
+pub fn record_reply(ev: ui.InputEvent, slot: island.core.ShortcutSlot, recording: bool) -> ui.Reply<island.Msg> {
     match ev.kind {
         // A press also takes the keyboard, so the keys come here.
         .Down { button: .Left, .. } => .Send(.RecordShortcut(slot))
         .Blur if recording => .Send(.StopRecording(slot))
         .Key { key, .. } if recording => island.view.pressed_reply(key, ev.mods, slot)
+        // On Linux a letter with Alt arrives as typed text, as Blood UI sends it there.
+        .Text { text } if recording && ev.mods.opt => .Send(.SetShortcut {
+            slot
+            shortcut: island.core.Shortcut { key: std.text.lower(text), shift: ev.mods.shift, option: true }
+        })
         // A letter alone or with Shift arrives as typed text.
         .Text { .. } if recording => .Send(.ShortcutRefused)
         _ => .Pass
