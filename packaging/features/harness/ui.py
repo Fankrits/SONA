@@ -109,6 +109,9 @@ class Island:
         self.desk.move(self.centre, self.desk.height - 40)
 
     def open(self):
+        return self._to_stay(self._hover)
+
+    def _hover(self):
         self.desk.move(self.centre, 12)
         opened = wait.until(self.is_open)
         wait.settle(0.6)  # the spring
@@ -132,10 +135,26 @@ class Island:
         return sum(inside) - sum(outside) > 24
 
     def tab(self, name):
-        if not self.is_open():
-            self.open()
-        self.click(f"tab-{name}")
+        def switch():
+            if not self.is_open():
+                self._hover()
+            self.click(f"tab-{name}")
+
+        if name == "settings":
+            switch()  # the gear opens a window instead, and the island closes
+        else:
+            self._to_stay(switch)
         return wait.until(lambda: self.shows_tab(name))
+
+    def _to_stay(self, act):
+        """Does `act`, which leaves the island open, again if the island then closes by itself."""
+        for _ in range(2):
+            result = act()
+            if not self.desk.closed_by_itself(self):
+                return result
+            self.rest()  # it opens again only once the pointer comes back
+            wait.settle(0.3)
+        return act()
 
     def tab_count(self):
         """How many tabs the open island's header shows."""

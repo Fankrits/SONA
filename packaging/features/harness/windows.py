@@ -437,6 +437,14 @@ class Desktop(desktop.Desktop):
             win32.user32.SetForegroundWindow(island)
             wait.settle(0.3)
 
+    def closed_by_itself(self, island):
+        """Under Wine, the Agent and Search tabs can close the island: they take the keyboard, Wine
+        takes it away again some moments later, and Blood UI reads that as the pointer leaving."""
+        if not self.wine:
+            return False
+        wait.settle(0.6)  # past the moment it is taken
+        return not island.is_open()
+
     def key(self, keys):
         """Presses keys such as "ctrl+alt+space" or "Return"."""
         self._keep_keyboard()

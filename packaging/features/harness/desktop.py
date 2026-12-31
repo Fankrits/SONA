@@ -35,6 +35,11 @@ class Desktop:
         self.helpers = []  # for one scenario
         self.dnd = None
 
+    def closed_by_itself(self, island):
+        """Whether the island, just opened or switched, has closed under the pointer. Only Wine
+        does that (see the Windows adapter)."""
+        return False
+
     # ---- The programs ----
 
     def spawn(self, command, keep=False, **options):
