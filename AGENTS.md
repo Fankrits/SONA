@@ -24,6 +24,7 @@ blood lint
 blood run --dev island.main        # the entry is required at the root
 bash packaging/ci/helpers-test.sh  # after changing media/
 bash packaging/macos/selftest.sh   # after changing app/native/ (macOS)
+python3 packaging/features/run.py PROGRAM   # every feature, driving PROGRAM (Linux)
 ```
 
 Linux builds need Clang 19 or later (set `BLOOD_CC`); `packaging/linux/install-deps.sh` sets one up
@@ -40,13 +41,15 @@ The login item and the updater work only in the packaged `.app`.
 | `core/` | pure logic | No UI or OS access (`caps: []`), so it is all testable headless |
 | `media/` | now-playing helpers | Scripts embedded as raw strings, run as a child process |
 | `app/` | window, state, views, native code | `model.blood` is state and update, `view/` only draws, `native/` has one layer per system |
-| `packaging/` | release packages and CI scripts | |
+| `packaging/` | release packages, CI scripts and the feature test (`features/`) | |
 
 ## Things that break if missed
 
 - Each `sona_*` function declared in `app/native/sona.h` needs an implementation on every system,
   or that system fails to link: macOS in `desktop_mac.m`, `pin_mac.m` or `shim_mac.c`, Linux in
   `linux/` and Windows in `windows/` (what both share is in `common/`).
+- The feature test clicks views by position: a layout change updates
+  `packaging/features/harness/ui.py`, and a new feature gets a check in `packaging/features/scenarios/`.
 - A new source file under `app/native/` is listed in `app/package.blood` for its system.
 - A new framework in `app/package.blood` also goes in `packaging/macos/selftest.sh`.
 - `media/macos.blood` must run on bash 3.2. `helpers-test.sh` finds each script by its

@@ -136,6 +136,11 @@ jobs:
             try fedora:latest dist/packages/*.rpm dist/screenshots/rpm.png
             try archlinux:latest dist/packages/*.pkg.tar.zst dist/screenshots/arch.png
             try ubuntu:24.04 dist/packages/*.AppImage dist/screenshots/appimage.png
+      - run:
+          name: Try every feature on the installed package
+          command: |
+            docker run --rm -v "$PWD:/src" -w /src ubuntu:24.04 \
+              bash packaging/linux/feature-test.sh dist/packages/*.deb dist/screenshots/features
       - store-packages
 
   macos:

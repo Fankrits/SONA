@@ -55,7 +55,7 @@ Desktop only. AirDrop and installing updates from inside the app are macOS-only;
 | System | Music source | Tested? |
 |---|---|---|
 | macOS 15+ (Apple Silicon) | Anything macOS treats as Now Playing (including browsers) via [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) | Yes — MacBook with a camera notch running macOS 27, music in Zen Browser |
-| Linux (X11) | Any MPRIS player via `playerctl` (install it separately) | Yes — virtual X display with a real player (mpv); `.deb` and AppImage installed and launched on a clean Ubuntu 24.04 |
+| Linux (X11) | Any MPRIS player via `playerctl` (install it separately) | Yes — virtual X display with a real player (mpv); `.deb` and AppImage installed and launched on a clean Ubuntu 24.04, and every feature tried on the installed `.deb` |
 | Linux (Wayland) | Same as X11 | Not yet on a real compositor — SONA runs through XWayland, so the compositor has the last word on where it sits, and shortcuts go through the desktop's portal |
 | Windows 10/11 | Windows media controls via PowerShell | Not on real hardware yet — built for Windows and run under Wine; the media script was tested only against stand-in sessions, and Blood's Windows target is still experimental |
 
@@ -110,6 +110,15 @@ bash packaging/macos/selftest.sh     # macOS drag-and-drop checks
 bash packaging/ci/helpers-test.sh    # media helper script checks
 ```
 
+### Feature test
+
+[`packaging/features`](packaging/features) drives the built app on a virtual desktop of its own — it clicks, types, drags and copies, with stand-ins for the player, the agent, the file chooser and the network — and checks every feature, saving a screenshot of each failure. CI runs it on the installed Linux package:
+
+```sh
+bash packaging/linux/feature-test.sh dist/packages/*.deb shots   # Ubuntu 24.04: installs, then tests
+python3 packaging/features/run.py PROGRAM --only timer shelf     # some areas, on a build of yours
+```
+
 Linux builds also need Clang 19+ (the UI uses C23 `#embed`), a Vulkan driver, `wgpu-native` v29 in `/usr/local`, and dev headers for Wayland, XCB, xkbcommon, FreeType, HarfBuzz, and Fontconfig. [`packaging/linux/install-deps.sh`](packaging/linux/install-deps.sh) installs them on Ubuntu 22.04.
 
 ## Releasing
@@ -132,7 +141,7 @@ bash packaging/ci/release.sh 0.2.3
 
 That script updates `app/package.blood` and `app/version.blood`, commits, tags `v0.2.3`, and pushes. Don't tag by hand — a bare tag won't bump those two files.
 
-The pipeline builds on Ubuntu 22.04, macOS 15, and Windows Server 2025, installs and smoke-tests each package, and publishes them as a GitHub release. You can set or toggle **Latest** / **Pre-release** from GitHub at any time. The signed macOS update feed lives on its own `updates` release so installed apps can fetch it without signing in (which requires a public repo). Regular branch pushes only check, lint, and test (including macOS on `main`). To test packaging without publishing, trigger the pipeline manually with `package` set to `true`.
+The pipeline builds on Ubuntu 22.04, macOS 15, and Windows Server 2025, installs and smoke-tests each package, runs the feature test on the Linux one, and publishes them as a GitHub release. You can set or toggle **Latest** / **Pre-release** from GitHub at any time. The signed macOS update feed lives on its own `updates` release so installed apps can fetch it without signing in (which requires a public repo). Regular branch pushes only check, lint, and test (including macOS on `main`). To test packaging without publishing, trigger the pipeline manually with `package` set to `true`.
 
 ## Files it writes
 
@@ -159,6 +168,7 @@ app/                   desktop app, state/update model, store, theme, icons, log
                        views (app/view/) and native code (app/native/: the macOS
                        .m files, linux/, windows/ and common/)
 packaging/             app icons, platform installers, Sparkle/adapter scripts, CI
+                       scripts and the feature test (features/)
 .circleci/config.yml   release pipeline
 tools/                 icon generators (gen_icons.py, render_icon.py)
 .claude/skills/blood   Blood language skill (MIT, from toolchain 0.0.25)
