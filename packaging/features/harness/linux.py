@@ -302,9 +302,10 @@ class Desktop:
         wait.settle(0.2)
 
     def swipe(self, forward):
-        """A sideways two-finger swipe over whatever the pointer is on: X reports it as buttons 6 and 7."""
+        """A sideways two-finger swipe over whatever the pointer is on: X reports it as scrolling left
+        (button 6) or right (7), and scrolling right goes forward, to the tab on the right."""
         for _ in range(6):
-            self._xdotool("click", "6" if forward else "7")
+            self._xdotool("click", "7" if forward else "6")
         wait.settle(1.0)
 
     # ---- The clipboard ----

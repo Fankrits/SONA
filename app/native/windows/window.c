@@ -28,6 +28,8 @@ static struct {
     int key_tries;   // turns it has asked for it without getting it
     HWND before;     // what had it
     ULONGLONG raised;
+    bool released;   // the button came up, and the pointer has not moved since
+    LPARAM released_at;
 } island;
 
 // What the pointer thread reads, in screen pixels.
@@ -128,8 +130,22 @@ void sona_window_pointer(bool inside) {
     }
 }
 
+static void bring_forward(HWND window);
+
 static LRESULT CALLBACK island_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_SYSCOMMAND && (wp & 0xfff0) == SC_CLOSE) return 0; // Alt+F4 must not end the app
+    // Another window may have taken the keyboard while the app still wants it: a click on the
+    // island takes it back, as a click on any window does.
+    if (msg == WM_LBUTTONDOWN && island.keys && GetForegroundWindow() != window) bring_forward(window);
+    // Windows reports a move as the button comes up, before the view is drawn again: after a click
+    // that removes its own button (Clear, say), Blood UI takes that move for the pointer leaving.
+    if (msg == WM_LBUTTONUP) {
+        island.released = true;
+        island.released_at = lp;
+    } else if (msg == WM_MOUSEMOVE && island.released) {
+        island.released = false;
+        if (lp == island.released_at) return 0; // nothing moved
+    }
     WNDPROC blood = island.blood;
     if (msg == WM_NCDESTROY) island.window = NULL;
     return CallWindowProcW(blood, window, msg, wp, lp);

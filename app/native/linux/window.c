@@ -324,9 +324,10 @@ void sona_window_event(const xcb_generic_event_t *event) {
         const xcb_button_press_event_t *press = (const void *)event;
         if (press->event != island.window || !(island.flags & SONA_HIT_OPEN)) break;
         if (press->detail != SCROLL_LEFT && press->detail != SCROLL_RIGHT) break;
-        // Signed as Blood UI signs it on Windows: scrolling right is negative.
+        // Signed as Blood UI signs a wheel on macOS and Windows: scrolling right is positive, and
+        // moves to the tab on the right.
         char dx[8];
-        snprintf(dx, sizeof dx, "%d", press->detail == SCROLL_LEFT ? SCROLL_STEP : -SCROLL_STEP);
+        snprintf(dx, sizeof dx, "%d", press->detail == SCROLL_RIGHT ? SCROLL_STEP : -SCROLL_STEP);
         sona_event("swipe", dx);
         break;
     }
