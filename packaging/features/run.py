@@ -38,10 +38,13 @@ class Context:
         self.skip = report.skip
         self.apps = []
 
-    def app(self, settings=None, tray=False, clock=False, prepare=None):
-        """Starts SONA in a new home folder, after ending the one before it: only one can run."""
+    def stop_apps(self):
         for app in self.apps:
             app.stop()
+
+    def app(self, settings=None, tray=False, clock=False, prepare=None):
+        """Starts SONA in a new home folder, after ending the one before it: only one can run."""
+        self.stop_apps()
         self.island.rest()
         app = App(self.desk, self.program, self.folder / str(len(self.apps) + 1), settings, clock)
         self.apps.append(app)
@@ -68,8 +71,7 @@ class Context:
         self.island.close()
 
     def cleanup(self):
-        for app in self.apps:
-            app.stop()
+        self.stop_apps()
         self.desk.stop_helpers()
 
 

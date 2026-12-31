@@ -45,6 +45,7 @@ SETTINGS = {
     "appearance-notch": (560, 226), "appearance-pill": (638, 226),
     "hover-instant": (497, 268), "hover-short": (569, 268), "hover-long": (641, 268),
     "accent-album": (546, 357), "accent-custom": (633, 357), "accent-green": (585, 399),
+    "accent-hue": (592, 441), "accent-strength": (660, 483),  # on their sliders: blue, and nearly full
     # The background's choices, while its tint slider shows below them: not while Black is chosen.
     "background-black": (497, 42, END), "background-tinted": (569, 42, END), "background-fade": (641, 42, END),
     "tint-most": (462, 79, END), "indicator-music": (508, 163, END), "indicator-own": (620, 163, END),
@@ -67,6 +68,7 @@ SETTINGS = {
     "catalog-gemini": (461, 336), "agent-command": (461, 178, TALL), "agent-connect": (648, 250, TALL),
     "agent-shortcut": (614, 72, END), "agent-shortcut-reset": (518, 72, END),
     "send-shortcut": (614, 114, END), "send-shortcut-reset": (518, 114, END), "send-draft": (545, 156, END),
+    "send-clip": (455, 156, END), "send-selection": (635, 156, END),
     "permissions-ask": (289, 281, END), "permissions-edit": (376, 281, END),
     "permissions-read": (462, 281, END), "permissions-all": (548, 281, END),
     "history-keep": (654, 364, END), "history-clear": (636, 406, END),

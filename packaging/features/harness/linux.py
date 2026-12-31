@@ -14,8 +14,8 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from Xlib import X, Xatom, display
-from Xlib.error import DisplayError, XError
+from Xlib import X, XK, Xatom, display
+from Xlib.error import BadAccess, CatchError, DisplayError, XError
 from Xlib.protocol import event
 
 from . import desktop, wait
@@ -189,6 +189,24 @@ class Desktop(desktop.Desktop):
         chooser = SimpleNamespace(opened=False)
         yield chooser
         chooser.opened = bool(wait.until(lambda: len(app.calls("zenity")) > before))
+
+    @contextlib.contextmanager
+    def holding(self, keys):
+        """Holds a global shortcut such as "alt+v", as another program might."""
+        *modifiers, key = keys.split("+")
+        code = self.server.keysym_to_keycode(XK.string_to_keysym(key))
+        mask = sum({"shift": X.ShiftMask, "ctrl": X.ControlMask, "alt": X.Mod1Mask}[name] for name in modifiers)
+        root = self.server.screen().root
+        taken = CatchError(BadAccess)
+        root.grab_key(code, mask, False, X.GrabModeAsync, X.GrabModeAsync, onerror=taken)
+        self.server.sync()
+        if taken.get_error():
+            raise RuntimeError(f"another program holds {keys} already")
+        try:
+            yield
+        finally:
+            root.ungrab_key(code, mask)
+            self.server.sync()
 
     def revealed(self, app, folder):
         """Whether the file manager was asked to show `folder`."""

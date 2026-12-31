@@ -17,6 +17,10 @@ def green(pixel):
     return pixel[1] > 100 and pixel[1] > pixel[0] + 40
 
 
+def blue(pixel):
+    return pixel[2] > 150 and pixel[2] > pixel[0] + 60
+
+
 def tint(pixel):
     """"red", "green" or "grey": the hue of a dim colour."""
     r, g, b = pixel
@@ -110,6 +114,11 @@ def colours(t):
     seek_red, seek_green, disc = controls()
     t.check("or a colour of your own", seek_green > 10 and not seek_red and disc == "green",
             (seek_red, seek_green, disc))
+    t.change("Appearance", "accent-hue", "accent-strength")
+    music_tab(t)
+    mixed = app.setting("accent_hue"), app.setting("accent_strength"), count(t, SEEK, blue)
+    t.check("or one mixed with the sliders", 200 <= mixed[0] <= 235 and mixed[1] >= 88 and mixed[2] > 10, mixed)
+    t.change("Appearance", "accent-green")
     t.change("Appearance", "accent-controls")
     seek_red, seek_green, disc = controls()
     t.check("and the buttons can stay uncoloured", seek_green > 10 and disc == "grey", (seek_green, disc))

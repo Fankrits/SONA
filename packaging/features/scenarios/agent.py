@@ -70,6 +70,10 @@ def chat(t):
     card_up(t)
     island.click("agent-reject")
     t.check("Deny refuses it", wait.until(lambda: app.tools_used()[1:] == [("run", True, False)]), app.tools_used())
+    wait.settle(1.0)
+    desk.type("and go on")  # without clicking the message first
+    desk.key("Return")
+    t.check("and what is typed next is a message again", app.prompted("and go on"), [p for p, _ in app.prompts()])
 
     wait.settle(3.0)  # the green mark of the finished turn fades
     send(t, "wait for the mark")

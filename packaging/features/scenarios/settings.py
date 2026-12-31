@@ -13,9 +13,17 @@ CHOICES = (
     ("Appearance", "indicator-music", "mark_follows_music", True),
     ("Appearance", "corners-regular", "corners", "regular"),
     ("Agent", "send-draft", "agent_send_source", "clipboard-draft"),
+    ("Agent", "send-selection", "agent_send_source", "selection-send"),
+    ("Agent", "send-clip", "agent_send_source", "clipboard-send"),
     ("Agent", "permissions-edit", "agent_approval", "accept-edits"),
     ("Agent", "permissions-all", "agent_approval", "auto-allow"),
 )
+
+
+def warned(window, control):
+    """Whether Settings says in red, left of the shortcut `control`, why its keys cannot be had."""
+    x, y = window.point(control)
+    return any(r > 200 and 70 < g < 140 and 70 < b < 135 for r, g, b in window.desk.region(x - 250, y - 8, 180, 16))
 
 
 def run(t):
@@ -98,6 +106,7 @@ def run(t):
     wait.settle(3.0)
     t.check("and says nothing when up to date", asked and not window.shown())
     shortcuts(t)
+    held_elsewhere(t)
     resets(t)
     choices(t)
     general(t)
@@ -131,12 +140,19 @@ def shortcuts(t):
             and press("alt+v") and island.shows_tab("clipboard"), app.setting("clipboard_shortcut"))
     island.close()
 
-    record("Search", "search-shortcut", "alt+v")
+    t.settings("Search")
+    window.click("search-shortcut")
+    quiet = not warned(window, "search-shortcut")
+    desk.key("alt+v")
+    said = wait.until(lambda: warned(window, "search-shortcut"))
+    window.close()
+    island.close()
     taken = app.setting("search_shortcut") != "option-v" and press("alt+v") and island.shows_tab("clipboard")
     island.close()
     t.check("keys another action has are refused", taken and press("ctrl+alt+space") and island.shows_tab("search"),
             app.setting("search_shortcut"))
     island.close()
+    t.check("and Settings says why", quiet and said, (quiet, said))
 
     record("Agent", "agent-shortcut", "Escape")
     kept = app.setting("agent_shortcut") in (None, "option-j")
@@ -153,6 +169,18 @@ def shortcuts(t):
     t.check("and Send to Agent, to Alt with a letter", app.setting("agent_send_shortcut") == "option-s"
             and app.prompted("sent by new keys"), app.setting("agent_send_shortcut"))
     island.close()
+
+
+def held_elsewhere(t):
+    """Keys that another program, or the system, already has."""
+    t.stop_apps()  # the one running has them
+    with t.desk.holding("alt+v"):
+        t.app()
+        t.settings("Clipboard")
+        said = wait.until(lambda: warned(t.window, "clipboard-shortcut"))
+        t.window.close()
+        t.island.close()
+    t.check("Settings says when another program already has a shortcut's keys", said)
 
 
 def resets(t):

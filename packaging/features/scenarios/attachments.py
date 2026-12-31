@@ -96,3 +96,17 @@ def run(t):
     found = app.prompted("what is in it")
     t.check("in search, Ctrl+Shift+A attaches the highlighted file for the agent",
             found and found[0] == ["budget-probe.txt"], [name for _, name in app.prompts()][-1:])
+
+    island.close()
+    desk.key("ctrl+alt+space")
+    wait.until(lambda: island.shows_tab("search"))
+    desk.key("ctrl+a")
+    desk.type("budget-probe")
+    wait.settle(1.5)
+    desk.key("ctrl+shift+a")
+    wait.settle(0.5)
+    island.click("search-chip-remove")
+    desk.type("? nothing attached")  # without clicking the search first
+    desk.key("Return")
+    found = app.prompted("nothing attached")
+    t.check("and taken off again, leaving the search ready for typing", found and found[0] == [], found)

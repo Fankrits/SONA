@@ -300,6 +300,19 @@ class Desktop(desktop.Desktop):
         return bool(opened)
 
     @contextlib.contextmanager
+    def holding(self, keys):
+        """Holds a global shortcut such as "alt+v", as another program might."""
+        *modifiers, key = keys.split("+")
+        mask = sum({"alt": win32.MOD_ALT, "ctrl": win32.MOD_CONTROL, "shift": win32.MOD_SHIFT}[name]
+                   for name in modifiers)
+        if not win32.user32.RegisterHotKey(None, 1, mask, ord(key.upper())):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield
+        finally:
+            win32.user32.UnregisterHotKey(None, 1)
+
+    @contextlib.contextmanager
     def picking(self, app, paths):
         """Picks `paths` in the file chooser that opens inside the block."""
         chooser = SimpleNamespace(opened=False)
