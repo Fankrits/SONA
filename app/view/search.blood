@@ -174,8 +174,9 @@ priv fn search_bar(s: island.State, assets: island.Assets, mut v: ui.View<island
 
 priv fn search_empty(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     let count = s.search_apps.len()
+    let apps: str = if count == 1 { "app" } else { "apps" }
     let hint: str = if count > 0 {
-        "Search ${count} apps, files, or the web"
+        "Search ${count} ${apps}, files, or the web"
     } else {
         "Type to search apps, files, or the web"
     }
