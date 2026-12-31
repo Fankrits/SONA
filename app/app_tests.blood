@@ -167,6 +167,19 @@ test "the island stays open when its window grows under a still pointer" {
     assert !s.presence.open
 }
 
+test "a shortcut opens search past a pointer resting where the panel grows to" {
+    let s = State {}
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(256, OPEN_W, 464.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    on_native(mut s, .HotkeySearch, Now { mono_ns: 1 })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    // The system can report the resting pointer while the panel is still growing under it.
+    feed(mut w, mut s, assets, .Move { x: OPEN_W / 2.0, y: 300.0 })
+    assert s.presence.open
+}
+
 test "a quick choice sets the time and Start runs it" {
     let s = open_state(.Timer)
     tap(mut s, in_content("timer-tab").child("actions").child("30m"))
