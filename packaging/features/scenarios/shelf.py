@@ -6,7 +6,40 @@ NAME = "shelf"
 GREEN = (32, 192, 64)
 
 
+def settings_page(t):
+    """The choices on the Shelf page, made in the window."""
+    island, desk = t.island, t.desk
+    app = t.app()
+    one = app.work / f"one{desk.document_suffix}"
+    one.write_text("one")
+    t.settings("Shelf")
+    with desk.picking(app, [one]):
+        t.window.click("shelf-add-files")
+    t.check("Settings adds files to the shelf", wait.until(lambda: app.shelf() == [str(one)]), app.shelf())
+    t.window.click("shelf-clear-all")
+    t.check("and clears it", wait.until(lambda: app.shelf() == []), app.shelf())
+    t.window.click("shelf-keep")
+    t.window.click("shelf-take-off")
+    chosen = lambda: (app.setting("keep_shelf"), app.setting("remove_dragged"))
+    t.check("the shelf's choices are saved", wait.until(lambda: chosen() == (False, True)), chosen())
+    t.window.close()
+
+    # A fresh one: under Wine, the pointer can stay where it was once a file chooser has closed.
+    app = t.app()
+    island.open()
+    tabs = island.tab_count()
+    island.close()
+    t.change("Shelf", "shelf-show")
+    dnd = desk.drag_window(app, [one])
+    desk.drag(dnd.source, (island.centre, 12), (island.centre, 100))
+    wait.settle(2.0)
+    island.open()
+    t.check("the shelf can be taken off the island", app.setting("shelf") is False and island.tab_count() == tabs - 1
+            and app.shelf() == [], (island.tab_count(), app.shelf()))
+
+
 def run(t):
+    settings_page(t)
     island, desk = t.island, t.desk
     app = t.app()
     one, two = app.work / f"one{desk.document_suffix}", app.work / "two.pdf"

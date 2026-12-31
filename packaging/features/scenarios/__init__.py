@@ -1,4 +1,6 @@
 """One module for each area of the README's feature list, in the order they run."""
-from . import agent, attachments, clipboard, island, music, search, settings, shelf, system, timer
+from . import (agent, appearance, attachments, clipboard, island, music, permissions, providers, search, settings,
+               shelf, system, timer)
 
-ALL = [island, music, agent, attachments, search, timer, shelf, clipboard, settings, system]
+ALL = [island, appearance, music, agent, providers, permissions, attachments, search, timer, shelf, clipboard,
+       settings, system]

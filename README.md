@@ -112,7 +112,7 @@ bash packaging/ci/helpers-test.sh    # media helper script checks
 
 ### Feature test
 
-[`packaging/features`](packaging/features) drives the built app as a person would — it clicks, types, drags and copies, with stand-ins for the player, the agent, the file chooser and the network — and checks every feature, saving a screenshot of each failure. CI runs it on the installed Linux and Windows packages.
+[`packaging/features`](packaging/features) drives the built app as a person would — it clicks, types, drags and copies, with stand-ins for the player, the agent, the file chooser and the network — and checks every feature above and every choice in Settings, saving a screenshot of each failure. The stand-in agent speaks each agent's own protocol, so what each may do unasked is checked too. CI runs it on the installed Linux and Windows packages. It does not cover macOS.
 
 On Linux it runs on a virtual desktop of its own:
 

@@ -63,6 +63,26 @@ def run(t):
     names = send(t, app, "see many files")
     t.check("a message takes ten files at most", names and len(names) == 10, names and len(names))
 
+    island.tab("agent")
+    picture_shown = lambda: all(abs(a - b) <= 24 for a, b in zip(island.pixel("chip-picture"), (32, 96, 224)))
+    with desk.picking(app, [picture, notes]):
+        island.click("agent-paperclip")
+    t.check("an attached picture shows its thumbnail", wait.until(picture_shown), island.pixel("chip-picture"))
+    island.click("chip-remove")
+    names = send(t, app, "see what is left")
+    t.check("and an attachment can be taken off again", names == ["notes.txt"], names)
+
+    dnd = desk.drag_window(app, [plan])
+    island.tab("search")
+    desk.drag(dnd.source, (island.centre, 12), (island.centre - 80, 100))
+    wait.until(lambda: island.shows_tab("search"))
+    wait.settle(0.8)
+    desk.type("about the drop")
+    desk.key("Return")
+    found = app.prompted("about the drop")
+    t.check("a file dropped on search is attached, and Enter asks about it",
+            found and found[0] == ["plan.pdf"], found)
+
     (app.home / "Documents").mkdir()
     files(app.home / "Documents", "budget-probe.txt")
     island.close()

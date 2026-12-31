@@ -38,8 +38,8 @@ $arguments = (Join-Path $root 'packaging\features\run.py'), "$env:LOCALAPPDATA\P
     '--shots', (Resolve-Path $Shots)
 $test = Start-Process $python -ArgumentList ($arguments | ForEach-Object { "`"$_`"" }) -NoNewWindow -PassThru
 $null = $test.Handle # without it, PowerShell loses the exit code
-if (-not $test.WaitForExit(30 * 60 * 1000)) {
+if (-not $test.WaitForExit(45 * 60 * 1000)) {
     $test.Kill()
-    throw 'the feature test ran for more than 30 minutes'
+    throw 'the feature test ran for more than 45 minutes'
 }
 exit $test.ExitCode

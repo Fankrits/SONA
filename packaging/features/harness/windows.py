@@ -5,10 +5,12 @@ SONA runs some programs by name, which Windows takes only as .exe files: packagi
 feature-test.ps1 builds standins/windows/launcher.c for them and names it in SONA_TEST_LAUNCHER.
 Changes to the registry and the Start menu are undone at the end.
 
-Wine differs in ways that the code below allows for: it cannot draw SONA's window clear around the
-island, it sends the wheel only to the program with the keyboard and takes the keyboard back from
-a window that has just taken it, it keeps no per-user file types and a program's menus to itself,
-it lists no apps or folder windows, and it gives SONA's drag no drop source.
+Wine differs in ways that the code below and the checks allow for: it cannot draw SONA's window
+clear around the island, it sends the wheel only to the program with the keyboard and takes the
+keyboard back from a window that has just taken it, it keeps no per-user file types and a
+program's menus to itself, it lists no apps or folder windows, it gives SONA's drag no drop source,
+it goes on showing a closed window for a while, and once a file chooser has closed it can leave the
+pointer where it was.
 """
 import contextlib
 import ctypes
@@ -34,7 +36,8 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 CLASSES = r"Software\Classes"
 POWERSHELL = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
 DOCUMENT_CLASS = "SonaFeatureDocument"
-KEYS = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "space": 0x20, "Return": 0x0D, "Escape": 0x1B, "Down": 0x28}
+KEYS = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "space": 0x20, "Return": 0x0D, "Escape": 0x1B, "Down": 0x28,
+        "Delete": 0x2E}
 # The tray menu's entries as app/native/common/menu.c lists them: Wine cannot read them.
 MENU_ENTRIES = ("Agent Chat", "Send Clipboard to Agent", "Search", "Show File Shelf", "Add Files…", "Clear Shelf",
                 "Settings…", "Check for Updates…", "About SONA", "Quit SONA")
@@ -95,7 +98,7 @@ class Desktop(desktop.Desktop):
         self.undo = []
         self.launcher = Path(os.environ["SONA_TEST_LAUNCHER"])
         self.wine = hasattr(ctypes.windll.ntdll, "wine_get_version")
-        self.lists_apps = self.reveals = self.drags_out = not self.wine
+        self.lists_apps = self.reveals = self.drags_out = self.see_through = not self.wine
         try:
             self.clicks = folder / "clicks.txt"
             self.spawn([str(PYTHON), str(STANDINS / "windows/backdrop.py"), str(self.clicks)], keep=True)
@@ -118,7 +121,7 @@ class Desktop(desktop.Desktop):
         roaming, local = home / "AppData/Roaming", home / "AppData/Local"
         roaming.mkdir(parents=True)
         local.mkdir(parents=True)
-        env = dict(os.environ)
+        env = {key: value for key, value in os.environ.items() if key != "OPENCODE_CONFIG_CONTENT"}
         env.update(USERPROFILE=str(home), APPDATA=str(roaming), LOCALAPPDATA=str(local), SONA_TEST_DIR=str(work),
                    SONA_TEST_PYTHON=str(PYTHON), SONA_TEST_STANDINS=str(STANDINS),
                    PATH=f"{home / 'bin'};{os.environ['PATH']}")
@@ -133,7 +136,9 @@ class Desktop(desktop.Desktop):
         for name in ("powershell.exe", "curl.exe"):
             for folder in (home, home / "bin"):
                 shutil.copyfile(self.launcher, folder / name)
-        (home / "bin/opencode.cmd").write_bytes(b'@"%SONA_TEST_PYTHON%" "%SONA_TEST_STANDINS%\\agent.py" %*\r\n')
+        for name in desktop.AGENTS:
+            (home / f"bin/{name}.cmd").write_text(
+                f'@"%SONA_TEST_PYTHON%" "%SONA_TEST_STANDINS%\\agent.py" --as {name} %*\n', newline="\r\n")
 
     def add_application(self, app, name, argument):
         """A Start menu entry that opens `argument`, where this desktop lists apps."""
@@ -244,6 +249,15 @@ class Desktop(desktop.Desktop):
         for key in keys:
             win32.user32.PostMessageW(popup, win32.WM_KEYDOWN, KEYS[key], 0)
             wait.settle(0.1)
+
+    def tray_shown(self, app):
+        """Whether the taskbar has SONA's icon, or None where that cannot be asked."""
+        if self.wine:
+            return None
+        window = win32.user32.FindWindowW(MESSAGE_CLASS, None)
+        identifier = win32.NOTIFYICONIDENTIFIER(cbSize=ctypes.sizeof(win32.NOTIFYICONIDENTIFIER), hWnd=window,
+                                                uID=1)
+        return win32.shell32.Shell_NotifyIconGetRect(ctypes.byref(identifier), ctypes.byref(w.RECT())) == 0
 
     def tray_menu(self, app):
         """The labels of the tray menu, or None where another program cannot read them."""
@@ -365,6 +379,16 @@ class Desktop(desktop.Desktop):
         for window in self.windows(title):
             win32.user32.PostMessageW(window, win32.WM_CLOSE, 0, 0)
 
+    def resize_window(self, title, height):
+        """Makes the window's content `height` tall, its top at the top of the screen."""
+        for window in self.windows(title):
+            frame, content = w.RECT(), w.RECT()
+            win32.user32.GetWindowRect(window, ctypes.byref(frame))
+            win32.user32.GetClientRect(window, ctypes.byref(content))
+            border = frame.bottom - frame.top - content.bottom
+            win32.user32.SetWindowPos(window, None, frame.left, 0, frame.right - frame.left, height + border,
+                                      win32.SWP_NOZORDER | win32.SWP_NOACTIVATE)
+
     def catcher(self, rect):
         return Catcher(self.clicks, rect)
 
@@ -417,6 +441,15 @@ class Desktop(desktop.Desktop):
             self._keyboard(flags=win32.KEYEVENTF_UNICODE | win32.KEYEVENTF_KEYUP, scan=unit)
             wait.settle(0.025)
         wait.settle(0.2)
+
+    def scroll(self, x, y, down):
+        """Turns the wheel at (x, y) far enough to reach the end of a page, or its start."""
+        self._keep_keyboard()
+        self.move(x, y)
+        for _ in range(40):
+            self._mouse(win32.MOUSEEVENTF_WHEEL, -120 if down else 120)
+            wait.settle(0.005)
+        wait.settle(0.6)
 
     def swipe(self, forward):
         """A sideways two-finger swipe over the island: turns of the tilt wheel finer than a notch,

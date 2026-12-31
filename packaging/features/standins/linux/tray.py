@@ -1,7 +1,7 @@
 """A system tray (StatusNotifierWatcher and host), standing in for the desktop's.
 
-In the folder $SONA_TEST_DIR it writes the labels of the tray icon's menu to tray.json, and each
-time tray-click.txt appears it picks the menu entry named there.
+In the folder $SONA_TEST_DIR it writes the labels of the tray icon's menu to tray.json, or null
+once the icon goes, and each time tray-click.txt appears it picks the menu entry named there.
 """
 import json
 import os
@@ -60,6 +60,12 @@ def on_register(_connection, sender, _path, _interface, _method, arguments, invo
     GLib.timeout_add(300, read_menu)  # one-shot: it returns None
 
 
+def on_owner(_connection, _sender, _path, _interface, _signal, parameters):
+    name, _, owner = parameters.unpack()
+    if name == item.get("name") and not owner:  # the icon was withdrawn with its name
+        (WORK / "tray.json").write_text("null")
+
+
 def on_property(*arguments):
     return GLib.Variant("b", True) if arguments[4] == "IsStatusNotifierHostRegistered" else GLib.Variant("i", 0)
 
@@ -67,5 +73,7 @@ def on_property(*arguments):
 bus.register_object("/StatusNotifierWatcher", Gio.DBusNodeInfo.new_for_xml(INTERFACE).interfaces[0],
                     on_register, on_property, None)
 Gio.bus_own_name_on_connection(bus, WATCHER, Gio.BusNameOwnerFlags.NONE, None, None)
+bus.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus",
+                     None, Gio.DBusSignalFlags.NONE, on_owner)
 GLib.timeout_add(200, click)
 GLib.MainLoop().run()

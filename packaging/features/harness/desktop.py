@@ -6,6 +6,9 @@ import subprocess
 from . import png, wait
 
 BACKGROUND = (0x2F, 0x4F, 0x6F)
+# The names the stand-in agent is installed under: every agent SONA offers by itself, one from its
+# list of others, and one of the user's own.
+AGENTS = ("opencode", "agy", "claude", "codex", "cursor-agent", "gemini", "my-agent")
 
 
 class DragWindow:
@@ -25,6 +28,7 @@ class Desktop:
     width, height = 1280, 800
     dnd_script = None  # the system's drag-and-drop stand-in
     drags_out = True  # whether a file can be dragged out of SONA here
+    see_through = True  # whether the desktop shows round the island's corners and under its shadow
 
     def __init__(self):
         self.processes = []  # for the whole run

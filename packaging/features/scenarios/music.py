@@ -1,18 +1,12 @@
 """Music: what a player reports on the island, and what the controls ask of the player."""
+import sys
+
 from harness import png, wait
+from harness.music import RED, is_colour, play_red, red, track
 
 NAME = "music"
 
-RED, GREEN = (224, 16, 48), (16, 190, 64)
-LENGTH = 200_000_000  # microseconds, as MPRIS counts
-
-
-def is_colour(pixel, colour):
-    return all(abs(a - b) <= 24 for a, b in zip(pixel, colour))
-
-
-def track(art, title="Midnight City", status="playing"):
-    return {"status": status, "title": title, "artist": "M83", "position": 30_000_000, "length": LENGTH, "art": art}
+GREEN = (16, 190, 64)
 
 
 def run(t):
@@ -77,3 +71,69 @@ def run(t):
     island.tab("music")
     island.click("music-play")
     t.check("choosing Spotify as the source controls only Spotify", spotify.asked("toggle", "spotify"))
+    settings_page(t)
+
+
+def settings_page(t):
+    """The choices on the Media page, made in the window."""
+    island, desk = t.island, t.desk
+    app = t.app(prepare=play_red)
+    art = lambda: island.pixel("closed-art")
+    wait.until(lambda: is_colour(art(), RED))
+
+    def corners():
+        island.tab("music")
+        wait.settle(1.0)
+        return [is_colour(desk.pixel(island.centre + dx, y), RED) for dx, y in ((-200, 61), (-193, 68))]
+
+    shapes = [corners()]
+    for shape in ("square", "circle"):
+        t.change("Media", f"cover-{shape}")
+        shapes.append(corners())
+    t.check("the cover can be rounded, square or a circle",
+            shapes == [[False, True], [True, True], [False, False]] and app.setting("cover_shape") == "circle",
+            (shapes, app.setting("cover_shape")))
+    t.change("Media", "cover-rounded")
+
+    def closed_equalizer():
+        frames = []
+        for _ in range(4):
+            frames.append(island.region(60, 5, 96, 27))
+            wait.settle(0.13)
+        return frames, sum(map(red, frames[-1]))
+
+    t.change("Media", "equalizer-animate")
+    wait.settle(2.5)
+    frames, bars = closed_equalizer()
+    t.check("the equalizer can be kept still", bars > 0 and all(frame == frames[0] for frame in frames), bars)
+    t.change("Media", "closed-equalizer-show")
+    wait.settle(1.0)
+    t.check("or left out", closed_equalizer()[1] == 0, closed_equalizer()[1])
+    t.change("Media", "closed-art-show")
+    wait.settle(1.0)
+    t.check("and so can the closed cover", not is_colour(art(), RED) and app.setting("closed_art") is False, art())
+
+    t.change("Media", "source-spotify")
+    island.tab("music")
+    island.click("music-play")
+    t.check("the source picked in Settings is the one controlled",
+            app.asked("toggle", "spotify") and app.setting("source") == "spotify", app.setting("source"))
+    if sys.platform == "win32":  # Linux has no Apple Music
+        t.change("Media", "source-apple")
+        island.tab("music")
+        island.click("music-play")
+        t.check("Apple Music can be picked too", app.asked("toggle", "music") and app.setting("source") == "music",
+                app.setting("source"))
+    t.change("Media", "source-auto")
+    t.check("and Automatic is one click back", wait.until(lambda: app.setting("source") == "auto"),
+            app.setting("source"))
+
+    island.open()
+    tabs = island.tab_count()
+    island.close()
+    t.change("Media", "media-show")
+    wait.settle(1.0)
+    closed = not is_colour(art(), RED)
+    island.open()
+    t.check("music can be left off the island altogether",
+            closed and island.tab_count() == tabs - 1 and app.setting("music") is False, (closed, island.tab_count()))

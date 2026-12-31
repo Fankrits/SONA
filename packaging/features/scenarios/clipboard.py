@@ -1,7 +1,38 @@
 """Clipboard history: text and pictures, copying again, pinning, passwords, and turning it off."""
 from harness import png, wait
+from harness.ui import lit
 
 NAME = "clipboard"
+
+SECOND_ROW = (-190, 80, 100, 108)  # a second entry's text, left of its buttons
+
+
+def removing(t):
+    """Unpinning, removing and clearing entries."""
+    island, desk = t.island, t.desk
+    app = t.app()
+    holds = lambda text: wait.until(lambda: desk.clipboard() == text)
+    saved = lambda: str(app.saved("clipboard.json"))
+    for word in ("one", "two", "three"):
+        desk.copy(word)
+    island.tab("clipboard")
+    island.click("clipboard-pin-1")
+    pinned = wait.until(lambda: "three" in saved())
+    island.click("clipboard-pin-1")
+    t.check("a pinned entry can be unpinned", pinned and wait.until(lambda: "three" not in saved()), saved())
+    island.click("clipboard-remove-1")
+    island.click("clipboard-row-1")
+    t.check("and any entry removed", holds(b"two"), desk.clipboard())
+    island.click("clipboard-pin-1")
+    wait.until(lambda: "two" in saved())
+    before = lit(island.region(*SECOND_ROW))
+    island.close()
+    t.change("Clipboard", "clipboard-clear-recent")
+    island.tab("clipboard")
+    after = lit(island.region(*SECOND_ROW))
+    island.click("clipboard-row-1")
+    t.check("Settings clears what is not pinned", before and not after and holds(b"two"),
+            (before, after, desk.clipboard()))
 
 
 def run(t):
@@ -74,3 +105,4 @@ def run(t):
     island.click("clipboard-row-2")
     wait.settle(1.0)
     t.check("and nothing was recorded while it was off", desk.clipboard() == b"psi", desk.clipboard())
+    removing(t)

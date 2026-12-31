@@ -27,7 +27,8 @@ WM_APP, MA_NOACTIVATE, MK_LBUTTON, EM_SETSEL, MN_GETHMENU = 0x8000, 3, 1, 0xB1, 
 CF_UNICODETEXT, CF_HDROP, GMEM_MOVEABLE = 13, 15, 2
 SRCCOPY, CAPTUREBLT = 0x00CC0020, 0x40000000
 INPUT_MOUSE, INPUT_KEYBOARD = 0, 1
-MOUSEEVENTF_MOVE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_HWHEEL = 0x1, 0x2, 0x4, 0x1000
+MOUSEEVENTF_MOVE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x1, 0x2, 0x4
+MOUSEEVENTF_WHEEL, MOUSEEVENTF_HWHEEL = 0x800, 0x1000
 KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x2, 0x4
 
 
@@ -59,6 +60,10 @@ class INPUT(ctypes.Structure):
 
     _anonymous_ = ("u",)
     _fields_ = [("type", w.DWORD), ("u", _Union)]
+
+
+class NOTIFYICONIDENTIFIER(ctypes.Structure):
+    _fields_ = [("cbSize", w.DWORD), ("hWnd", w.HWND), ("uID", w.UINT), ("guidItem", ctypes.c_byte * 16)]
 
 
 class BITMAPINFOHEADER(ctypes.Structure):
@@ -140,6 +145,8 @@ _declare(kernel32, "GlobalLock", ctypes.c_void_p, w.HGLOBAL)
 _declare(kernel32, "GlobalUnlock", w.BOOL, w.HGLOBAL)
 _declare(kernel32, "GlobalSize", ctypes.c_size_t, w.HGLOBAL)
 _declare(shell32, "DragQueryFileW", w.UINT, w.HANDLE, w.UINT, w.LPWSTR, w.UINT)
+_declare(shell32, "Shell_NotifyIconGetRect", ctypes.c_long, ctypes.POINTER(NOTIFYICONIDENTIFIER),
+         ctypes.POINTER(w.RECT))
 _declare(shell32, "SHParseDisplayName", ctypes.c_long, w.LPCWSTR, w.LPVOID, ctypes.POINTER(ctypes.c_void_p),
          w.ULONG, ctypes.POINTER(w.ULONG))
 _declare(shell32, "SHBindToParent", ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p,

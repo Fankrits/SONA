@@ -8,6 +8,26 @@ MINUTE = 60
 
 
 def run(t):
+    settings_page(t)
+    counting(t)
+
+
+def settings_page(t):
+    island = t.island
+    app = t.app()
+    t.change("Timer", "timer-open-when-done", "timer-sound")
+    chosen = lambda: (app.setting("open_when_done"), app.setting("timer_sound"))
+    t.check("the timer's choices are saved", wait.until(lambda: chosen() == (False, True)), chosen())
+    island.open()
+    tabs = island.tab_count()
+    island.close()
+    t.change("Timer", "timer-show")
+    island.open()
+    t.check("the timer can be taken off the island",
+            app.setting("timer") is False and island.tab_count() == tabs - 1, island.tab_count())
+
+
+def counting(t):
     island = t.island
     app = t.app({"timer_sound": True}, clock=True)
     countdown = lambda: island.region(40, 6, 96, 26)  # the closed island's right side

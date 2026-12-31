@@ -14,7 +14,10 @@ from gi.repository import Gdk, Gtk  # noqa: E402
 received, files = Path(sys.argv[1]), sys.argv[2:]
 uri_list = [Gtk.TargetEntry.new("text/uri-list", 0, 0)]
 
-window = Gtk.Window(title="feature-dnd", default_width=300, default_height=120, decorated=False)
+# A popup, which no window manager places: GTK refuses a drop on a window it takes to be somewhere
+# else, as it can a managed one the manager has not yet told where it is.
+window = Gtk.Window(type=Gtk.WindowType.POPUP, title="feature-dnd")
+window.set_size_request(300, 120)
 window.move(20, 600)
 halves = Gtk.Box(homogeneous=True)
 window.add(halves)

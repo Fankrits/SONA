@@ -51,6 +51,22 @@ class Context:
             self.desk.tray(app)
         return app.start()
 
+    def settings(self, page):
+        """Opens the Settings window on `page`, from the island's gear."""
+        self.island.open()
+        self.island.click("tab-settings")
+        if not self.window.wait():
+            raise RuntimeError("the gear did not open the Settings window")
+        self.window.click(page)
+
+    def change(self, page, *controls):
+        """Clicks `controls` on a page of the Settings window, then closes it."""
+        self.settings(page)
+        for control in controls:
+            self.window.click(control)
+        self.window.close()
+        self.island.close()
+
     def cleanup(self):
         for app in self.apps:
             app.stop()

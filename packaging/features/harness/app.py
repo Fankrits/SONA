@@ -107,23 +107,20 @@ class App:
         """Whether the music player gets `command` for `source`."""
         return wait.until(lambda: any(made[:2] == (command, source) for made in self.player_commands()))
 
-    def messages(self, method):
-        return [m for m in self._lines("agent.jsonl") if m.get("method") == method]
+    def records(self, event, agent=None):
+        """The `event` lines the stand-in agents (or the one called `agent`) wrote, oldest first."""
+        return [line for line in self._lines("agent.jsonl")
+                if line["event"] == event and agent in (None, line["agent"])]
 
     def prompts(self):
-        """Every message the agent got, as (text, names of the attached files)."""
-        found = []
-        for message in self.messages("session/prompt"):
-            parts = message["params"]["prompt"]
-            text = next(p["text"] for p in parts if p["type"] == "text")
-            text = text.rsplit("\nUser: ", 1)[-1] if text.startswith("Previous conversation") else text
-            found.append((text, [p["name"] for p in parts if p["type"] != "text"]))
-        return found
+        """Every message the agents got, as (text, names of the attached files)."""
+        return [(line["text"], line["files"]) for line in self.records("prompt")]
 
-    def prompted(self, text):
-        """The attached files of the message `text`, once the agent has it, else None."""
-        return wait.until(lambda: next(((names,) for said, names in self.prompts() if said == text), None))
+    def prompted(self, text, agent=None):
+        """The attached files of the message `text`, once an agent (or `agent`) has it, else None."""
+        return wait.until(lambda: next(
+            ((line["files"],) for line in self.records("prompt", agent) if line["text"] == text), None))
 
-    def permission_answers(self):
-        return [m["result"]["outcome"].get("optionId") for m in self._lines("agent.jsonl")
-                if m.get("id") == 900 and "result" in m]
+    def tools_used(self):
+        """Each tool an agent asked about or used, as (kind, whether it asked, whether it might)."""
+        return [(line["kind"], line["asked"], line["allowed"]) for line in self.records("permission")]

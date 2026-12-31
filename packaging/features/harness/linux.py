@@ -124,7 +124,8 @@ class Desktop(desktop.Desktop):
         runtime = home / "run"
         runtime.mkdir(mode=0o700)
         env = {key: value for key, value in os.environ.items()
-               if key not in ("WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP")}
+               if key not in ("WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP",
+                              "OPENCODE_CONFIG_CONTENT")}
         env.update(DISPLAY=self.display, DBUS_SESSION_BUS_ADDRESS=self.bus, HOME=str(home),
                    XDG_CONFIG_HOME=str(home / ".config"), XDG_CACHE_HOME=str(home / ".cache"),
                    XDG_DATA_HOME=str(home / ".local/share"), XDG_RUNTIME_DIR=str(runtime),
@@ -136,7 +137,7 @@ class Desktop(desktop.Desktop):
 
     def install_standins(self, home):
         for source, target in [(STANDINS / "tools.py", home / "bin" / name) for name in TOOLS] + [
-                (STANDINS / "agent.py", home / ".local/bin/opencode")]:
+                (STANDINS / "agent.py", home / ".local/bin" / name) for name in desktop.AGENTS]:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
             target.chmod(0o755)
@@ -161,6 +162,11 @@ class Desktop(desktop.Desktop):
     def tray_menu(self, app):
         file = app.work / "tray.json"
         return wait.until(lambda: file.exists() and json.loads(file.read_text() or "null"), timeout=10)
+
+    def tray_shown(self, app):
+        """Whether the tray has SONA's icon."""
+        file = app.work / "tray.json"
+        return file.exists() and json.loads(file.read_text() or "null") is not None
 
     def tray_click(self, app, label):
         request = app.work / "tray-click.txt"
@@ -237,6 +243,12 @@ class Desktop(desktop.Desktop):
     def catcher(self, rect):
         return Catcher(self.server, rect)
 
+    def resize_window(self, title, height):
+        """Makes the window `height` tall, its top at the top of the screen."""
+        for window in self.windows(title):
+            window.configure(y=0, height=height)
+        self.server.sync()
+
     # ---- The pointer and the keys ----
 
     def _xdotool(self, *args):
@@ -256,6 +268,12 @@ class Desktop(desktop.Desktop):
     def type(self, text):
         self._xdotool("type", "--delay", "25", text)
         wait.settle(0.2)
+
+    def scroll(self, x, y, down):
+        """Turns the wheel at (x, y) far enough to reach the end of a page, or its start."""
+        self.move(x, y)
+        self._xdotool("click", "--repeat", "40", "--delay", "5", "5" if down else "4")
+        wait.settle(0.6)
 
     def swipe(self, forward):
         """A sideways two-finger swipe over whatever the pointer is on: X reports it as scrolling left
