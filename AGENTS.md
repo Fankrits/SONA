@@ -25,6 +25,7 @@ blood run --dev island.main        # the entry is required at the root
 bash packaging/ci/helpers-test.sh  # after changing media/
 bash packaging/macos/selftest.sh   # after changing app/native/ (macOS)
 python3 packaging/features/run.py PROGRAM   # every feature, driving PROGRAM (Linux)
+# on Windows: packaging\windows\feature-test.ps1 -Setup SETUP.exe -Shots DIR  (throwaway machine)
 ```
 
 Linux builds need Clang 19 or later (set `BLOOD_CC`); `packaging/linux/install-deps.sh` sets one up
@@ -50,6 +51,8 @@ The login item and the updater work only in the packaged `.app`.
   `linux/` and Windows in `windows/` (what both share is in `common/`).
 - The feature test clicks views by position: a layout change updates
   `packaging/features/harness/ui.py`, and a new feature gets a check in `packaging/features/scenarios/`.
+- The feature test picks tray entries by their place under Wine: a change to
+  `app/native/common/menu.c` updates `MENU_ENTRIES` in `packaging/features/harness/windows.py`.
 - A new source file under `app/native/` is listed in `app/package.blood` for its system.
 - A new framework in `app/package.blood` also goes in `packaging/macos/selftest.sh`.
 - `media/macos.blood` must run on bash 3.2. `helpers-test.sh` finds each script by its

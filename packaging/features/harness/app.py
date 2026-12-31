@@ -57,7 +57,7 @@ class App:
     def saved(self, name):
         try:
             return json.loads((self.config / name).read_text(encoding="utf-8"))
-        except (FileNotFoundError, json.JSONDecodeError):
+        except (FileNotFoundError, PermissionError, json.JSONDecodeError):  # Windows locks a file being replaced
             return None
 
     def setting(self, key):
@@ -72,7 +72,7 @@ class App:
         """Hands a stand-in its data: player.json, release.json or chooser.json."""
         partial = self.work / f".{name}"
         partial.write_text(json.dumps(value))
-        partial.replace(self.work / name)
+        wait.replace(partial, self.work / name)
 
     def _lines(self, name):
         try:
@@ -87,6 +87,25 @@ class App:
 
     def called(self, program, *args):
         return wait.until(lambda: list(args) in self.calls(program))
+
+    def opened(self):
+        """What SONA asked the system to open, oldest first."""
+        return [args[0] for args in self.calls("xdg-open") if args]
+
+    def player_commands(self):
+        """What the music player was asked, as (command, source) or ("seek", source, seconds)."""
+        return [tuple(args) for args in self.calls("player")]
+
+    def media_script(self):
+        """On Windows, the media helper script SONA started its stand-in with, once it has."""
+        try:
+            return (self.work / "media.ps1").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+
+    def asked(self, command, source="auto"):
+        """Whether the music player gets `command` for `source`."""
+        return wait.until(lambda: any(made[:2] == (command, source) for made in self.player_commands()))
 
     def messages(self, method):
         return [m for m in self._lines("agent.jsonl") if m.get("method") == method]

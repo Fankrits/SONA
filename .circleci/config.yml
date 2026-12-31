@@ -187,6 +187,19 @@ jobs:
           command: |
             $setup = (Get-Item dist\packages\*-setup.exe).FullName
             .\packaging\windows\smoke-test.ps1 -Setup $setup -Shot "$PWD\dist\screenshots\windows.png"
+      - run:
+          # Not yet run on real Windows, so a failure only warns. Make it fail the job once it has passed there.
+          name: Try every feature on the installed app
+          no_output_timeout: 35m
+          command: |
+            try {
+              $setup = (Get-Item dist\packages\*-setup.exe).FullName
+              .\packaging\windows\feature-test.ps1 -Setup $setup -Shots dist\screenshots\features
+              if ($LASTEXITCODE -ne 0) { Write-Warning "the feature test failed ($LASTEXITCODE)" }
+            } catch {
+              Write-Warning "the feature test did not run: $_"
+            }
+            exit 0
       - store-packages
 
   appcast:

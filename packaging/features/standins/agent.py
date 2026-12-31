@@ -12,34 +12,39 @@ Every line it receives is appended to agent.jsonl in the folder $SONA_TEST_DIR.
 """
 import json
 import os
-import select
+import queue
 import sys
+import threading
 from pathlib import Path
 
 WORK = Path(os.environ["SONA_TEST_DIR"])
 SESSION = "stand-in-session"
 PERMISSION_ID = 900
-pending = b""
+incoming = queue.Queue()
+
+
+def listen():
+    """Reads SONA's messages as they come, so that a turn can wait for one and be cancelled."""
+    for line in sys.stdin.buffer:
+        with open(WORK / "agent.jsonl", "ab") as log:
+            log.write(line.rstrip(b"\r\n") + b"\n")
+        incoming.put(json.loads(line))
+    incoming.put(None)
 
 
 def receive(timeout=None):
     """The next message, or None after `timeout` seconds without one."""
-    global pending
-    while b"\n" not in pending:
-        if timeout is not None and not select.select([0], [], [], timeout)[0]:
-            return None
-        chunk = os.read(0, 65536)
-        if not chunk:
-            sys.exit(0)
-        pending += chunk
-    line, pending = pending.split(b"\n", 1)
-    with open(WORK / "agent.jsonl", "ab") as log:
-        log.write(line + b"\n")
-    return json.loads(line)
+    try:
+        message = incoming.get(timeout=timeout)
+    except queue.Empty:
+        return None
+    if message is None:
+        sys.exit(0)  # SONA ended
+    return message
 
 
 def send(**message):
-    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+    sys.stdout.buffer.write((json.dumps({"jsonrpc": "2.0", **message}) + "\n").encode())
     sys.stdout.flush()
 
 
@@ -117,6 +122,7 @@ def answer_prompt(request):
 
 
 def main():
+    threading.Thread(target=listen, daemon=True).start()
     while True:
         message = receive()
         method = message.get("method")

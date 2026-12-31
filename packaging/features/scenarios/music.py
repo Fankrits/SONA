@@ -45,31 +45,35 @@ def run(t):
     t.check("the open island shows the music tab", island.tab("music"))
     t.check("with the cover", wait.until(lambda: is_colour(island.pixel("music-art"), RED)))
     text = lambda: island.region(-30, 70, 170, 100)
-    before = text()
+    before = island.still(-30, 70, 170, 100)
     app.give("player.json", track(cover.as_uri(), title="Another Song Entirely"))
     t.check("the title follows the track", wait.until(lambda: text() != before))
 
     island.click("music-play")
-    t.check("play/pause asks the player", app.called("playerctl", "play-pause"))
+    t.check("play/pause asks the player", app.asked("toggle"))
     island.click("music-next")
-    t.check("next asks the player", app.called("playerctl", "next"))
+    t.check("next asks the player", app.asked("next"))
     island.click("music-previous")
-    t.check("previous asks the player", app.called("playerctl", "previous"))
+    t.check("previous asks the player", app.asked("previous"))
     (start, y), (end, _) = island.point("music-seek-start"), island.point("music-seek-end")
     t.desk.click(start + (end - start) * 3 // 4, y)
-    sought = lambda: [float(args[1]) for args in app.calls("playerctl") if args[0] == "position"]
+    sought = lambda: [made[2] for made in app.player_commands() if made[0] == "seek"]
     t.check("clicking the seek bar seeks there", wait.until(lambda: sought()) and 135 < sought()[-1] < 165,
             sought())
 
-    app.give("player.json", track("https://example.com/cover.png"))
-    island.close()
-    t.check("a cover kept on the web is fetched with curl and shown",
-            wait.until(lambda: is_colour(art(), GREEN)) and any("-o" in args for args in app.calls("curl")), art())
+    if t.desk.web_covers:
+        app.give("player.json", track("https://example.com/cover.png"))
+        island.close()
+        t.check("a cover kept on the web is fetched with curl and shown",
+                wait.until(lambda: is_colour(art(), GREEN)) and any("-o" in args for args in app.calls("curl")), art())
+    else:
+        t.skip("a cover kept on the web", "Windows players hand SONA the picture itself")
+
+    t.desk.check_media_helper(t, app)
 
     spotify = t.app({"source": "spotify"})
     spotify.give("player.json", track(""))
     wait.settle(1.5)
     island.tab("music")
     island.click("music-play")
-    t.check("choosing Spotify as the source controls only Spotify",
-            spotify.called("playerctl", "--player=spotify", "play-pause"))
+    t.check("choosing Spotify as the source controls only Spotify", spotify.asked("toggle", "spotify"))

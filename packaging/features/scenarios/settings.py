@@ -6,11 +6,6 @@ NAME = "settings"
 RELEASES = "github.com/Fankrits/SONA/releases"
 
 
-def installed(program):
-    """Whether SONA runs from where it was installed: only then does it offer to launch at login."""
-    return str(program).startswith(("/usr/", "/opt/")) or str(program).endswith(".AppImage")
-
-
 def run(t):
     island, desk, window = t.island, t.desk, t.window
     app = t.app()
@@ -58,15 +53,20 @@ def run(t):
     t.check("Check for Updates asks GitHub for the latest release",
             wait.until(lambda: any("releases/latest" in arg for args in app.calls("curl") for arg in args)))
     wait.settle(2.0)
-    window.click("about-update")  # the button now offers the download
-    t.check("and links to the newer one", wait.until(
-        lambda: any(RELEASES in args[0] for args in app.calls("xdg-open"))), app.calls("xdg-open"))
+    if desk.opens_links:
+        window.click("about-update")  # the button now offers the download
+        t.check("and links to the newer one",
+                wait.until(lambda: any(RELEASES in target for target in app.opened())), app.opened())
+    else:
+        t.skip("the download link", "the harness cannot stand in for the browser here")
 
     window.click("General")
-    window.click("general-folder")
-    t.check("Show in folder reveals where the settings are", app.called("xdg-open", str(app.config)),
-            app.calls("xdg-open"))
-    if installed(t.program):
+    if desk.reveals:
+        window.click("general-folder")
+        t.check("Show in folder reveals where the settings are", desk.revealed(app, app.config))
+    else:
+        t.skip("Show in folder", "Wine does not open a folder window")
+    if desk.is_installed(t.program):
         entry = desk.start_at_login_entry(app.home)
         window.click("general-login")
         t.check("Launch at login adds SONA to what starts with the session", wait.until(entry.exists))

@@ -112,11 +112,19 @@ bash packaging/ci/helpers-test.sh    # media helper script checks
 
 ### Feature test
 
-[`packaging/features`](packaging/features) drives the built app on a virtual desktop of its own — it clicks, types, drags and copies, with stand-ins for the player, the agent, the file chooser and the network — and checks every feature, saving a screenshot of each failure. CI runs it on the installed Linux package:
+[`packaging/features`](packaging/features) drives the built app as a person would — it clicks, types, drags and copies, with stand-ins for the player, the agent, the file chooser and the network — and checks every feature, saving a screenshot of each failure. CI runs it on the installed Linux and Windows packages.
+
+On Linux it runs on a virtual desktop of its own:
 
 ```sh
 bash packaging/linux/feature-test.sh dist/packages/*.deb shots   # Ubuntu 24.04: installs, then tests
 python3 packaging/features/run.py PROGRAM --only timer shelf     # some areas, on a build of yours
+```
+
+On Windows it runs on the real desktop, so use a CI machine or a throwaway VM, at 100% display scaling: it installs SONA, takes over the pointer and keyboard, and changes a few registry entries, which it puts back. Run `packaging\windows\setup.ps1` once first, for Clang:
+
+```powershell
+.\packaging\windows\feature-test.ps1 -Setup (Get-Item dist\packages\*-setup.exe).FullName -Shots shots
 ```
 
 Linux builds also need Clang 19+ (the UI uses C23 `#embed`), a Vulkan driver, `wgpu-native` v29 in `/usr/local`, and dev headers for Wayland, XCB, xkbcommon, FreeType, HarfBuzz, and Fontconfig. [`packaging/linux/install-deps.sh`](packaging/linux/install-deps.sh) installs them on Ubuntu 22.04.
@@ -141,7 +149,7 @@ bash packaging/ci/release.sh 0.2.3
 
 That script updates `app/package.blood` and `app/version.blood`, commits, tags `v0.2.3`, and pushes. Don't tag by hand — a bare tag won't bump those two files.
 
-The pipeline builds on Ubuntu 22.04, macOS 15, and Windows Server 2025, installs and smoke-tests each package, runs the feature test on the Linux one, and publishes them as a GitHub release. You can set or toggle **Latest** / **Pre-release** from GitHub at any time. The signed macOS update feed lives on its own `updates` release so installed apps can fetch it without signing in (which requires a public repo). Regular branch pushes only check, lint, and test (including macOS on `main`). To test packaging without publishing, trigger the pipeline manually with `package` set to `true`.
+The pipeline builds on Ubuntu 22.04, macOS 15, and Windows Server 2025, installs and smoke-tests each package, runs the feature test on the Linux and Windows ones (on Windows a failure only warns, until it has passed there once), and publishes them as a GitHub release. You can set or toggle **Latest** / **Pre-release** from GitHub at any time. The signed macOS update feed lives on its own `updates` release so installed apps can fetch it without signing in (which requires a public repo). Regular branch pushes only check, lint, and test (including macOS on `main`). To test packaging without publishing, trigger the pipeline manually with `package` set to `true`.
 
 ## Files it writes
 

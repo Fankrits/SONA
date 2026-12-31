@@ -28,9 +28,9 @@ def run(t):
     notes, plan = files(app.work, "notes.txt", "plan.pdf")
     island.tab("agent")
 
-    app.give("chooser.json", [str(notes), str(plan)])
-    island.click("agent-paperclip")
-    t.check("the paperclip opens the file chooser", wait.until(lambda: app.calls("zenity")))
+    with desk.picking(app, [notes, plan]) as chooser:
+        island.click("agent-paperclip")
+    t.check("the paperclip opens the file chooser", chooser.opened)
     wait.settle(1.0)
     names = send(t, app, "see the picked files")
     t.check("and what was picked goes with the message", names == ["notes.txt", "plan.pdf"], names)
@@ -57,8 +57,8 @@ def run(t):
     t.check("a file dropped on the chat is attached", names == ["plan.pdf"], names)
 
     many = files(app.work, *(f"part-{i:02}.txt" for i in range(12)))
-    app.give("chooser.json", list(map(str, many)))
-    island.click("agent-paperclip")
+    with desk.picking(app, many):
+        island.click("agent-paperclip")
     wait.settle(1.5)
     names = send(t, app, "see many files")
     t.check("a message takes ten files at most", names and len(names) == 10, names and len(names))

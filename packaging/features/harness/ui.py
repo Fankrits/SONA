@@ -86,6 +86,16 @@ class Island:
         """The pixels between two offsets from the top centre."""
         return self.desk.region(self.centre + left, top, right - left, bottom - top)
 
+    def still(self, left, top, right, bottom):
+        """The region once it has stopped changing, as a picture to compare later ones with."""
+        picture = self.region(left, top, right, bottom)
+        for _ in range(20):
+            wait.settle(0.3)
+            previous, picture = picture, self.region(left, top, right, bottom)
+            if picture == previous:
+                break
+        return picture
+
 
 class SettingsWindow:
     TITLE = "SONA Settings"

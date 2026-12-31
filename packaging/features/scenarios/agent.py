@@ -26,11 +26,11 @@ def run(t):
     app = t.app({"agent_approval": "ask"})
     transcript = lambda: island.region(-195, 80, 195, 375)
     mark = lambda: island.region(46, 6, 86, 26)  # the closed island's right side
-    blank = mark()
+    blank = island.still(46, 6, 86, 26)
 
     t.check("the agent tab starts the agent", island.tab("agent") and wait.until(
         lambda: app.messages("session/new")))
-    empty = transcript()
+    empty = island.still(-195, 80, 195, 375)
     send(t, "hello there")
     t.check("a message reaches the agent", app.prompted("hello there"))
     t.check("and the reply is shown", wait.until(lambda: transcript() != empty))

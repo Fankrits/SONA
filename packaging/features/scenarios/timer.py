@@ -11,7 +11,7 @@ def run(t):
     island = t.island
     app = t.app({"timer_sound": True}, clock=True)
     countdown = lambda: island.region(40, 6, 96, 26)  # the closed island's right side
-    idle = countdown()
+    idle = island.still(40, 6, 96, 26)
 
     def start(preset, *steps):
         island.tab("timer")
@@ -34,14 +34,26 @@ def run(t):
         t.check(what, not early and wait.until(island.is_open), "it ended early" if early else "it did not end")
         press("dismiss")
 
+    def ticking():
+        first = countdown()
+        wait.settle(1.6)
+        return countdown() != first
+
     island.tab("timer")
     t.check("the timer tab offers Start", island.shows_tab("timer"))
     start("5m")
-    t.check("a running timer counts down on the closed island", countdown() != idle)
+    t.check("a running timer counts down on the closed island", countdown() != idle and ticking())
+    press("pause")
+    t.check("pause holds it", not ticking())
+    press("pause")
+    t.check("and resume lets it run again", ticking())
+    press("reset")
+    t.check("Reset clears the timer", wait.until(lambda: countdown() == idle))
     if app.clock is None:
-        t.skip("the timer running out", "libfaketime is not installed")
+        t.skip("the timer running out", t.desk.clock_missing)
         return
 
+    start("5m")
     ends_after(5, "it opens the island when the 5 minutes are up")
     t.check("and rings", wait.until(lambda: app.calls("pw-play")))
     for preset, minutes in (("10m", 10), ("30m", 30), ("1hr", 60)):
@@ -69,9 +81,8 @@ def run(t):
 
     start("5m")
     press("reset")
-    t.check("Reset clears the timer", countdown() == idle)
     app.clock.advance(10 * MINUTE)
-    t.check("so it never ends", not island.is_open())
+    t.check("a reset timer never ends", not island.is_open())
 
     quiet = t.app({"open_when_done": False}, clock=True)
     start("5m")

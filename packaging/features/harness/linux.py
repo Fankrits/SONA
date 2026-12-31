@@ -4,6 +4,7 @@ compositor and a session bus, and what a person does on it.
 Needs Xvfb, xcompmgr, openbox, xdotool, xclip, dbus-daemon, python3-xlib and python3-gi, and
 libfaketime for the timer to finish without waiting for it.
 """
+import contextlib
 import json
 import os
 import shutil
@@ -11,14 +12,15 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from Xlib import X, Xatom, display
 from Xlib.error import DisplayError, XError
 from Xlib.protocol import event
 
-from . import png, wait
+from . import desktop, wait
+from .desktop import BACKGROUND
 
-BACKGROUND = (0x2F, 0x4F, 0x6F)
 STANDINS = Path(__file__).resolve().parent.parent / "standins"
 TOOLS = ("playerctl", "curl", "zenity", "xdg-open", "pw-play")
 
@@ -38,19 +40,6 @@ class Clock:
         partial.write_text(f"+{self.offset}\n")
         partial.replace(self.file)
         wait.settle(1.0)
-
-
-class Dnd:
-    """The drag-and-drop stand-in's window."""
-
-    def __init__(self, desk, app, files):
-        self.received = app.work / "received.txt"
-        self.received.unlink(missing_ok=True)
-        self.process = desk.spawn([sys.executable, str(STANDINS / "dnd.py"), str(self.received), *map(str, files)],
-                                  env=desk.x_env)
-        left, top, width, height = wait.until(lambda: desk.window("feature-dnd"), timeout=15)
-        self.source = (left + width // 4, top + height // 2)
-        self.target = (left + 3 * width // 4, top + height // 2)
 
 
 class Catcher:
@@ -74,15 +63,15 @@ class Catcher:
         return self.count
 
 
-class Desktop:
-    name = "linux"
-    width, height = 1280, 800
+class Desktop(desktop.Desktop):
+    dnd_script = STANDINS / "linux/dnd.py"
+    document_suffix = ".txt"
+    opens_links = lists_apps = reveals = web_covers = True
+    clock_missing = "libfaketime is not installed"
 
     def __init__(self, folder):
+        super().__init__()
         self.folder = folder
-        self.processes = []
-        self.helpers = []
-        self.dnd = None
         try:
             self._start_session()
         except BaseException:
@@ -126,29 +115,8 @@ class Desktop:
         self.server.sync()
         wait.settle(0.3)
 
-    def spawn(self, command, keep=False, **options):
-        options.setdefault("stdout", subprocess.DEVNULL)
-        options.setdefault("stderr", subprocess.DEVNULL)
-        process = subprocess.Popen(command, **options)
-        (self.processes if keep else self.helpers).append(process)
-        return process
-
-    def stop_helpers(self):
-        """Ends the stand-ins of one scenario."""
-        for process in self.helpers:
-            process.terminate()
-            process.wait()
-        self.helpers.clear()
-        self.dnd = None
-
-    def close(self):
-        self.stop_helpers()
-        for process in reversed(self.processes):
-            process.terminate()
-            try:
-                process.wait(5)
-            except subprocess.TimeoutExpired:
-                process.kill()
+    def run_standin(self, script, *args):
+        return self.spawn([sys.executable, str(script), *map(str, args)], env=self.x_env)
 
     # ---- The app's surroundings ----
 
@@ -173,12 +141,13 @@ class Desktop:
             shutil.copyfile(source, target)
             target.chmod(0o755)
 
-    def add_application(self, home, name, argument):
-        """An application that runs `xdg-open ARGUMENT` when started, so the start is recorded."""
-        entry = home / ".local/share/applications" / f"{name.lower().replace(' ', '-')}.desktop"
+    def add_application(self, app, name, argument):
+        """An application that opens `argument` when started, so the start is recorded."""
+        entry = app.home / ".local/share/applications" / f"{name.lower().replace(' ', '-')}.desktop"
         entry.parent.mkdir(parents=True, exist_ok=True)
         entry.write_text(f"[Desktop Entry]\nType=Application\nName={name}\n"
-                         f"Exec={home / 'bin/xdg-open'} {argument}\n")
+                         f"Exec={app.home / 'bin/xdg-open'} {argument}\n")
+        return True
 
     def clock(self, work, env):
         libraries = sorted(Path("/usr").glob("lib*/**/libfaketimeMT.so.1"))
@@ -186,7 +155,7 @@ class Desktop:
 
     def tray(self, app):
         """Starts a system tray for `app`, before the app itself."""
-        self.spawn([sys.executable, str(STANDINS / "tray.py")], env=app.env)
+        self.spawn([sys.executable, str(STANDINS / "linux/tray.py")], env=app.env)
         wait.settle(1.0)
 
     def tray_menu(self, app):
@@ -199,8 +168,29 @@ class Desktop:
         wait.until(lambda: not request.exists())
         wait.settle(0.8)
 
+    def is_installed(self, program):
+        """Whether SONA runs from where a package puts it: only then does it offer to launch at login."""
+        return str(program).startswith(("/usr/", "/opt/")) or str(program).endswith(".AppImage")
+
     def start_at_login_entry(self, home):
         return home / ".config/autostart/io.github.fankrits.sona.desktop"
+
+    @contextlib.contextmanager
+    def picking(self, app, paths):
+        """Answers, with `paths`, the file chooser that opens inside the block."""
+        before = len(app.calls("zenity"))
+        app.give("chooser.json", [str(path) for path in paths])
+        chooser = SimpleNamespace(opened=False)
+        yield chooser
+        chooser.opened = bool(wait.until(lambda: len(app.calls("zenity")) > before))
+
+    def revealed(self, app, folder):
+        """Whether the file manager was asked to show `folder`."""
+        return app.called("xdg-open", str(folder))
+
+    def select(self, text):
+        """Selects `text` in another program."""
+        self.copy(text, selection="primary")
 
     # ---- The screen ----
 
@@ -208,20 +198,6 @@ class Desktop:
         """The pixels of a rectangle, as a list of (r, g, b) row by row."""
         data = self.server.screen().root.get_image(left, top, width, height, X.ZPixmap, 0xFFFFFFFF).data
         return [(data[i + 2], data[i + 1], data[i]) for i in range(0, len(data), 4)]
-
-    def pixel(self, x, y):
-        return self.region(x, y, 1, 1)[0]
-
-    def shows_desktop(self, x, y):
-        return all(abs(a - b) <= 2 for a, b in zip(self.pixel(x, y), BACKGROUND))
-
-    def island_drawn(self):
-        """The closed island is black at the top centre, in either shape."""
-        return sum(self.pixel(self.width // 2, 16)) < 12
-
-    def screenshot(self, path):
-        rgb = bytes(channel for pixel in self.region(0, 0, self.width, self.height) for channel in pixel)
-        png.write(path, self.width, self.height, rgb)
 
     # ---- Windows ----
 
@@ -261,14 +237,6 @@ class Desktop:
     def catcher(self, rect):
         return Catcher(self.server, rect)
 
-    def drag_window(self, app, files):
-        """The drag-and-drop stand-in offering `files`, in place of the one before."""
-        if self.dnd:
-            self.dnd.process.terminate()
-            self.dnd.process.wait()
-        self.dnd = Dnd(self, app, files)
-        return self.dnd
-
     # ---- The pointer and the keys ----
 
     def _xdotool(self, *args):
@@ -277,20 +245,8 @@ class Desktop:
     def move(self, x, y):
         self._xdotool("mousemove", str(x), str(y))
 
-    def click(self, x, y):
-        self.move(x, y)
-        wait.settle(0.1)
-        self._xdotool("click", "1")
-
-    def drag(self, start, *through):
-        self.move(*start)
-        self._xdotool("mousedown", "1")
-        for x, y in [(start[0] + 16, start[1] - 8), *through]:
-            wait.settle(0.2)
-            self.move(x, y)
-        wait.settle(0.5)
-        self._xdotool("mouseup", "1")
-        wait.settle(0.8)
+    def button(self, down):
+        self._xdotool("mousedown" if down else "mouseup", "1")
 
     def key(self, keys):
         """Presses keys such as "ctrl+alt+space" or "Return"."""
@@ -320,7 +276,7 @@ class Desktop:
         self.copy("".join(f"{Path(path).as_uri()}\r\n" for path in paths), "text/uri-list")
 
     def copy_password(self, text):
-        self.spawn([sys.executable, str(STANDINS / "password.py"), text, "3"], env=self.x_env)
+        self.run_standin(STANDINS / "linux/password.py", text, 3)
         time.sleep(3.5)
 
     def clipboard(self, kind="UTF8_STRING"):

@@ -49,6 +49,8 @@ def run(t):
     desk.copy("eta")
     island.tab("clipboard")
     island.click("clipboard-clear")
+    wait.settle(0.5)
+    t.check("Clear leaves the island open, under the pointer", island.is_open())
     island.click("clipboard-row-2")
     wait.settle(1.0)
     left = desk.clipboard()
