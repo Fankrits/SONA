@@ -140,3 +140,57 @@ test "pinned pictures outlast switching the clipboard off and quitting" {
         assert load_clips(clips_path(SETTINGS_FILE)) == .Some(pinned)
     }
 }
+
+test "the shelf is held only while it is on or its settings page shows it" {
+    provide { std.sys.MemFs, std.sys.SystemStdio } {
+        let photo = std.path.join(std.path.join(drops_dir(SETTINGS_FILE), "one"), "photo.jpg")
+        put(photo)
+        let shelf = island.core.Shelf {}
+        shelf.add([photo.clone()])
+        let written = try save_shelf(shelf_path(SETTINGS_FILE), shelf)
+        assert written.is_ok()
+
+        let s = State {}
+        s.settings.shelf = false
+        let stores = Stores.open(.Some(SETTINGS_FILE), mut s)
+        assert s.shelf.files.is_empty()
+        assert std.sys.Fs.exists(photo) ?? false
+        assert load_shelf(shelf_path(SETTINGS_FILE)) == .Some(shelf.clone())
+
+        // Its settings page counts the files, and lets them go again when left.
+        s.settings_open = true
+        s.page = .Shelf
+        assert stores.load(mut s)
+        assert s.shelf == shelf
+        s.page = .General
+        stores.save(mut s, 0)
+        assert s.shelf.files.is_empty()
+
+        s.settings.shelf = true
+        assert stores.load(mut s)
+        assert s.shelf == shelf
+        update(mut s, .Toggle(.Shelf), Now {})
+        s.page = .General
+        stores.save(mut s, 0)
+        assert s.shelf.files.is_empty()
+        // Quitting with the shelf off leaves the saved list alone.
+        stores.close(mut s)
+        assert load_shelf(shelf_path(SETTINGS_FILE)) == .Some(shelf.clone())
+    }
+}
+
+test "a shelf not kept after a restart is emptied on disk even while it is off" {
+    provide { std.sys.MemFs, std.sys.SystemStdio } {
+        let shelf = island.core.Shelf {}
+        shelf.add(["/tmp/a"])
+        let written = try save_shelf(shelf_path(SETTINGS_FILE), shelf)
+        assert written.is_ok()
+
+        let s = State {}
+        s.settings.shelf = false
+        s.settings.keep_shelf = false
+        let stores = Stores.open(.Some(SETTINGS_FILE), mut s)
+        stores.save(mut s, 0)
+        assert load_shelf(shelf_path(SETTINGS_FILE)) == .Some(island.core.Shelf {})
+    }
+}

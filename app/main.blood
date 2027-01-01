@@ -343,7 +343,6 @@ priv fn run(
     state.command_field.set(state.settings.agent_command)
     // A pipe that gets a byte for each event the system side has waiting, or -1.
     let events_fd = island.Desktop.start(std.bytes.of_str(drops).view_of())
-    if !mac { island.load_tray_icon() }
     let buffer: Vec<u8> = []
     buffer.resize_u8(EVENT_BYTES, 0u8)
     let clip_buf: Vec<u8> = []
@@ -359,6 +358,7 @@ priv fn run(
     let screen_ns: u64 = 0
     let was_open = false
     let trim = island.Trim {}
+    let tray_drawn = false
     let quit = false
     // The first turns look in at once: the window and the display are not known yet.
     runner.set_idle_wait_ms(island.idle_wait_ms(island.Watch { starting: true }, os))
@@ -639,6 +639,11 @@ priv fn run(
         if showing && now >= looked_ns + LOOK_NS {
             looked_ns = now
             if island.look_up(mut state) { redraw = true }
+        }
+        // Linux and Windows draw the tray item themselves, once there is one to show.
+        if !mac && !tray_drawn && state.settings.menu_bar {
+            tray_drawn = true
+            island.load_tray_icon()
         }
         island.Desktop.menu(state.menu_flags())
         if screen is .Some(sc) {

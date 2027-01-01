@@ -1,6 +1,6 @@
 /// The files kept beside the settings: the shelf, the clipboard's pins and pictures and the chat
-/// history. The clipboard and the chats are read only while their feature is on, and are dropped
-/// from memory once it is off and they are saved. Everything is written only when it changes.
+/// history. Each is held only while its feature is on or its settings page shows it, and is
+/// dropped from memory once that ends and it is saved. Everything is written only when it changes.
 namespace island
 
 /// How long a save that failed waits before it is tried again.
@@ -15,19 +15,21 @@ pub struct Stores {
     pinned: Vec<island.core.Clip> = []
     pictures: Vec<str> = []
     chats: Vec<island.core.Conversation> = []
+    shelf_loaded: bool = false
     clips_loaded: bool = false
     chats_loaded: bool = false
     /// A save that failed is tried again from this time on.
     retry_ns: u64 = 0
 }
 
-/// Loads what every start needs. The history is read first, whatever is switched on, as the files
-/// its chats attached must not be swept away as strays.
+/// Loads what every start needs. The history and the shelf are read first, whatever is switched
+/// on, as the files they point at must not be swept away as strays.
 pub fn Stores.open(path: Option<str>, mut s: island.State) -> island.Stores needs { std.sys.Fs, std.sys.Stdio } {
     let stores = island.Stores { path: path.clone(), saved: s.settings.clone() }
     let .Some(file) = path else { return stores }
     stores.load_chats(mut s)
     stores.shelved = island.open_shelf(mut s, file)
+    stores.shelf_loaded = true
     stores.load(mut s)
     stores.drop_unwanted(mut s)
     stores
@@ -35,10 +37,15 @@ pub fn Stores.open(path: Option<str>, mut s: island.State) -> island.Stores need
 
 /// Reads what has just been switched on. True when something was read, so it is drawn.
 pub fn Stores.load(mut st: island.Stores, mut s: island.State) -> bool needs { std.sys.Fs, std.sys.Stdio } {
-    if st.path is .None { return false }
+    let .Some(file) = st.path else { return false }
     let read = false
     if island.wants_chats(s) && !st.chats_loaded {
         st.load_chats(mut s)
+        read = true
+    }
+    if island.wants_shelf(s) && !st.shelf_loaded {
+        st.shelved = island.read_shelf(mut s, file) ?? []
+        st.shelf_loaded = true
         read = true
     }
     if s.settings.clipboard && !st.clips_loaded {
@@ -68,6 +75,16 @@ pub fn Stores.close(move st: island.Stores, mut s: island.State) needs { std.sys
             std.sys.Stdio.eprintln("sona: could not save agent history")
         }
     }
+}
+
+/// The shelf is in memory while it is on, and while its settings page counts its files.
+priv fn wants_shelf(s: island.State) -> bool {
+    s.settings.shelf || (s.settings_open && s.page == .Shelf)
+}
+
+/// What the shelf's file is to hold.
+priv fn kept_shelf(s: island.State) -> Vec<str> {
+    if s.settings.keep_shelf { s.shelf.files.clone() } else { [] }
 }
 
 /// The chats are in memory while the agent is on, and while its settings page shows them.
@@ -104,13 +121,15 @@ priv fn Stores.write(mut st: island.Stores, mut s: island.State, now_ns: u64) ne
             st.saved = s.settings.clone()
         }
     }
-    let shelved: Vec<str> = if s.settings.keep_shelf { s.shelf.files.clone() } else { [] }
-    if shelved != st.shelved {
-        if (try island.save_shelf(island.shelf_path(file), island.core.Shelf { files: shelved.clone() })).is_err() {
-            std.sys.Stdio.eprintln("sona: could not save the shelf")
-            st.retry_ns = now_ns + RETRY_NS
-        } else {
-            st.shelved = shelved
+    if st.shelf_loaded {
+        let shelved = island.kept_shelf(s)
+        if shelved != st.shelved {
+            if (try island.save_shelf(island.shelf_path(file), island.core.Shelf { files: shelved.clone() })).is_err() {
+                std.sys.Stdio.eprintln("sona: could not save the shelf")
+                st.retry_ns = now_ns + RETRY_NS
+            } else {
+                st.shelved = shelved
+            }
         }
     }
     if st.clips_loaded {
@@ -138,8 +157,14 @@ priv fn Stores.write(mut st: island.Stores, mut s: island.State, now_ns: u64) ne
     }
 }
 
-/// Frees the clipboard and the chats of a switched-off feature, once nothing of theirs is unsaved.
+/// Frees the shelf, the clipboard and the chats of a switched-off feature, once nothing of theirs
+/// is unsaved.
 priv fn Stores.drop_unwanted(mut st: island.Stores, mut s: island.State) {
+    if st.shelf_loaded && !island.wants_shelf(s) && island.kept_shelf(s) == st.shelved {
+        st.shelf_loaded = false
+        st.shelved = []
+        s.shelf = island.core.Shelf {}
+    }
     if st.clips_loaded && !s.settings.clipboard && s.clips.pinned == st.pinned {
         st.clips_loaded = false
         st.pinned = []
@@ -154,11 +179,9 @@ priv fn Stores.drop_unwanted(mut st: island.Stores, mut s: island.State) {
     }
 }
 
-/// Restores the shelf and clears away dropped files nothing points at, so the chat history has
-/// to be loaded first. Returns what the shelf file holds. A damaged file is renamed to
-/// `shelf.json.bad`, and while that is there no promised file is removed, since nothing says
-/// which ones are still wanted.
-priv fn open_shelf(mut state: island.State, settings_file: str) -> Vec<str> needs { std.sys.Fs } {
+/// Restores the shelf. Returns what its file holds, or none when the file is damaged and cannot
+/// be set aside as `shelf.json.bad`.
+priv fn read_shelf(mut state: island.State, settings_file: str) -> Option<Vec<str>> needs { std.sys.Fs } {
     let path = island.shelf_path(settings_file)
     let on_disk: Vec<str> = []
     if island.load_shelf(path) is .Some(stored) {
@@ -168,9 +191,17 @@ priv fn open_shelf(mut state: island.State, settings_file: str) -> Vec<str> need
             state.shelf = move stored
         }
     } else if (try std.sys.Fs.rename(path, "${path}.bad")).is_err() {
-        return on_disk
+        return .None
     }
-    if !(std.sys.Fs.exists("${path}.bad") ?? true) {
+    .Some(on_disk)
+}
+
+/// Reads the shelf at the start and clears away dropped files nothing points at, so the chat
+/// history has to be loaded first. While a damaged shelf file is set aside no promised file is
+/// removed, since nothing says which ones are still wanted.
+priv fn open_shelf(mut state: island.State, settings_file: str) -> Vec<str> needs { std.sys.Fs } {
+    let .Some(on_disk) = island.read_shelf(mut state, settings_file) else { return [] }
+    if !(std.sys.Fs.exists("${island.shelf_path(settings_file)}.bad") ?? true) {
         island.prune_drops(island.drops_dir(settings_file), state.shelf, state.agent_history)
     }
     on_disk
