@@ -1,0 +1,39 @@
+/// Which rows of a long list have to be built. A row takes memory and time to draw whether it
+/// shows or not, so only those near what is scrolled to are.
+namespace island.core
+
+/// The rows `first..end`, and the heights of the rows left out above and below them.
+@derive(Copy, Eq, Show)
+pub struct Rows {
+    pub first: u64 = 0
+    pub end: u64 = 0
+    pub above: f32 = 0.0
+    pub below: f32 = 0.0
+}
+
+/// The rows of `heights`, `gap` apart, that reach into the points `top..bottom` of the list. A
+/// span past either end, as just after rows are removed, is moved back onto the list.
+pub fn rows_within(heights: [f32], gap: f32, top: f32, bottom: f32) -> island.core.Rows {
+    let total: f32 = -gap
+    for i in 0..heights.len() { total += heights[i] + gap }
+    let from = std.f32.max(std.f32.min(top, total - (bottom - top)), 0.0)
+    let to = from + (bottom - top)
+    let rows = island.core.Rows {}
+    let y: f32 = 0.0
+    for i in 0..heights.len() {
+        let foot = y + heights[i]
+        if foot <= from {
+            rows.first = i + 1
+            rows.end = i + 1
+            rows.above = foot
+        } else if y < to {
+            rows.end = i + 1
+        } else {
+            rows.below += heights[i] + gap
+        }
+        y = foot + gap
+    }
+    // The gap the list puts before the rows below is its own.
+    rows.below = std.f32.max(rows.below - gap, 0.0)
+    rows
+}

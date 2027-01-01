@@ -190,6 +190,7 @@ priv fn read_scene(mut state: island.State, mut runner: ui.app.Runner<island.Win
         if move leased is .Some(lw) {
             island.read_caret(mut state, lw.session.scene)
             moved = island.read_extent(mut state, lw.session.scene)
+            if island.read_clips(mut state, lw.session.scene) { moved = true }
             runner.restore_slot(ix, move lw)
         }
     }

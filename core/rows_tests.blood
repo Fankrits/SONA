@@ -1,0 +1,30 @@
+namespace island.core
+
+// Ten rows of 30 points, 2 apart: row `i` is at `32 * i`, and the list is 318 points long.
+priv fn ten() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for _ in 0..10 { out.push(30.0) }
+    out
+}
+
+test "only the rows that reach into the span are built, and the rest keep their height" {
+    let rows = ten()
+    assert rows_within(rows.view_of(), 2.0, 0.0, 64.0) == Rows { first: 0, end: 2, below: 254.0 }
+    // Rows 3 to 5 reach into 100..170: above them are three rows and the two gaps between.
+    assert rows_within(rows.view_of(), 2.0, 100.0, 170.0) == Rows { first: 3, end: 6, above: 94.0, below: 126.0 }
+    assert rows_within(rows.view_of(), 2.0, 0.0, 1000.0) == Rows { first: 0, end: 10 }
+}
+
+test "what is left out and what is built add up to the whole list" {
+    let rows = ten()
+    let part = rows_within(rows.view_of(), 2.0, 100.0, 170.0)
+    let built = 30.0 * 3.0 + 2.0 * 2.0
+    assert part.above + 2.0 + built + 2.0 + part.below == 318.0
+}
+
+test "a span past the end, as after rows are removed, shows the last rows" {
+    let rows = ten()
+    assert rows_within(rows.view_of(), 2.0, 900.0, 964.0) == Rows { first: 8, end: 10, above: 254.0 }
+    assert rows_within(rows.view_of(), 2.0, -50.0, 14.0) == Rows { first: 0, end: 2, below: 254.0 }
+    assert rows_within([], 2.0, 0.0, 100.0) == Rows {}
+}

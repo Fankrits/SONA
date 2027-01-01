@@ -9,13 +9,13 @@ test "a click copies, pins and removes on the clipboard tab" {
     update(mut s, .ClipSeen(island.core.text_clip("first")), island.Now {})
     update(mut s, .ClipSeen(island.core.text_clip("second")), island.Now {})
     assert s.is_tall()
-    let row = in_content("clipboard-tab").child("clips").index(1)
+    let row = in_content("clipboard-tab").child("clips").child("rows").index(1)
     tap(mut s, row.child("body"))
     assert s.actions.len() == 1 && s.actions[0] == .CopyText("first") && s.clip_copied == .Some(island.core.text_clip("first"))
     tap(mut s, row.child("pin"))
     assert s.clips.pinned == [island.core.text_clip("first")] && s.clips.recent == [island.core.text_clip("second")]
     // Pinned ones are listed first.
-    tap(mut s, in_content("clipboard-tab").child("clips").index(1).child("remove"))
+    tap(mut s, in_content("clipboard-tab").child("clips").child("rows").index(1).child("remove"))
     assert s.clips.pinned == [island.core.text_clip("first")] && s.clips.recent.is_empty()
 }
 
@@ -32,7 +32,7 @@ test "turning the history off keeps only what is pinned" {
 test "a click on a picture copies the picture" {
     let s = clipboard_state()
     update(mut s, .ClipSeen(island.core.image_clip("/tmp/clips/a.png")), island.Now {})
-    tap(mut s, in_content("clipboard-tab").child("clips").index(0).child("body"))
+    tap(mut s, in_content("clipboard-tab").child("clips").child("rows").index(0).child("body"))
     assert s.actions.len() == 1 && s.actions[0] == .CopyImage("/tmp/clips/a.png")
 }
 
@@ -78,4 +78,21 @@ test "a sum typed into search is answered first, and Enter copies it" {
     assert s.search_results[0].title == "= 36"
     update(mut s, .SearchSubmit, Now { mono_ns: 1 })
     assert s.actions.len() == 1 && s.actions[0] == .CopyText("36") && !s.presence.open
+}
+
+test "only the rows near what shows are built, and more only while the list is on its way" {
+    let s = State {}
+    for i in 0..island.core.CLIP_CAP { s.clips.add(island.core.text_clip("text ${i}")) }
+    // Before the list is drawn: enough rows for the tallest the island gets.
+    assert island.view.clip_rows(s).first == 0
+    let opening = island.view.clip_rows(s).end
+    assert opening < island.core.CLIP_CAP
+    assert scrolled_clips(mut s, 0.0, 0.0, 300.0) && island.view.clip_rows(s).end < opening
+    // A scroll too small to bring another row into reach asks for nothing.
+    assert !scrolled_clips(mut s, 1.0, 1.0, 300.0)
+    assert scrolled_clips(mut s, 1.0, 900.0, 300.0)
+    assert island.view.clip_rows(s).first == 0
+    // Once there, what is far above is let go.
+    assert scrolled_clips(mut s, 900.0, 900.0, 300.0)
+    assert island.view.clip_rows(s).first > 10
 }

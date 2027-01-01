@@ -330,6 +330,11 @@ pub struct State {
     pub clips: island.core.Clips = island.core.Clips {}
     /// The entry last copied from the clipboard tab, to say so beside it.
     pub clip_copied: Option<island.core.Clip> = .None
+    /// How far down the clipboard's list is drawn, where it is heading, and its height. Only the
+    /// rows between the two and near them are built.
+    pub clips_shown: f32 = 0.0
+    pub clips_scroll: f32 = 0.0
+    pub clips_view_h: f32 = 0.0
     /// The pointer is on the island.
     pub hovering: bool = false
     /// The taller or larger tab the island shrank from, while the pointer may still be where
@@ -1493,6 +1498,27 @@ pub fn current_turn(conv: island.core.Conversation) -> u64 {
 /// The id of the Agent tab's message list.
 pub fn messages_id() -> ui.Id {
     ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("page").child("agent-tab").child("stage").child("main-layer").child("body-card").child("messages-area").child("messages")
+}
+
+/// The id of the Clipboard tab's list.
+pub fn clips_id() -> ui.Id {
+    ui.key("island").child("silhouette").child("body").child("expanded").child("content").child("page").child("clipboard-tab").child("clips")
+}
+
+/// Takes where the clipboard's list is scrolled to. True when it needs other rows than it has.
+pub fn read_clips(mut s: island.State, scene: ui.Scene<island.Msg>) -> bool {
+    let list = island.clips_id()
+    let .Some(view) = scene.rect_of(list) else { return false }
+    let .Some(rows) = scene.rect_of(list.child("rows")) else { return false }
+    island.scrolled_clips(mut s, view.y - rows.y, scene.scroll_of(list), view.h)
+}
+
+pub fn scrolled_clips(mut s: island.State, shown: f32, target: f32, view: f32) -> bool {
+    let before = island.view.clip_rows(s)
+    s.clips_shown = shown
+    s.clips_scroll = target
+    s.clips_view_h = view
+    island.view.clip_rows(s) != before
 }
 
 /// Takes the heights the messages were drawn at. True when they must be drawn again.
