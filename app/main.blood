@@ -5,6 +5,8 @@ namespace island
 priv const FOCUS_SPARE_NS: u64 = 200_000_000
 /// Room for one event from the system: a few hundred file paths.
 priv const EVENT_BYTES: u64 = 262144
+/// Room for a copied text and the byte saying what it is. A longer one is left out.
+priv const CLIP_BYTES: u64 = 65536
 /// How often the login item and the updater are read again while the settings window shows.
 priv const LOOK_NS: u64 = 1000000000
 /// How often Linux and Windows read the display again, which can change under the island.
@@ -283,6 +285,8 @@ priv fn system_taken(settings: island.core.Settings) -> Vec<island.core.Shortcut
 /// Takes up what was copied since the last turn. True when there was something.
 priv fn read_copied(mut state: island.State, folder: str, mut buf: Vec<u8>) -> bool needs { island.Desktop } {
     let on: u32 = if state.settings.clipboard { 1 } else { 0 }
+    // The text's buffer is held only while the history is on.
+    if on == 0 { let _ = std.mem.take(mut buf) } else if buf.is_empty() { buf.resize_u8(CLIP_BYTES, 0u8) }
     let name = std.bytes.of_str(folder)
     let len = island.Desktop.read_clipboard(on, name.view_of(), mut buf.view_of_mut())
     if len < 2 { return false }
@@ -342,12 +346,13 @@ priv fn run(
         clips_folder = island.clips_dir(p)
     }
     state.command_field.set(state.settings.agent_command)
-    // A pipe that gets a byte for each event the system side has waiting, or -1.
-    let events_fd = island.Desktop.start(std.bytes.of_str(drops).view_of())
+    // This stays before `start`. At its first large block the Blood runtime has glibc keep freed
+    // memory instead of returning it, once, and `start` puts that back.
     let buffer: Vec<u8> = []
     buffer.resize_u8(EVENT_BYTES, 0u8)
     let clip_buf: Vec<u8> = []
-    clip_buf.resize_u8(65536, 0u8)
+    // A pipe that gets a byte for each event the system side has waiting, or -1.
+    let events_fd = island.Desktop.start(std.bytes.of_str(drops).view_of())
     let assets = island.Assets.new()
     // The settings window's own images: an image belongs to the window it was uploaded to.
     let panel = island.Assets.new()
