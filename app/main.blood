@@ -674,7 +674,7 @@ priv fn run(
         if island.take_events(mut state, mut buffer, mut stale_thumbs) { redraw = true }
         if redraw { runner.invalidate_all() }
         stores.save(mut state, now)
-        if trim.step(mut state, now) { island.Desktop.trim_memory() }
+        if trim.step(mut state, now) { let _ = std.mem.trim_heap() }
         runner.set_idle_wait_ms(island.idle_wait_ms(island.Watch {
             starting: !state.window_ready || screen is .None
             busy: file_search.is_busy() || (acp.is_running() && state.awaits_agent())

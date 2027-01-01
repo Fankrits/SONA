@@ -30,13 +30,6 @@ static void return_freed_memory(void) {
 #endif
 }
 
-// Freed memory among what is still used stays until asked for, as after drawing the open island.
-void sona_trim_memory(void) {
-#ifdef __GLIBC__
-    malloc_trim(0);
-#endif
-}
-
 int32_t sona_start(const uint8_t *drops, size_t len) {
     return_freed_memory();
     char *dir = sona_text(drops, len);

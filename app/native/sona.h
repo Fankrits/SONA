@@ -69,7 +69,6 @@ uint64_t sona_installed_apps(uint8_t *out, size_t cap);
 uint64_t sona_thumbnail(const uint8_t *path, size_t len, uint8_t *out, size_t cap);
 uint64_t sona_airdrop_icon(uint8_t *out, size_t cap);
 void sona_chime(void);
-void sona_trim_memory(void); // hands freed memory back to the system
 
 int32_t sona_login_status(void);
 int32_t sona_set_login(uint32_t on);

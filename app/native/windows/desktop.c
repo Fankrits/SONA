@@ -166,8 +166,6 @@ void sona_chime(void) {
     if (wav) PlaySoundW((LPCWSTR)wav, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
 }
 
-void sona_trim_memory(void) { HeapCompact(GetProcessHeap(), 0); }
-
 // ---- Start at sign-in ----
 
 // The installed program, which the installer puts its licences beside: a build in a source tree

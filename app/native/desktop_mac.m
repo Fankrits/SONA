@@ -11,7 +11,6 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #include <fcntl.h>
-#include <malloc/malloc.h>
 #include <unistd.h>
 
 #define SIDE 96              // a thumbnail's width and height in pixels
@@ -945,10 +944,6 @@ uint64_t sona_airdrop_icon(uint8_t *out, uint64_t cap) {
 
 void sona_chime(void) {
     [[NSSound soundNamed:@"Glass"] play];
-}
-
-void sona_trim_memory(void) {
-    malloc_zone_pressure_relief(NULL, 0); // every zone, as much as there is
 }
 
 // ---- Launch at login ----
