@@ -118,6 +118,17 @@ class Desktop(desktop.Desktop):
     def run_standin(self, script, *args):
         return self.spawn([sys.executable, str(script), *map(str, args)], env=self.x_env)
 
+    def started_by(self, app):
+        found, parents = [], [app.process.pid]
+        while parents:
+            for task in Path(f"/proc/{parents.pop()}/task").glob("*/children"):
+                with contextlib.suppress(OSError):  # it ended while being read
+                    for child in task.read_text().split():
+                        command = Path(f"/proc/{child}/cmdline").read_bytes().replace(b"\0", b" ")
+                        found.append(command.decode(errors="replace")[:80])
+                        parents.append(int(child))
+        return found
+
     # ---- The app's surroundings ----
 
     def environment(self, home, work):

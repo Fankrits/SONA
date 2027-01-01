@@ -42,6 +42,10 @@ class Desktop:
 
     # ---- The programs ----
 
+    def started_by(self, app):
+        """The command lines of the processes SONA has running, or None where that is not looked at."""
+        return None
+
     def spawn(self, command, keep=False, **options):
         options.setdefault("stdout", subprocess.DEVNULL)
         options.setdefault("stderr", subprocess.DEVNULL)

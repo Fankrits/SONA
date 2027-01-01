@@ -131,9 +131,15 @@ def settings_page(t):
     island.open()
     tabs = island.tab_count()
     island.close()
+    helpers = desk.started_by(app)
     t.change("Media", "media-show")
     wait.settle(1.0)
     closed = not is_colour(art(), RED)
     island.open()
     t.check("music can be left off the island altogether",
             closed and island.tab_count() == tabs - 1 and app.setting("music") is False, (closed, island.tab_count()))
+    name = "and then no helper of it is left running"
+    if helpers is None:
+        t.skip(name, "processes are only looked at on Linux")
+    else:
+        t.check(name, helpers and wait.until(lambda: not desk.started_by(app)), (helpers, desk.started_by(app)))
