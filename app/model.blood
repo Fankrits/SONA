@@ -188,9 +188,10 @@ pub enum Msg {
     ShelfAirdrop
     /// Something was copied, here or in another app.
     ClipSeen(island.core.Clip)
-    ClipCopy(island.core.Clip)
-    ClipPin(island.core.Clip)
-    ClipRemove(island.core.Clip)
+    /// The clipboard's buttons name their entry by `Clip.key`.
+    ClipCopy(u64)
+    ClipPin(u64)
+    ClipRemove(u64)
     /// Empties the history but for what is pinned.
     ClipClear
     /// Choose files in a panel, for the shelf or to send.
@@ -1304,12 +1305,18 @@ pub fn update(mut s: island.State, msg: island.Msg, now: island.Now) {
             if s.clip_copied != .Some(clip.clone()) { s.clip_copied = .None }
             s.clips.add(clip)
         }
-        .ClipCopy(clip) => {
-            s.clip_copied = .Some(clip.clone())
-            s.actions.push(if clip.image { .CopyImage(clip.body.clone()) } else { .CopyText(clip.body.clone()) })
+        .ClipCopy(key) => {
+            if s.clips.find(key) is .Some(clip) {
+                s.clip_copied = .Some(clip.clone())
+                s.actions.push(if clip.image { .CopyImage(clip.body.clone()) } else { .CopyText(clip.body.clone()) })
+            }
         }
-        .ClipPin(clip) => s.clips.toggle_pin(clip)
-        .ClipRemove(clip) => s.clips.remove(clip)
+        .ClipPin(key) => {
+            if s.clips.find(key) is .Some(clip) { s.clips.toggle_pin(clip) }
+        }
+        .ClipRemove(key) => {
+            if s.clips.find(key) is .Some(clip) { s.clips.remove(clip) }
+        }
         .ClipClear => s.clips.recent = []
         .ShelfAirdrop => {
             if !s.shelf.files.is_empty() { s.actions.push(.Airdrop(s.shelf.files.clone())) }

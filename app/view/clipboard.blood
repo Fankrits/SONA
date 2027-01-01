@@ -25,8 +25,11 @@ priv fn clipboard(s: island.State, assets: island.Assets, mut v: ui.View<island.
                     let rows = clip_rows(s)
                     if rows.above > 0.0 { v.spacer("above", .Fill, .Fixed { pt: rows.above }) }
                     for i in rows.first..rows.end {
-                        let clip = if i < pinned { s.clips.pinned[i].clone() } else { s.clips.recent[i - pinned].clone() }
-                        clip_row(s, assets, mut v, i, clip, i < pinned)
+                        if i < pinned {
+                            clip_row(s, assets, mut v, i, s.clips.pinned[i], true)
+                        } else {
+                            clip_row(s, assets, mut v, i, s.clips.recent[i - pinned], false)
+                        }
                     }
                     if rows.below > 0.0 { v.spacer("below", .Fill, .Fixed { pt: rows.below }) }
                 }
@@ -58,7 +61,9 @@ priv fn clip_height(image: bool) -> f32 { if image { CLIP_IMAGE_ROW_H } else { C
 /// The text or picture, which a click copies, with its pin and remove buttons beside it.
 priv fn clip_row(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, i: u64, clip: island.core.Clip, pinned: bool) {
     let preview: str = if clip.image { "picture" } else { island.core.clip_preview(clip.body) }
-    let copied = s.clip_copied == .Some(clip.clone())
+    let copied = if s.clip_copied is .Some(done) { done == clip } else { false }
+    // The tree keeps these messages, so they name the entry instead of holding its text.
+    let key = clip.key()
     v.row_ix(i, ui.Box { h: .Fixed { pt: clip_height(clip.image) }, gap: 2.0, align: .Center }) { mut v =>
         let look = v.style(ui.Style { radius: 8.0, hover_bg: .Some(island.gray(island.HOVER)), clip_children: true })
         v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: look }) { mut v =>
@@ -79,13 +84,13 @@ priv fn clip_row(s: island.State, assets: island.Assets, mut v: ui.View<island.M
                 v.text("copied", "Copied", small)
             }
         }
-        v.on_click(.ClipCopy(clip.clone()))
+        v.on_click(.ClipCopy(key))
         v.describe_click_label("Copy ${preview}")
         let pin = island.view.Button { side: 24.0, glyph: 13.0, ink: if pinned { 1.0 } else { island.ICON_DIM } }
         let icon: island.Icon = if pinned { .Pinned } else { .Pin }
         let label: str = if pinned { "Unpin ${preview}" } else { "Pin ${preview}" }
-        icon_button(mut v, assets, "pin", label, icon, pin, .ClipPin(clip.clone()))
+        icon_button(mut v, assets, "pin", label, icon, pin, .ClipPin(key))
         let remove = island.view.Button { side: 24.0, glyph: 11.0, ink: island.ICON_DIM }
-        icon_button(mut v, assets, "remove", "Remove ${preview}", .Close, remove, .ClipRemove(clip.clone()))
+        icon_button(mut v, assets, "remove", "Remove ${preview}", .Close, remove, .ClipRemove(key))
     }
 }

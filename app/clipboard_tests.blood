@@ -22,7 +22,7 @@ test "a click copies, pins and removes on the clipboard tab" {
 test "turning the history off keeps only what is pinned" {
     let s = clipboard_state()
     update(mut s, .ClipSeen(island.core.text_clip("keep")), island.Now {})
-    update(mut s, .ClipPin(island.core.text_clip("keep")), island.Now {})
+    update(mut s, .ClipPin(island.core.text_clip("keep").key()), island.Now {})
     update(mut s, .ClipSeen(island.core.text_clip("drop")), island.Now {})
     update(mut s, .Toggle(.Clipboard), island.Now {})
     assert !s.settings.clipboard && s.clips.pinned == [island.core.text_clip("keep")] && s.clips.recent.is_empty()

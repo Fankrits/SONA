@@ -32,6 +32,16 @@ test "a picture is not the same entry as the text of its path" {
     assert c.recent.len() == 2 && c.images() == ["/a/1.png"]
 }
 
+test "an entry is found by its key until it leaves the list" {
+    let c = Clips {}
+    c.add(image_clip("/a/1.png"))
+    c.add(text_clip("/a/1.png"))
+    assert c.find(image_clip("/a/1.png").key()) == .Some(image_clip("/a/1.png"))
+    assert c.find(text_clip("/a/1.png").key()) == .Some(text_clip("/a/1.png"))
+    c.remove(text_clip("/a/1.png"))
+    assert c.find(text_clip("/a/1.png").key()) is .None
+}
+
 test "only pinned entries are saved, exactly as copied" {
     let c = Clips {}
     c.add(text_clip("secret-ish"))
