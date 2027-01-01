@@ -29,7 +29,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Blood 0.0.26
+## Blood 0.0.28
 
 The programs contain code from [Blood](https://github.com/anomalyco/blood)'s standard library and
 its `ui`, `image`, `svg` and `motion` packages, Copyright (c) 2026 Anomaly, under the MIT License.

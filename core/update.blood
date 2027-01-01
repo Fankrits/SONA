@@ -1,0 +1,42 @@
+/// Reading what GitHub says about the newest release, for Linux and Windows, where no updater
+/// is built in.
+namespace island.core
+
+/// The part of the `releases/latest` answer that is needed.
+@derive(std.Json)
+priv struct ReleaseFile {
+    tag_name: str = ""
+}
+
+/// The release's tag, or none for an answer without one.
+pub fn release_tag(json: str) -> Option<str> {
+    let file = std.json.decode<ReleaseFile>(json) ?? ReleaseFile {}
+    if file.tag_name.is_empty() { .None } else { .Some(file.tag_name) }
+}
+
+/// The version a release tag names, `0.4.0` for `v0.4.0`, when it is a later one than
+/// `version`. A tag that is not numbers and dots is not.
+pub fn newer_version(tag: str, version: str) -> Option<str> {
+    let name: str = if tag.starts_with("v") { tag[1..tag.len()].clone() } else { tag }
+    let latest = island.core.version_numbers(name)
+    let current = island.core.version_numbers(version)
+    for i in 0..std.num.max(latest.len(), current.len()) {
+        let a = if i < latest.len() { latest[i] } else { 0 }
+        let b = if i < current.len() { current[i] } else { 0 }
+        if a != b {
+            return if a > b && !latest.is_empty() { .Some(name) } else { .None }
+        }
+    }
+    .None
+}
+
+/// The numbers of a dotted version, or none at all if any part is not one.
+priv fn version_numbers(version: str) -> Vec<u64> {
+    let numbers: Vec<u64> = []
+    for part in version.split(".") {
+        let number: Option<u64> = try std.num.parse_u64(part)
+        let .Some(n) = number else { return [] }
+        numbers.push(n)
+    }
+    numbers
+}

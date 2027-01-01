@@ -26,7 +26,9 @@ tree=$work/tree
 install -D -m 755 "$binary" "$tree/usr/bin/sona"
 patchelf --remove-rpath "$tree/usr/bin/sona"
 strip "$tree/usr/bin/sona"
-install -D -m 644 "$here/sona.desktop" "$tree/usr/share/applications/sona.desktop"
+# Named after the app id, which is how desktop portals find it.
+desktop=io.github.fankrits.sona.desktop
+install -D -m 644 "$here/$desktop" "$tree/usr/share/applications/$desktop"
 icons=$tree/usr/share/icons/hicolor
 install -D -m 644 "$root/packaging/icon/sona.svg" "$icons/scalable/apps/sona.svg"
 mkdir -p "$icons/256x256/apps"
@@ -45,7 +47,7 @@ done
 appdir=$work/SONA.AppDir
 cp -a "$tree" "$appdir"
 ln -s usr/bin/sona "$appdir/AppRun"
-cp "$here/sona.desktop" "$root/packaging/icon/sona.svg" "$appdir/"
+cp "$here/$desktop" "$root/packaging/icon/sona.svg" "$appdir/"
 cp "$icons/256x256/apps/sona.png" "$appdir/.DirIcon"
 fetch https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage \
     ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0 "$work/appimagetool"

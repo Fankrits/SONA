@@ -52,6 +52,28 @@ priv fn agent(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>
         agent_composer(s, assets, mut v)
     }
     v.on_input_masked(ui.InputMask.keys(), { move ev => agent_key(s, ev) })
+    // A button keeps the keyboard after a click and passes none of this on.
+    v.key(.Escape, ui.Mods {}, escape_action(s))
+    v.key(.Char('n'), ui.Mods { cmd: true }, .AgentNewChat)
+    v.key(.Char('c'), ui.Mods { cmd: true, shift: true }, .AgentCopyLast)
+    if s.agent_permission is .Some(perm) && allow_once(perm) is .Some(i) {
+        v.key(.Enter, ui.Mods { cmd: true }, .AgentPermission { request_id: perm.request_id.clone(), option_id: perm.options[i].option_id.clone() })
+    }
+}
+
+/// Escape closes what is open, then stops the reply, clears the message or closes the island.
+priv fn escape_action(s: island.State) -> island.Msg {
+    if s.agent_history_open {
+        .AgentToggleHistory
+    } else if s.agent_model_picker_open {
+        .AgentToggleModelPicker
+    } else if s.agent_busy {
+        .AgentCancel
+    } else if !island.draft_is_empty(s) {
+        .AgentClear
+    } else {
+        .Hover(false)
+    }
 }
 
 /// The Agent tab's keys, wherever in it they are typed.
@@ -66,17 +88,7 @@ priv fn agent_key(s: island.State, ev: ui.InputEvent) -> ui.Reply<island.Msg> {
             } else if key == .Enter {
                 .Send(.AgentSend)
             } else if key == .Escape {
-                if s.agent_history_open {
-                    .Send(.AgentToggleHistory)
-                } else if s.agent_model_picker_open {
-                    .Send(.AgentToggleModelPicker)
-                } else if s.agent_busy {
-                    .Send(.AgentCancel)
-                } else if !island.draft_is_empty(s) {
-                    .Send(.AgentClear)
-                } else {
-                    .Send(.Hover(false))
-                }
+                .Send(escape_action(s))
             } else if ev.mods.cmd && key == .Char('n') {
                 .Send(.AgentNewChat)
             } else if ev.mods.cmd && ev.mods.shift && key == .Char('c') {
@@ -116,7 +128,7 @@ priv fn agent_body(s: island.State, assets: island.Assets, mut v: ui.View<island
                 let h = type_style(mut v, 13.0, ui.FACE_MEDIUM, island.BRIGHT)
                 let sub = type_style(mut v, 11.5, ui.FACE_REGULAR, island.SECONDARY)
                 v.text("heading", "Ask ${island.preset_name(s.settings.agent_preset)}", h)
-                v.text("hint", "Start a conversation or send from Search with ⌘↵", sub)
+                v.text("hint", "Start a conversation or send from Search with ${enter_keys(s.os)}", sub)
                 suggestion_chips(mut v)
             }
             return
@@ -281,7 +293,7 @@ priv fn chat_row(s: island.State, assets: island.Assets, mut v: ui.View<island.M
                 let bubble_box = ui.Box { w: .Hug, max_w: 320.0, gap: if has_files && has_text { 5.0 } else { 0.0 }, align: if has_files { .End } else { .Start }, style: bubble }
                 v.col("bubble", bubble_box) { mut v =>
                     if has_files {
-                        chat_msg_files(assets, mut v, msg.files)
+                        chat_msg_files(assets, mut v, s.os, msg.files)
                     }
                     if has_text || !has_files {
                         let txt = type_style(mut v, 13.0, ui.FACE_REGULAR, island.BRIGHT)
@@ -603,7 +615,7 @@ priv fn agent_history_list(s: island.State, assets: island.Assets, mut v: ui.Vie
     }
 }
 
-priv fn chat_msg_files(assets: island.Assets, mut v: ui.View<island.Msg>, files: [str]) {
+priv fn chat_msg_files(assets: island.Assets, mut v: ui.View<island.Msg>, os: island.core.Os, files: [str]) {
     let count = files.len()
     if count == 0 { return }
     let widths: Vec<f32> = []
@@ -616,9 +628,9 @@ priv fn chat_msg_files(assets: island.Assets, mut v: ui.View<island.Msg>, files:
             v.row_ix(r, ui.Box { w: .Hug, gap: CHAT_FILE_GAP, align: .Center, justify: .End }) { mut v =>
                 for i in breaks[r]..breaks[r + 1] {
                     if island.core.is_image_path(files[i]) {
-                        chat_file_tile(assets, mut v, i, files[i])
+                        chat_file_tile(assets, mut v, os, i, files[i])
                     } else {
-                        chat_file_chip(assets, mut v, i, files[i])
+                        chat_file_chip(assets, mut v, os, i, files[i])
                     }
                 }
             }
@@ -626,15 +638,15 @@ priv fn chat_msg_files(assets: island.Assets, mut v: ui.View<island.Msg>, files:
     }
 }
 
-priv fn chat_file_tile(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64, path: str) {
+priv fn chat_file_tile(assets: island.Assets, mut v: ui.View<island.Msg>, os: island.core.Os, i: u64, path: str) {
     v.col("f-${i}", ui.Box { w: .Fixed { pt: CHAT_FILE_TILE }, h: .Fixed { pt: CHAT_FILE_TILE } }) { mut v =>
         picture_tile(assets, mut v, path, CHAT_FILE_TILE)
     }
     v.on_click(.RevealFile(path.clone()))
-    v.describe_click_label("Show ${island.core.file_name(path)} in Finder")
+    v.describe_click_label("Show ${island.core.file_name(path)} in ${island.core.file_manager(os)}")
 }
 
-priv fn chat_file_chip(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64, path: str) {
+priv fn chat_file_chip(assets: island.Assets, mut v: ui.View<island.Msg>, os: island.core.Os, i: u64, path: str) {
     let name = island.core.file_name(path)
     let chip_st = v.style(ui.Style {
         bg: .Some(island.gray(0x2b))
@@ -661,7 +673,7 @@ priv fn chat_file_chip(assets: island.Assets, mut v: ui.View<island.Msg>, i: u64
         v.text("name", label, text_st)
     }
     v.on_click(.RevealFile(path.clone()))
-    v.describe_click_label("Show ${name} in Finder")
+    v.describe_click_label("Show ${name} in ${island.core.file_manager(os)}")
 }
 
 /// The message field's keys: those that work across its lines, then the tab's.
@@ -821,7 +833,7 @@ priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<is
     let lines = island.core.draft_rows(s.agent_draft)
     // Several lines make a box that grows, with the buttons along its bottom.
     let tall = lines > 1
-    let left: f32 = if s.mac { 6.0 } else { 14.0 }
+    let left: f32 = 6.0
     let bar = v.style(if tall {
         ui.Style {
             bg: .Some(bar_fill)
@@ -849,12 +861,10 @@ priv fn agent_composer(s: island.State, assets: island.Assets, mut v: ui.View<is
         pad: ui.Insets.xy(0.0, if tall { 1.0 } else { 6.0 })
     })
     // What the lines have for width: the box less its insets and buttons.
-    let text_w = island.core.AGENT_W - 2.0 * island.core.CONTENT_INSET - (if s.mac { 122.0 } else { 94.0 })
+    let text_w = island.core.AGENT_W - 2.0 * island.core.CONTENT_INSET - 122.0
     v.row("composer", ui.Box { h: if tall { .Hug } else { .Fixed { pt: AGENT_COMPOSER_H } }, gap: 8.0, align: if tall { .End } else { .Center }, style: bar }) { mut v =>
-        if s.mac {
-            let attach_btn = island.view.Button { side: 28.0, glyph: 13.0, fill: 0x1a, ink: island.ICON_DIM }
-            icon_button(mut v, assets, "attach", "Attach files", .Paperclip, attach_btn, .Pick(.Agent))
-        }
+        let attach_btn = island.view.Button { side: 28.0, glyph: 13.0, fill: 0x1a, ink: island.ICON_DIM }
+        icon_button(mut v, assets, "attach", "Attach files", .Paperclip, attach_btn, .Pick(.Agent))
         v.col("input-wrap", ui.Box { w: .Fill, justify: .Center }) { mut v =>
             let here = s.agent_draft.above.len()
             // A window of lines around the caret's.

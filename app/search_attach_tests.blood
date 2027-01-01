@@ -54,33 +54,28 @@ priv fn search_sample_results() -> Vec<island.core.SearchResult> {
 
 priv fn search_state_with_results() -> island.State {
     let s = open_state(.Search)
-    s.mac = true
     s.search_field.set("a")
     s.search_results = search_sample_results()
     s
 }
 
-test "search bar paperclip shows only when mac and agent-in-search are enabled" {
+test "search bar paperclip shows whenever agent-in-search is on, on every system" {
     let id = search_bar_id().child("attach")
 
-    let on = open_state(.Search)
-    on.mac = true
-    let w_on = search_open_scene(on)
-    assert !(w_on.rect_of(id) is .None)
-    search_tap_at(mut on, id)
-    assert on.actions == [.Pick(.Agent)]
-
-    let no_mac = open_state(.Search)
-    no_mac.mac = false
-    assert search_open_scene(no_mac).rect_of(id) is .None
+    for os in [island.core.Os.Mac, island.core.Os.Linux, island.core.Os.Windows] {
+        let on = open_state(.Search)
+        on.os = os
+        let w_on = search_open_scene(on)
+        assert !(w_on.rect_of(id) is .None)
+        search_tap_at(mut on, id)
+        assert on.actions == [.Pick(.Agent)]
+    }
 
     let no_agent = open_state(.Search)
-    no_agent.mac = true
     no_agent.settings.agent = false
     assert search_open_scene(no_agent).rect_of(id) is .None
 
     let no_in_search = open_state(.Search)
-    no_in_search.mac = true
     no_in_search.settings.agent_in_search = false
     assert search_open_scene(no_in_search).rect_of(id) is .None
 }
@@ -296,7 +291,6 @@ test "search layout keeps Ask row and highlighted result inside the island acros
     for max_r in [3u64, 6, 8] {
         for chip_n in [0u64, 1, 2, 3, 10] {
             let s = open_state(.Search)
-            s.mac = true
             s.settings.search_max = max_r
             s.search_field.set("f")
             let res: Vec<island.core.SearchResult> = []
@@ -341,4 +335,17 @@ test "search layout keeps Ask row and highlighted result inside the island acros
             assert found_last
         }
     }
+}
+
+test "Ctrl+V in search takes the clipboard off macOS, and macOS pastes by itself" {
+    let s = open_state(.Search)
+    s.os = .Linux
+    search_send_key(mut s, .Char { ch: 'v' }, ui.Mods { cmd: true })
+    assert s.search_paste
+    island.paste_search(mut s, "report")
+    assert s.search_field.value == "report" && s.search_selected == 0
+
+    let mac = open_state(.Search)
+    search_send_key(mut mac, .Char { ch: 'v' }, ui.Mods { cmd: true })
+    assert !mac.search_paste
 }

@@ -1,0 +1,119 @@
+/// Reading freedesktop `.desktop` files, which describe the applications installed on Linux.
+namespace island.core
+
+/// What search needs of an application's desktop file.
+@derive(Eq, Show)
+pub struct DesktopEntry {
+    pub name: str
+    pub icon: str = ""
+}
+
+/// The entry of an application that menus list, or none for one that is hidden, not an
+/// application, without a name or nothing to run. `desktop` is `XDG_CURRENT_DESKTOP`, such as
+/// `ubuntu:GNOME`, and `lang` the locale, such as `de_DE.UTF-8`, for its translated name.
+pub fn parse_desktop_entry(text: str, desktop: str, lang: str) -> Option<island.core.DesktopEntry> {
+    let in_entry = false
+    let name = ""
+    let translated = ""
+    let translated_rank: u64 = 0
+    let icon = ""
+    let kind = ""
+    let runnable = false
+    let hidden = false
+    let locale = island.core.locale_of(lang)
+    let language: str = if island.core.index_of(locale, "_") is .Some(at) { locale[0..at].clone() } else { locale.clone() }
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if line.starts_with("[") {
+            in_entry = line == "[Desktop Entry]"
+            continue
+        }
+        if !in_entry || line.starts_with("#") { continue }
+        let .Some(at) = island.core.index_of(line, "=") else { continue }
+        let key: str = line[0..at].trim().clone()
+        let value: str = line[at + 1..line.len()].trim().clone()
+        match key {
+            "Type" => kind = value
+            "Name" => name = island.core.unescape_entry(value)
+            "Icon" => icon = value
+            "Exec" => runnable = runnable || !value.is_empty()
+            "DBusActivatable" => runnable = runnable || value == "true"
+            "NoDisplay" | "Hidden" => hidden = hidden || value == "true"
+            "OnlyShowIn" => hidden = hidden || !island.core.lists_any(value, desktop)
+            "NotShowIn" => hidden = hidden || island.core.lists_any(value, desktop)
+            _ => {
+                if !locale.is_empty() && key == "Name[${locale}]" {
+                    translated = island.core.unescape_entry(value)
+                    translated_rank = 2
+                } else if translated_rank < 2 && !language.is_empty() && key == "Name[${language}]" {
+                    translated = island.core.unescape_entry(value)
+                    translated_rank = 1
+                }
+            }
+        }
+    }
+    if !translated.is_empty() { name = translated }
+    if kind != "Application" || hidden || !runnable || name.is_empty() { return .None }
+    .Some(island.core.DesktopEntry { name, icon })
+}
+
+/// Sizes of the hicolor theme to take an app's picture from, best first.
+priv const ICON_SIZES: [str; 6] = ["128x128", "256x256", "96x96", "64x64", "48x48", "scalable"]
+
+/// The files that could hold the picture a desktop entry names, best first: the name itself
+/// when it is a path, else the hicolor theme and the pixmaps under each of `data_dirs`.
+pub fn icon_candidates(icon: str, data_dirs: [str]) -> Vec<str> {
+    if icon.is_empty() || icon.contains("..") { return [] }
+    if icon.starts_with("/") { return [icon.clone()] }
+    let out: Vec<str> = []
+    for i in 0..data_dirs.len() {
+        for size in ICON_SIZES {
+            let kind: str = if size == "scalable" { "svg" } else { "png" }
+            out.push("${data_dirs[i]}/icons/hicolor/${size}/apps/${icon}.${kind}")
+        }
+    }
+    for i in 0..data_dirs.len() {
+        out.push("${data_dirs[i]}/pixmaps/${icon}.png")
+        out.push("${data_dirs[i]}/pixmaps/${icon}.svg")
+    }
+    out
+}
+
+priv fn index_of(text: str, needle: str) -> Option<u64> { try text.find(needle) }
+
+/// The `de_DE` of `de_DE.UTF-8@euro`, or "" for the `C` locale.
+priv fn locale_of(lang: str) -> str {
+    let end: u64 = lang.len()
+    if island.core.index_of(lang, ".") is .Some(at) { end = std.num.min(end, at) }
+    if island.core.index_of(lang, "@") is .Some(at) { end = std.num.min(end, at) }
+    let locale: str = lang[0..end].clone()
+    if locale == "C" || locale == "POSIX" { "" } else { locale }
+}
+
+/// Whether the `;` separated list names any of the `:` separated desktops.
+priv fn lists_any(list: str, desktops: str) -> bool {
+    let names = list.split(";")
+    for current in desktops.split(":") {
+        if !current.is_empty() && names.contains(current.clone()) { return true }
+    }
+    false
+}
+
+/// Desktop files write `\s`, `\n`, `\t`, `\r` and `\\` for those characters.
+priv fn unescape_entry(value: str) -> str {
+    if !value.contains("\\") { return value.clone() }
+    let out = ""
+    let escaped = false
+    for c in value.chars() {
+        let code: u32 = c
+        if escaped {
+            escaped = false
+            out.push_char(std.text.Char(if code == 's' { ' ' } else if code == 'n' { 10 } else if code == 't' { 9 } else if code == 'r' { 13 } else { code }))
+        } else if code == '\\' {
+            escaped = true
+        } else {
+            out.push_char(c)
+        }
+    }
+    out
+}

@@ -27,11 +27,11 @@ pub fn settings_window(s: island.State, assets: island.Assets, mut v: ui.View<is
 }
 
 /// Only macOS draws the window buttons over the content.
-priv fn top_of(s: island.State) -> f32 { if s.mac { TITLEBAR_H } else { 20.0 } }
+priv fn top_of(s: island.State) -> f32 { if s.os is .Mac { TITLEBAR_H } else { 20.0 } }
 
 priv fn sidebar(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     // Left clear on macOS so the material shows through; painted elsewhere.
-    let paint = v.style(ui.Style { bg: if s.mac { .None } else { .Some(island.gray(island.TILE)) } })
+    let paint = v.style(ui.Style { bg: if s.os is .Mac { .None } else { .Some(island.gray(island.TILE)) } })
     let pad = ui.Insets { left: 10.0, top: top_of(s), right: 10.0, bottom: 10.0 }
     v.col("sidebar", ui.Box { w: .Fixed { pt: SIDEBAR_W }, h: .Fill, gap: 2.0, pad, style: paint }) { mut v =>
         nav(s, assets, mut v, "general", "General", .Gear, .General)
@@ -40,10 +40,8 @@ priv fn sidebar(s: island.State, assets: island.Assets, mut v: ui.View<island.Ms
         nav(s, assets, mut v, "timer", "Timer", .Timer, .Timer)
         nav(s, assets, mut v, "search", "Search", .Search, .Search)
         nav(s, assets, mut v, "agent", "Agent", .Agent, .Agent)
-        if s.mac {
-            nav(s, assets, mut v, "clipboard", "Clipboard", .Clipboard, .Clipboard)
-            nav(s, assets, mut v, "shelf", "Shelf & AirDrop", .Tray, .Shelf)
-        }
+        nav(s, assets, mut v, "clipboard", "Clipboard", .Clipboard, .Clipboard)
+        nav(s, assets, mut v, "shelf", if s.os is .Mac { "Shelf & AirDrop" } else { "Shelf" }, .Tray, .Shelf)
         nav(s, assets, mut v, "about", "About", .Info, .About)
     }
 }

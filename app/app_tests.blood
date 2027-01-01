@@ -10,6 +10,14 @@ priv fn open_state(tab: island.Tab) -> island.State {
     island.State { presence: island.core.Presence { open: true }, tab }
 }
 
+/// The open island with four tabs to step through: Music, Timer, Search and Agent.
+priv fn four_tabs(tab: island.Tab) -> island.State {
+    let s = open_state(tab)
+    s.settings.shelf = false
+    s.settings.clipboard = false
+    s
+}
+
 /// The id of `key` inside the open island's content.
 priv fn in_content(key: str) -> ui.Id {
     let content = ui.key("island").child("silhouette").child("body").child("expanded").child("content")
@@ -159,6 +167,19 @@ test "the island stays open when its window grows under a still pointer" {
     assert !s.presence.open
 }
 
+test "a shortcut opens search past a pointer resting where the panel grows to" {
+    let s = State {}
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(256, OPEN_W, 464.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    on_native(mut s, .HotkeySearch, Now { mono_ns: 1 })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    // The system can report the resting pointer while the panel is still growing under it.
+    feed(mut w, mut s, assets, .Move { x: OPEN_W / 2.0, y: 300.0 })
+    assert s.presence.open
+}
+
 test "a quick choice sets the time and Start runs it" {
     let s = open_state(.Timer)
     tap(mut s, in_content("timer-tab").child("actions").child("30m"))
@@ -224,10 +245,12 @@ test "every icon rasterizes to something visible" {
 test "settings survive a restart" {
     provide { std.sys.MemFs } {
         let path = "/home/ada/.config/sona/settings.json"
-        assert load_settings(path) == island.core.Settings {}
+        assert load_settings(path, .Mac) == island.core.Settings {}
+        // Linux and Windows open search with Ctrl+Alt+Space, as Option alone is the window menu.
+        assert load_settings(path, .Linux) == island.core.default_settings(.Linux)
         let written = try save_settings(path, island.core.Settings { shape: .Pill })
         assert written.is_ok()
-        assert load_settings(path).shape == .Pill
+        assert load_settings(path, .Windows).shape == .Pill
     }
 }
 
@@ -262,7 +285,7 @@ test "a hover delay opens the island only after the pointer rests" {
 }
 
 test "a finished timer can leave the island closed and chime" {
-    let s = State { mac: true }
+    let s = State {}
     s.settings.open_when_done = false
     s.settings.timer_sound = true
     update(mut s, .StartTimer(5), Now {})
@@ -282,7 +305,7 @@ test "moving away closes an island that opened by itself" {
 }
 
 test "switching music off leaves out its tab" {
-    let s = open_state(.Music)
+    let s = four_tabs(.Music)
     s.settings.music = false
     assert s.shown_tab() == .Some(.Timer)
     let assets = island.Assets.new()
@@ -725,7 +748,7 @@ test "agent tab renders AI elements: plan, context strip, chain of thought, term
 
 test "what an agent names is opened only when it is a web address" {
     let now = island.Now { mono_ns: 1 }
-    let s = island.State { now, mac: true }
+    let s = island.State { now }
     island.update(mut s, .AgentOpenAuth("https://example.com"), now)
     island.update(mut s, .AgentOpenAuth("/tmp/x.command"), now)
     assert s.actions[0] == .OpenFile("https://example.com")
@@ -1001,6 +1024,37 @@ test "chat history is searched, opens the chat picked, and forgets one or, on a 
     assert s.agent_history.is_empty()
 }
 
+test "the agent tab's keys work after a button has taken the keyboard" {
+    let s = open_state(.Agent)
+    let assets = island.Assets.new()
+    let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    let tab = in_content("agent-tab")
+    click(mut w, mut s, assets, tab.child("toolbar").child("history"))
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    assert s.agent_history_open
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Escape })
+    assert !s.agent_history_open
+    click(mut w, mut s, assets, tab.child("composer").child("model-pill"))
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    assert s.agent_model_picker_open
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Escape })
+    assert !s.agent_model_picker_open
+    // Ctrl+N as well, from the history button.
+    s.agent_current = chat("old", "Old")
+    click(mut w, mut s, assets, tab.child("toolbar").child("history"))
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, { s, mut v => island.view.draw(s, assets, mut v) })
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true } })
+    assert s.agent_current.messages.is_empty() && !s.agent_history_open
+    // Typed in the message field, Escape is answered once, not twice.
+    island.update(mut s, .AgentToggleHistory, island.Now {})
+    seen(mut w, mut s, mut sh, assets, .Focus { id: island.agent_input_id() })
+    seen(mut w, mut s, mut sh, assets, .Key { key: .Escape })
+    assert !s.agent_history_open
+}
+
 test "a long model list is searched, and Enter takes the first match" {
     let s = open_state(.Agent)
     for i in 0..8u64 { s.agent_models.push(island.core.AcpModel { id: "m${i}", name: "Model ${i}" }) }
@@ -1099,7 +1153,7 @@ test "a long reply stays at its end, holds still when scrolled up, and jumps bac
 }
 
 test "one swipe moves one tab, in the header's order, and stops at the ends" {
-    let s = open_state(.Timer)
+    let s = four_tabs(.Timer)
     let ms: u64 = 1_000_000
     island.update(mut s, .Swipe(80.0), island.Now { mono_ns: 1000 * ms })
     assert s.tab == .Timer && s.swipe_progress() == 0.5
@@ -1127,8 +1181,17 @@ test "one swipe moves one tab, in the header's order, and stops at the ends" {
     assert s.tab == .Agent
 }
 
+test "sideways scrolling the system reports swipes between tabs" {
+    let s = four_tabs(.Timer)
+    let ms: u64 = 1_000_000
+    for i in 0..5 {
+        island.on_native(mut s, .Swipe(32.0), island.Now { mono_ns: (1000 + i * 10) * ms })
+    }
+    assert s.tab == .Agent
+}
+
 test "the circle sits behind the chosen tab, and stretches towards the next in a swipe" {
-    let s = open_state(.Timer)
+    let s = four_tabs(.Timer)
     let assets = island.Assets.new()
     let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
     w.prefer(.Instant)
@@ -1202,7 +1265,7 @@ priv fn push(mut s: island.State, mut at: u64, deltas: [f32]) {
 }
 
 test "a second swipe counts while the first one is still coasting" {
-    let s = open_state(.Timer)
+    let s = four_tabs(.Timer)
     let at: u64 = 1000
     push(mut s, mut at, [8.0, 30.0, 60.0, 70.0])
     assert s.tab == .Agent
@@ -1215,7 +1278,7 @@ test "a second swipe counts while the first one is still coasting" {
 }
 
 test "a gentle second swipe counts too" {
-    let s = open_state(.Timer)
+    let s = four_tabs(.Timer)
     let at: u64 = 1000
     push(mut s, mut at, [8.0, 30.0, 60.0, 70.0, 60.0, 45.0, 34.0, 25.0, 18.0])
     assert s.tab == .Agent
@@ -1228,7 +1291,7 @@ test "a gentle second swipe counts too" {
 
 test "a swipe to a smaller tab leaves the island open under the pointer" {
     let assets = island.Assets.new()
-    let s = open_state(.Agent)
+    let s = four_tabs(.Agent)
     let w = ui.Scene.open<island.Msg>(512, OPEN_W, 480.0)
     w.prefer(.Instant)
     let sh = ui.FakeShell {}
@@ -1264,7 +1327,6 @@ test "after a swipe the island still closes once the pointer leaves where it was
 
 test "one swipe that speeds up and coasts still moves one tab" {
     let s = open_state(.Music)
-    s.mac = true
     let at: u64 = 1000
     push(mut s, mut at, [4.0, 20.0, 45.0, 90.0, 140.0, 180.0, 200.0, 170.0, 150.0, 120.0, 90.0, 60.0, 62.0, 40.0, 20.0, 21.0, 8.0, 3.0, 1.0, 1.0])
     assert s.tab == .Shelf
@@ -1451,8 +1513,30 @@ test "AgentSend with only attachments sends once, clears them, and keeps them wh
     assert s.agent_attachments == ["/tmp/next.png"]
 }
 
+/// Whether a field asks for the keyboard once `msg` is handled.
+priv fn takes_keyboard(mut s: island.State, move msg: island.Msg) -> bool {
+    s.focus_agent = false
+    s.focus_search = false
+    update(mut s, msg, island.Now { mono_ns: 1 })
+    s.focus_agent || s.focus_search
+}
+
+test "a field keeps the keyboard after a click on a button beside it" {
+    let chat = State { tab: .Agent }
+    assert takes_keyboard(mut chat, .AgentSend) && chat.focus_agent
+    assert takes_keyboard(mut chat, .AgentCancel)
+    assert takes_keyboard(mut chat, .AgentPermission { request_id: "1", option_id: "allow" })
+    assert takes_keyboard(mut chat, .AttachRemove(0))
+    assert takes_keyboard(mut chat, .Pick(.Agent))
+    // The history list has a search field of its own, so only closing it gives it back.
+    assert !takes_keyboard(mut chat, .AgentToggleHistory)
+    assert takes_keyboard(mut chat, .AgentToggleHistory)
+    let search = State { tab: .Search }
+    assert takes_keyboard(mut search, .AttachRemove(0)) && search.focus_search
+}
+
 test "a drop on the Agent tab attaches and leaves the shelf alone" {
-    let s = State { mac: true, tab: .Agent }
+    let s = State { tab: .Agent }
     on_native(mut s, .Drop(-100.0, ["/tmp/note.md"]), Now { mono_ns: 1 })
     assert s.agent_attachments == ["/tmp/note.md"]
     assert s.shelf.files.is_empty()
@@ -1460,7 +1544,7 @@ test "a drop on the Agent tab attaches and leaves the shelf alone" {
 }
 
 test "a picker result for Agent while on Search stays on Search" {
-    let s = State { mac: true, tab: .Search }
+    let s = State { tab: .Search }
     on_native(mut s, .Picked(.Agent, ["/tmp/pic.png"]), Now { mono_ns: 1 })
     assert s.agent_attachments == ["/tmp/pic.png"]
     assert s.presence.open && s.tab == .Search && s.focus_search

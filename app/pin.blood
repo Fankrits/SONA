@@ -1,11 +1,12 @@
-/// Keeps the window hanging centred from the top of the display. Only macOS needs it: there
-/// a resize keeps the window's left edge, and Blood UI cannot move a window that lies inside
-/// the menu bar. On macOS it also manages click-through (`ignoresMouseEvents`) so the overlay
-/// window can stay at its open size without resizing during Mission Control. Elsewhere these
-/// calls do nothing.
+/// Keeps the island's window in its place. On macOS it hangs from the top centre of the display
+/// (a resize keeps the left edge, and Blood UI cannot move a window inside the menu bar); on
+/// Linux and Windows it is set up before it first shows, to stack above panels and take no focus.
+/// Everywhere, clicks outside the island pass through while the window stays at its open size.
 namespace island
 
 pub extern service Pin {
+    /// Bits: 1 the window is set up and may show, 2 it passes clicks through. Asked until 1.
+    fn prepare_window() -> u32 = "sona_prepare_window";
     fn pin_top(inset: f32) = "sona_pin_top";
     /// Updates the interactive hit box centered at the top of the overlay window.
     /// `flags`: 1 open/active, 2 accepts file drops, 4 key focus.

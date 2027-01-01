@@ -7,9 +7,30 @@ test "a shortcut is read back as it was stored" {
         assert shortcut.stored() == text
     }
     let .Some(all) = parse_shortcut("control-option-shift-cmd-v") else { assert false; return }
-    assert all.label() == "⌃⌥⇧⌘V"
-    assert (parse_shortcut("option-space") ?? Shortcut {}).label() == "⌥Space"
-    assert (parse_shortcut("cmd-space") ?? Shortcut {}).label() == "⌘Space"
+    assert all.label(.Mac) == "⌃⌥⇧⌘V"
+    assert (parse_shortcut("option-space") ?? Shortcut {}).label(.Mac) == "⌥Space"
+    assert (parse_shortcut("cmd-space") ?? Shortcut {}).label(.Mac) == "⌘Space"
+}
+
+test "Linux and Windows write the keys in words, with Command as Ctrl" {
+    let .Some(all) = parse_shortcut("control-option-shift-cmd-v") else { assert false; return }
+    assert all.label(.Linux) == "Super+Ctrl+Alt+Shift+V"
+    assert all.label(.Windows) == "Win+Ctrl+Alt+Shift+V"
+    assert (parse_shortcut("option-enter") ?? Shortcut {}).label(.Windows) == "Alt+Enter"
+    assert Shortcut {}.label(.Linux) == "Off"
+}
+
+test "Linux and Windows open search with Ctrl+Alt+Space, as Alt+Space is taken there" {
+    assert default_settings(.Mac).search_shortcut.stored() == "option-space"
+    for os in [Os.Linux, Os.Windows] {
+        let settings = default_settings(os)
+        assert settings.search_shortcut.usable() && settings.search_shortcut.label(os) == "Ctrl+Alt+Space"
+        assert settings.agent_shortcut.stored() == "option-j" && settings.clipboard_shortcut.stored() == "option-v"
+        // A file that leaves the shortcut out, or garbles it, gets the same; a chosen one is kept.
+        assert decode_settings("{}", os).search_shortcut == settings.search_shortcut
+        assert decode_settings("{\"search_shortcut\":\"nonsense\"}", os).search_shortcut == settings.search_shortcut
+        assert decode_settings("{\"search_shortcut\":\"option-space\"}", os).search_shortcut.stored() == "option-space"
+    }
 }
 
 test "what would take keys from every app is refused" {
@@ -25,6 +46,6 @@ test "a shortcut another action has is not taken" {
     // Off is not a combination, so several may be off.
     assert s.set_shortcut(.Search, Shortcut {}) is .None && s.set_shortcut(.Send, Shortcut {}) is .None
     assert s.set_shortcut(.Agent, s.shortcut(.Agent)) is .None
-    let back = decode_settings(encode_settings(s))
+    let back = decode_settings(encode_settings(s), .Mac)
     assert back.shortcut(.Agent) == s.shortcut(.Agent) && back.shortcut(.Search).is_off()
 }

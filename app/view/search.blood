@@ -86,7 +86,10 @@ priv fn search_scroll_start(total: u64, selected: u64, show_selected: bool, view
 priv fn search_handle_input(s: island.State, move ev: ui.InputEvent) -> ui.Reply<island.Msg> {
     match ev.kind {
         .Key { key, .. } => {
-            if key == .Down {
+            if ev.mods.cmd && key == .Char('v') && !(s.os is .Mac) && search_agent_enabled(s) {
+                // Files and pictures on the clipboard attach, as macOS's side does by itself.
+                .Send(.SearchPaste)
+            } else if key == .Down {
                 .Send(.SearchMove(1))
             } else if key == .Up {
                 .Send(.SearchMove(-1))
@@ -162,7 +165,7 @@ priv fn search_bar(s: island.State, assets: island.Assets, mut v: ui.View<island
             let clear = island.view.Button { side: 24.0, glyph: 11.0, fill: 0x22, ink: island.ICON_DIM }
             icon_button(mut v, assets, "clear", "Clear search", .Close, clear, .SearchClear)
         }
-        if s.mac && search_agent_enabled(s) {
+        if search_agent_enabled(s) {
             let attach = island.view.Button { side: 24.0, glyph: 14.0, fill: 0, ink: island.ICON_DIM }
             icon_button(mut v, assets, "attach", "Attach files", .Paperclip, attach, .Pick(.Agent))
         }
@@ -171,8 +174,9 @@ priv fn search_bar(s: island.State, assets: island.Assets, mut v: ui.View<island
 
 priv fn search_empty(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
     let count = s.search_apps.len()
+    let apps: str = if count == 1 { "app" } else { "apps" }
     let hint: str = if count > 0 {
-        "Search ${count} apps, files, or the web"
+        "Search ${count} ${apps}, files, or the web"
     } else {
         "Type to search apps, files, or the web"
     }
@@ -246,7 +250,7 @@ priv fn ask_agent_row(s: island.State, assets: island.Assets, mut v: ui.View<isl
         "Ask ${agent_name}: ${prompt}"
     }
     let marker_text: str = if has_files && !prompt.is_empty() { "+${search_files_label(file_count)}" } else { "" }
-    let key_hint: str = if highlighted { "NEW CHAT ↵" } else { "NEW CHAT ⌘↵" }
+    let key_hint: str = if highlighted { "NEW CHAT ↵" } else { "NEW CHAT ${enter_keys(s.os)}" }
     let title_font = ui.Font.sized(14.0, ui.FACE_MEDIUM)
     // What the padding, the icon, both gaps, the key hint and the file count leave.
     let title_w = SEARCH_ROW_W - 24.0 - SEARCH_ICON_PT - 24.0
@@ -306,7 +310,7 @@ priv fn result_row(s: island.State, assets: island.Assets, mut v: ui.View<island
         let words_w = SEARCH_ROW_W - 20.0 - SEARCH_ICON_PT - 10.0
             - (if selected { v.measure_text(verb, meta_font) + v.measure_text("↵", ui.Font.sized(12.5, ui.FACE_MEDIUM)) + 16.0 } else { 0.0 })
             - (if can_attach { 34.0 } else { 0.0 })
-            - (if can_attach && is_attach_target { v.measure_text("⌘⇧A", meta_font) + 10.0 } else { 0.0 })
+            - (if can_attach && is_attach_target { v.measure_text(attach_keys(s.os), meta_font) + 10.0 } else { 0.0 })
         v.row("words", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: words_clip }) { mut v =>
             let title_shade: u8 = if selected { island.BRIGHT } else { 0xd0 }
             let title = type_style(mut v, 14.0, ui.FACE_MEDIUM, title_shade)
@@ -334,7 +338,7 @@ priv fn result_row(s: island.State, assets: island.Assets, mut v: ui.View<island
         if can_attach {
             if is_attach_target {
                 let kbd = type_style(mut v, 10.5, ui.FACE_TABULAR_MONO, island.SECONDARY)
-                v.text("attach-hint", "⌘⇧A", kbd)
+                v.text("attach-hint", attach_keys(s.os), kbd)
             }
             let attach_btn = island.view.Button { side: 24.0, glyph: 13.0, fill: 0x26, ink: 1.0 }
             hover_icon_button(mut v, assets, "attach", "Attach ${item.title}", .Paperclip, attach_btn, show_attach, .AttachFile(item.target.clone()))

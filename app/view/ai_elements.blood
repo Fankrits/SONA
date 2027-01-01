@@ -727,9 +727,9 @@ priv fn confirmation_card(s: island.State, assets: island.Assets, mut v: ui.View
         // Long answers, as some agents word them, go one to a line.
         let stacked = perm.options.len() > 3 || option_chars(perm.options) > 40
         if stacked {
-            v.col("options", ui.Box { w: .Fill, gap: 4.0 }) { mut v => permission_buttons(mut v, perm, s.mac) }
+            v.col("options", ui.Box { w: .Fill, gap: 4.0 }) { mut v => permission_buttons(mut v, perm, s.os) }
         } else {
-            v.row("options", ui.Box { w: .Fill, gap: 6.0 }) { mut v => permission_buttons(mut v, perm, s.mac) }
+            v.row("options", ui.Box { w: .Fill, gap: 6.0 }) { mut v => permission_buttons(mut v, perm, s.os) }
         }
     }
 }
@@ -764,14 +764,13 @@ priv fn allow_once(perm: island.PendingPermission) -> Option<u64> {
     .None
 }
 
-priv fn permission_buttons(mut v: ui.View<island.Msg>, perm: island.PendingPermission, mac: bool) {
+priv fn permission_buttons(mut v: ui.View<island.Msg>, perm: island.PendingPermission, os: island.core.Os) {
     let once = allow_once(perm)
     for i in 0..perm.options.len() {
         let opt = perm.options[i].clone()
         let msg: island.Msg = .AgentPermission { request_id: perm.request_id.clone(), option_id: opt.option_id.clone() }
         if once == .Some(i) {
-            let keys = if mac { "⌘↵" } else { "Ctrl ↵" }
-            approve_button(mut v, "opt-${i}", "${opt.name}  ${keys}", move msg)
+            approve_button(mut v, "opt-${i}", "${opt.name}  ${enter_keys(os)}", move msg)
         } else {
             button(mut v, "opt-${i}", opt.name, .Secondary, move msg)
         }

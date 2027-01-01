@@ -58,46 +58,6 @@ pub fn preset_command_args(preset: island.core.AgentPreset, custom_cmd: str, cus
     }
 }
 
-/// Where command line tools are installed, whether or not `PATH` says so.
-priv fn tool_dirs() -> Vec<str> needs { std.sys.Env } {
-    let dirs: Vec<str> = ["/opt/homebrew/bin", "/usr/local/bin"]
-    if std.sys.Env.var_non_empty("HOME") is .Some(home) {
-        for sub in [".local/bin", ".vite-plus/bin", ".cargo/bin", ".npm-global/bin"] {
-            dirs.push("${home}/${sub}")
-        }
-    }
-    dirs
-}
-
-/// Locates an executable by absolute/relative path or across common install dirs and `$PATH`.
-pub fn resolve_binary(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    let trimmed = name.trim()
-    if trimmed.is_empty() { return .None }
-    if trimmed.starts_with("~/") {
-        let .Some(home) = std.sys.Env.var_non_empty("HOME") else { return .None }
-        let full = "${home}${trimmed[1..trimmed.len()]}"
-        if std.sys.Fs.exists(full) ?? false { return .Some(full) }
-        return .None
-    }
-    if trimmed.contains("/") {
-        if std.sys.Fs.exists(trimmed) ?? false { return .Some(trimmed.clone()) }
-        return .None
-    }
-    for dir in island.tool_dirs() {
-        let candidate = "${dir}/${trimmed}"
-        if std.sys.Fs.exists(candidate) ?? false { return .Some(candidate) }
-    }
-    if std.sys.Env.var_non_empty("PATH") is .Some(path_env) {
-        for dir in path_env.split(":") {
-            let clean = dir.trim()
-            if clean.is_empty() { continue }
-            let candidate = std.path.join(clean, trimmed)
-            if std.sys.Fs.exists(candidate) ?? false { return .Some(candidate.clone()) }
-        }
-    }
-    .None
-}
-
 /// Detects which ACP agent presets have their CLI binary installed on this machine.
 pub fn detect_available_presets(custom_cmd: str, custom_args: str) -> Vec<island.core.AgentPreset> needs { std.sys.Env, std.sys.Fs } {
     let out: Vec<island.core.AgentPreset> = []
@@ -252,24 +212,9 @@ pub fn AcpBridge.ensure_started(
         return .Err("Could not find '${raw_cmd}' in PATH or common install directories")
     }
 
-    // An app opened from the Finder has a bare PATH, and a script such as `npx` looks its
-    // interpreter up there, so the program's own folder and the usual ones are added.
-    let cmd = std.sys.command(bin.clone())
-    cmd.args = args
-    if !(std.os.target() is .Windows) && std.path.parent_view(bin) is .Some(dir) {
-        let rest = std.sys.Env.var_non_empty("PATH") ?? "/usr/bin:/bin"
-        let path: str = "${dir}"
-        for extra in island.tool_dirs() { path = "${path}:${extra}" }
-        let wrapped: Vec<str> = ["PATH=${path}:${rest}"]
-        // A config the user passes the same way is theirs, and is not replaced.
-        if preset == .OpenCode && std.sys.Env.var_non_empty("OPENCODE_CONFIG_CONTENT") is .None {
-            let rules = island.core.opencode_rules(approval)
-            if !rules.is_empty() { wrapped.push("OPENCODE_CONFIG_CONTENT=${rules}") }
-        }
-        wrapped.push(bin.clone())
-        for arg in cmd.args { wrapped.push(arg.clone()) }
-        cmd = std.sys.command("/usr/bin/env")
-        cmd.args = wrapped
+    let cmd = match island.agent_command(bin.clone(), move args, preset, approval) {
+        .Ok(cmd) => cmd
+        .Err(why) => return .Err(why)
     }
     let clean_cwd = cwd.trim()
     if !clean_cwd.is_empty() { std.sys.in_dir(mut cmd, clean_cwd) }

@@ -1,4 +1,5 @@
-/// What the macOS side saw: drags over the island, drops, the menu bar item and file panels.
+/// What the system side saw: drags over the island, drops, the menu bar or tray item and file
+/// panels.
 namespace island
 
 pub fn on_native(mut s: island.State, event: island.core.NativeEvent, now: island.Now) {
@@ -46,6 +47,7 @@ pub fn on_native(mut s: island.State, event: island.core.NativeEvent, now: islan
         }
         .Picked(zone, paths) => island.take_files(mut s, zone, paths)
         .Menu(item) => island.choose(mut s, item)
+        .Swipe(dx) => island.update(mut s, .Swipe(dx), now)
         .Thumbnail(_) => {}
         .HotkeySearch => {
             if !s.settings.search { return }
@@ -69,7 +71,7 @@ pub fn on_native(mut s: island.State, event: island.core.NativeEvent, now: islan
             }
         }
         .HotkeyClipboard => {
-            if !(s.mac && s.settings.clipboard) { return }
+            if !s.settings.clipboard { return }
             if s.is_clipboard_open() {
                 island.close_island(mut s)
             } else {
@@ -142,7 +144,11 @@ priv fn choose(mut s: island.State, item: island.core.MenuItem) {
         .ClearShelf => s.shelf.clear()
         .Settings => island.show_settings(mut s, .General)
         .About => island.show_settings(mut s, .About)
-        .Updates => s.actions.push(.CheckUpdates)
+        .Updates => {
+            // macOS's updater shows its own window; elsewhere the answer is on the About page.
+            if !(s.os is .Mac) { island.show_settings(mut s, .About) }
+            s.actions.push(.CheckUpdates)
+        }
         .Quit => s.actions.push(.Quit)
     }
 }

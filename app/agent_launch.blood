@@ -1,0 +1,158 @@
+/// Finds the programs that run agents, and builds the command that starts one, as each system
+/// needs it.
+namespace island
+
+/// Where command line tools are installed, whether or not `PATH` says so.
+priv fn tool_dirs() -> Vec<str> needs { std.sys.Env } {
+    if std.os.target() is .Windows { return island.windows_tool_dirs() }
+    let dirs: Vec<str> = ["/opt/homebrew/bin", "/usr/local/bin"]
+    if std.sys.Env.var_non_empty("HOME") is .Some(home) {
+        for sub in [".local/bin", ".vite-plus/bin", ".cargo/bin", ".npm-global/bin"] {
+            dirs.push("${home}/${sub}")
+        }
+    }
+    dirs
+}
+
+/// Where Windows installers and package managers put command line tools.
+priv fn windows_tool_dirs() -> Vec<str> needs { std.sys.Env } {
+    let dirs: Vec<str> = []
+    if std.sys.Env.var_non_empty("USERPROFILE") is .Some(home) {
+        for sub in [".local/bin", ".opencode/bin", ".vite-plus/bin", ".cargo/bin", ".bun/bin", "scoop/shims"] {
+            dirs.push("${home}/${sub}")
+        }
+    }
+    if std.sys.Env.var_non_empty("APPDATA") is .Some(roaming) { dirs.push("${roaming}/npm") }
+    if std.sys.Env.var_non_empty("LOCALAPPDATA") is .Some(local) {
+        for sub in ["Microsoft/WinGet/Links", "pnpm", "agy/bin", "cursor-agent"] {
+            dirs.push("${local}/${sub}")
+        }
+    }
+    dirs
+}
+
+/// The folders a command is looked up in, most preferred first. A Mac app opened from the
+/// Finder has a bare `PATH`, so there the usual folders come first; on Windows `PATH` is the
+/// user's own choice.
+priv fn search_dirs() -> Vec<str> needs { std.sys.Env } {
+    let listed = std.path.split_paths(std.sys.Env.var_non_empty("PATH") ?? "")
+    let usual = island.tool_dirs()
+    let (first, after) = if std.os.target() is .Windows { (listed, usual) } else { (usual, listed) }
+    let dirs: Vec<str> = []
+    for dir in first { dirs.push(dir.clone()) }
+    for dir in after { dirs.push(dir.clone()) }
+    dirs
+}
+
+priv fn runnable(path: str) -> Option<str> needs { std.sys.Fs } {
+    let os: island.core.Os = if std.os.target() is .Windows { .Windows } else { .Linux }
+    for file in island.core.command_files(path, os) {
+        if std.sys.Fs.exists(file) ?? false { return .Some(file.clone()) }
+    }
+    .None
+}
+
+/// The program `name` runs: a path, or a command on `PATH` or in the usual install folders.
+pub fn resolve_binary(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let trimmed = name.trim()
+    if trimmed.is_empty() { return .None }
+    let windows = std.os.target() is .Windows
+    if trimmed.starts_with("~/") || (windows && trimmed.starts_with("~\\")) {
+        let .Some(home) = std.sys.Env.var_non_empty(if windows { "USERPROFILE" } else { "HOME" }) else {
+            return .None
+        }
+        return island.runnable("${home}${trimmed[1..trimmed.len()]}")
+    }
+    if trimmed.contains("/") || (windows && trimmed.contains("\\")) { return island.runnable(trimmed) }
+    for dir in island.search_dirs() {
+        let clean = dir.trim()
+        if clean.is_empty() { continue }
+        if island.runnable(std.path.join(clean, trimmed)) is .Some(found) { return .Some(found) }
+    }
+    // Cursor's Windows installer names its launcher `agent`, too general a name to look for on `PATH`.
+    if windows && trimmed == "cursor-agent" && std.sys.Env.var_non_empty("LOCALAPPDATA") is .Some(local) {
+        return island.runnable("${local}/cursor-agent/agent")
+    }
+    .None
+}
+
+/// The variables an agent gets beside the app's own, as `NAME=value`.
+priv fn agent_vars(preset: island.core.AgentPreset, approval: island.core.AgentApproval) -> Vec<str> needs { std.sys.Env } {
+    let vars: Vec<str> = []
+    // A config the user passes the same way is theirs, and is not replaced.
+    if preset == .OpenCode && std.sys.Env.var_non_empty("OPENCODE_CONFIG_CONTENT") is .None {
+        let rules = island.core.opencode_rules(approval)
+        if !rules.is_empty() { vars.push("OPENCODE_CONFIG_CONTENT=${rules}") }
+    }
+    vars
+}
+
+/// The command that runs the agent at `bin`, or why it cannot be run.
+pub fn agent_command(
+    bin: str,
+    move args: Vec<str>,
+    preset: island.core.AgentPreset,
+    approval: island.core.AgentApproval,
+) -> Result<std.sys.Command, str> needs { std.sys.Env } {
+    if std.os.target() is .Windows { return island.windows_agent_command(bin, move args, preset, approval) }
+    .Ok(island.unix_agent_command(bin, move args, preset, approval))
+}
+
+/// An app opened from the Finder has a bare `PATH`, and a script such as `npx` looks its
+/// interpreter up there, so the program's own folder and the usual ones are added.
+priv fn unix_agent_command(
+    bin: str,
+    move args: Vec<str>,
+    preset: island.core.AgentPreset,
+    approval: island.core.AgentApproval,
+) -> std.sys.Command needs { std.sys.Env } {
+    let .Some(dir) = std.path.parent_view(bin) else {
+        let cmd = std.sys.command(bin)
+        cmd.args = args
+        return cmd
+    }
+    let rest = std.sys.Env.var_non_empty("PATH") ?? "/usr/bin:/bin"
+    let path: str = "${dir}"
+    for extra in island.tool_dirs() { path = "${path}:${extra}" }
+    let wrapped: Vec<str> = ["PATH=${path}:${rest}"]
+    // On Wayland the app itself runs on XWayland; what it starts gets the Wayland display back.
+    if std.sys.Env.var_non_empty("SONA_WAYLAND_DISPLAY") is .Some(display) {
+        wrapped.push("WAYLAND_DISPLAY=${display}")
+    }
+    for var in island.agent_vars(preset, approval) { wrapped.push(var.clone()) }
+    wrapped.push(bin.clone())
+    for arg in args { wrapped.push(arg.clone()) }
+    let cmd = std.sys.command("/usr/bin/env")
+    cmd.args = wrapped
+    cmd
+}
+
+/// npm installs commands as `.cmd` files, which Windows runs only through `cmd.exe`.
+priv fn windows_agent_command(
+    bin: str,
+    move args: Vec<str>,
+    preset: island.core.AgentPreset,
+    approval: island.core.AgentApproval,
+) -> Result<std.sys.Command, str> needs { std.sys.Env } {
+    let cmd = std.sys.command(bin)
+    if island.core.is_batch_file(bin) {
+        let .Some(line) = island.core.batch_line(bin, args) else {
+            return .Err("Remove any \" or % from the agent command and its arguments")
+        }
+        let shell = std.sys.Env.var_non_empty("COMSPEC") ?? "C:\\Windows\\System32\\cmd.exe"
+        cmd = std.sys.Command.win_shell(shell, line)
+    } else {
+        cmd.args = args
+    }
+    let vars = island.agent_vars(preset, approval)
+    if !vars.is_empty() {
+        // Only a whole environment can be set. The names Windows hides, such as `=C:`, are left out.
+        let env: Vec<str> = []
+        for (key, value) in std.sys.Env.vars() {
+            if !key.is_empty() && !key.contains("=") { env.push("${key}=${value}") }
+        }
+        for var in vars { env.push(var.clone()) }
+        cmd.env = .Some(env)
+    }
+    .Ok(cmd)
+}

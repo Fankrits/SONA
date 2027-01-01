@@ -9,6 +9,8 @@ priv const LOGO_PT: f32 = 72.0
 priv const ICON_RASTER_PT: f32 = 24.0
 /// A thumbnail's side in pixels, as native/desktop_mac.m draws it.
 priv const THUMB_PX: u64 = 96
+/// The tray picture's size in pixels; trays scale it to their own.
+priv const TRAY_PX: u64 = 64
 /// The closed island's agent mark, in points.
 pub const MARK_W: f32 = 24.0
 pub const MARK_H: f32 = 12.0
@@ -184,7 +186,7 @@ pub fn Assets.drop_thumb(mut a: island.Assets, mut w: ui.Window, path: str) -> b
 
 /// Loads a thumbnail for each new file on the shelf and releases those of files that left.
 /// True when a picture was loaded or released.
-pub fn Assets.show_thumbs(mut a: island.Assets, mut w: ui.Window, files: Vec<str>) -> bool needs { island.Desktop, ui.WindowHost } {
+pub fn Assets.show_thumbs(mut a: island.Assets, mut w: ui.Window, files: Vec<str>) -> bool needs { island.Desktop, std.sys.Env, std.sys.Fs, ui.WindowHost } {
     let changed = false
     for path in a.thumbs.keys() {
         if !files.contains(path.clone()) {
@@ -203,13 +205,44 @@ pub fn Assets.show_thumbs(mut a: island.Assets, mut w: ui.Window, files: Vec<str
     changed
 }
 
+/// Gives the tray item of Linux and Windows the logo.
+pub fn load_tray_icon() needs { island.Desktop } {
+    let document = std.bytes.of_str(island.LOGO_SVG)
+    if (try svg.render(document.view_of(), TRAY_PX, TRAY_PX)).ok() is .Some(surface) {
+        island.Desktop.set_tray_icon(surface.pixels.view_of(), surface.width.to_u32())
+    }
+}
+
 /// The system's picture of the file at `path`, or of the app for an empty path, in this window.
-priv fn picture(mut w: ui.Window, path: str) -> ui.ImageId needs { island.Desktop, ui.WindowHost } {
+priv fn picture(mut w: ui.Window, path: str) -> ui.ImageId needs { island.Desktop, std.sys.Env, std.sys.Fs, ui.WindowHost } {
     let pixels: Vec<u8> = []
     pixels.resize_u8(THUMB_PX * THUMB_PX * 4, 0u8)
     let name = std.bytes.of_str(path)
-    if island.Desktop.thumbnail(name.view_of(), mut pixels.view_of_mut()) == 0 { return ui.ImageId.none() }
-    w.upload_image(pixels.view_of(), THUMB_PX, THUMB_PX)
+    if island.Desktop.thumbnail(name.view_of(), mut pixels.view_of_mut()) != 0 {
+        return w.upload_image(pixels.view_of(), THUMB_PX, THUMB_PX)
+    }
+    // Linux keeps no thumbnails the app can ask for: show an app's own icon, or a picture itself.
+    let source: str = if path.starts_with("app:") {
+        island.desktop_app_icon(path[4..path.len()].clone()) ?? ""
+    } else if island.core.is_image_path(path) {
+        path.clone()
+    } else {
+        ""
+    }
+    island.load_thumbnail(mut w, source)
+}
+
+/// The picture in an SVG or image file, at thumbnail size.
+priv fn load_thumbnail(mut w: ui.Window, path: str) -> ui.ImageId needs { std.sys.Fs, ui.WindowHost } {
+    if path.ends_with(".svg") {
+        let .Some(bytes) = (try std.sys.Fs.read_regular_bounded(path, COVER_MAX_BYTES)).ok() else { return ui.ImageId.none() }
+        let .Some(surface) = (try svg.render(bytes.view_of(), THUMB_PX, THUMB_PX)).ok() else { return ui.ImageId.none() }
+        return w.upload_image(surface.pixels.view_of(), surface.width, surface.height)
+    }
+    match island.load_square(path) {
+        .Some(art) => island.upload_scaled(mut w, art, THUMB_PX)
+        .None => ui.ImageId.none()
+    }
 }
 
 /// Shows `track`'s cover, or none when it has no readable one.

@@ -38,7 +38,9 @@ pub fn draw(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) 
                 if held && rest.covers(ev.rect.w, ev.x, ev.y) {
                     .Send(.PointerBack)
                 } else {
-                    let on = sil.covers(ev.rect.w, ev.x, ev.y) || (held && reach.covers(ev.rect.w, ev.x, ev.y))
+                    // An open island counts where it is growing to as well, so a pointer resting
+                    // there when a shortcut or a timer opens it does not close it at once.
+                    let on = sil.covers(ev.rect.w, ev.x, ev.y) || (open && reach.covers(ev.rect.w, ev.x, ev.y))
                     // An island opened by a timer or a drop also closes when the pointer leaves it.
                     if on != hovering || (!on && open) { .Send(.Hover(on)) } else { .Pass }
                 }

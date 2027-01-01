@@ -21,18 +21,16 @@ priv fn chat_scene(s: island.State, assets: island.Assets) -> ui.Scene<island.Ms
     w
 }
 
-test "agent composer paperclip shows only on mac and tapping it queues pick" {
-    let linux = open_state(.Agent)
+test "the agent composer's paperclip queues a pick on every system" {
     let attach_id = in_content("agent-tab").child("composer").child("attach")
-    let wl = chat_scene(linux, island.Assets.new())
-    assert wl.rect_of(attach_id) is .None
-
-    let mac = open_state(.Agent)
-    mac.mac = true
-    let wm = chat_scene(mac, island.Assets.new())
-    assert !(wm.rect_of(attach_id) is .None)
-    chat_tap_in(mut mac, attach_id)
-    assert mac.actions.len() == 1 && mac.actions[0] == .Pick(.Agent)
+    for os in [island.core.Os.Mac, island.core.Os.Linux, island.core.Os.Windows] {
+        let s = open_state(.Agent)
+        s.os = os
+        let w = chat_scene(s, island.Assets.new())
+        assert !(w.rect_of(attach_id) is .None)
+        chat_tap_in(mut s, attach_id)
+        assert s.actions.len() == 1 && s.actions[0] == .Pick(.Agent)
+    }
 }
 
 test "agent pending attachment chips appear after AttachFile and remove one on click" {
@@ -113,7 +111,6 @@ test "AgentSend with attachments and empty text sends through the UI state" {
 
 test "with 10 attachments the composer stays inside the island and stage layers lay out" {
     let s = open_state(.Agent)
-    s.mac = true
     for i in 0..island.core.ATTACH_MAX {
         update(mut s, .AttachFile("/tmp/attachment-${i}.txt"), Now {})
     }

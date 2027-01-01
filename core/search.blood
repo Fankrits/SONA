@@ -14,6 +14,14 @@ const BONUS_CONSECUTIVE: u64 = 4
 @derive(Copy, Eq, Show)
 pub enum SearchKind { App, File, Web, Calc }
 
+/// An installed application: the name shown, and what opening it takes.
+@derive(Eq, Show)
+pub struct App {
+    pub name: str
+    /// A `.app` path on macOS, `app:` and a desktop file or Windows app id elsewhere.
+    pub target: str
+}
+
 @derive(Eq, Show)
 pub struct SearchResult {
     pub kind: island.core.SearchKind
@@ -129,13 +137,6 @@ pub fn app_name(path: str) -> str {
     name
 }
 
-/// The parent folder of `path` for showing as a compact subtitle.
-pub fn parent_dir(path: str) -> str {
-    let at = path.rfind("/") catch { std.NotFound {} => return "" }
-    if at == 0 { return "/" }
-    path[0..at].clone()
-}
-
 /// Percent-encodes UTF-8 bytes outside RFC 3986 unreserved characters for query strings.
 pub fn url_encode(text: str) -> str {
     let hex = "0123456789ABCDEF"
@@ -223,7 +224,7 @@ priv fn hit_order(a: island.core.ScoredHit, b: island.core.ScoredHit) -> Orderin
 }
 
 /// Ranks fuzzy-matched apps and files, plus direct URL and web search actions.
-pub fn rank_results(query: str, apps: [str], files: [str], max_results: u64) -> Vec<island.core.SearchResult> {
+pub fn rank_results(query: str, apps: [island.core.App], files: [str], max_results: u64) -> Vec<island.core.SearchResult> {
     island.core.rank_results_with(query, apps, files, max_results, true, .Google)
 }
 
@@ -231,7 +232,7 @@ pub fn rank_results(query: str, apps: [str], files: [str], max_results: u64) -> 
 /// sum is answered above them all.
 pub fn rank_results_with(
     query: str,
-    apps: [str],
+    apps: [island.core.App],
     files: [str],
     max_results: u64,
     include_web: bool,
@@ -242,8 +243,8 @@ pub fn rank_results_with(
     let q = std.text.lower(trimmed)
     let hits: Vec<island.core.ScoredHit> = []
 
-    for path in apps {
-        let name = island.core.app_name(path)
+    for app in apps {
+        let name = app.name.clone()
         let score = island.core.fuzzy_score(q, name)
         if score == 0 { continue }
         let lower = std.text.lower(name)
@@ -257,7 +258,7 @@ pub fn rank_results_with(
                 kind: .App
                 title: name
                 subtitle: "Application"
-                target: path.clone()
+                target: app.target.clone()
             }
         })
     }

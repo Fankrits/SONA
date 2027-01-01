@@ -119,7 +119,7 @@ pub struct Settings {
     pub open_when_done: bool = true
     pub timer_sound: bool = false
     pub shelf: bool = true
-    /// Show the clipboard tab and record what is copied (macOS).
+    /// Show the clipboard tab and record what is copied.
     pub clipboard: bool = true
     pub clipboard_shortcut: island.core.Shortcut = island.core.Shortcut { key: "v", option: true }
     /// Keep the shelf's files after a restart.
@@ -131,6 +131,8 @@ pub struct Settings {
     pub keep_airdropped: bool = false
     pub menu_bar: bool = true
     pub dock_icon: bool = false
+    /// Look for a newer release once a day (Linux and Windows; macOS's updater keeps its own).
+    pub check_updates: bool = false
 }
 
 /// The file's layout, kept apart from `Settings` so an unknown value cannot break loading. A
@@ -161,7 +163,7 @@ priv struct SettingsFile {
     search_files_on: bool = true
     search_web_on: bool = true
     search_engine: str = "google"
-    search_shortcut: str = "option-space"
+    search_shortcut: str = ""
     search_max: u64 = 6
     search_icons: bool = true
     search_subtitles: bool = true
@@ -189,6 +191,7 @@ priv struct SettingsFile {
     keep_airdropped: bool = false
     menu_bar: bool = true
     dock_icon: bool = false
+    check_updates: bool = false
 }
 
 pub fn Settings.shortcut(s: island.core.Settings, slot: island.core.ShortcutSlot) -> island.core.Shortcut {
@@ -328,11 +331,13 @@ pub fn encode_settings(s: island.core.Settings) -> str {
         keep_airdropped: s.keep_airdropped
         menu_bar: s.menu_bar
         dock_icon: s.dock_icon
+        check_updates: s.check_updates
     })
 }
 
-/// Anything unreadable gives the defaults: a bad file must not stop the island from starting.
-pub fn decode_settings(text: str) -> island.core.Settings {
+/// Anything unreadable gives the defaults a new install on `os` starts with: a bad file must not
+/// stop the island from starting.
+pub fn decode_settings(text: str, os: island.core.Os) -> island.core.Settings {
     let file = std.json.decode<SettingsFile>(text) ?? SettingsFile {}
     island.core.Settings {
         shape: if file.shape == "pill" { .Pill } else { .Notch }
@@ -399,7 +404,7 @@ pub fn decode_settings(text: str) -> island.core.Settings {
         } else {
             .Google
         }
-        search_shortcut: island.core.parse_shortcut(file.search_shortcut) ?? island.core.Shortcut { key: "space", option: true }
+        search_shortcut: island.core.parse_shortcut(file.search_shortcut) ?? island.core.default_settings(os).search_shortcut
         search_max: std.num.clamp(file.search_max, island.core.SEARCH_MAX_MIN, island.core.SEARCH_MAX_LIMIT)
         search_icons: file.search_icons
         search_subtitles: file.search_subtitles
@@ -453,6 +458,7 @@ pub fn decode_settings(text: str) -> island.core.Settings {
         keep_airdropped: file.keep_airdropped
         menu_bar: file.menu_bar
         dock_icon: file.dock_icon
+        check_updates: file.check_updates
     }
 }
 

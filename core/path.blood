@@ -1,0 +1,51 @@
+/// Splitting file paths as each system writes them.
+namespace island.core
+
+/// Whether `path` is written as Windows writes them: `C:\...` or `\\server\...`.
+pub fn is_windows_path(path: str) -> bool {
+    let bytes = std.bytes.of_str(path)
+    if path.starts_with("\\\\") { return true }
+    bytes.len() >= 3 && bytes[1] == ':' && (bytes[2] == '\\' || bytes[2] == '/')
+}
+
+/// `path` with every separator as `/`, to compare paths however they were written. Only a
+/// Windows path changes: elsewhere a `\` is part of a name.
+pub fn slashed(path: str) -> str {
+    if !island.core.is_windows_path(path) { return path.clone() }
+    path.replace("\\", "/")
+}
+
+/// The byte offset of the last separator, ignoring one at the very end. On Windows paths
+/// both `\` and `/` separate; elsewhere a `\` is part of a name.
+priv fn last_separator(path: str) -> Option<u64> {
+    let bytes = std.bytes.of_str(path)
+    let windows = island.core.is_windows_path(path)
+    let i = bytes.len()
+    if i > 0 { i -= 1 }
+    while i > 0 {
+        i -= 1
+        if bytes[i] == '/' || (windows && bytes[i] == '\\') { return .Some(i) }
+    }
+    .None
+}
+
+/// The last part of a path, which is what a tile shows.
+pub fn file_name(path: str) -> str {
+    let end = path.len()
+    let bytes = std.bytes.of_str(path)
+    let windows = island.core.is_windows_path(path)
+    if end > 1 && (bytes[end - 1] == '/' || (windows && bytes[end - 1] == '\\')) { end -= 1 }
+    match island.core.last_separator(path) {
+        .Some(at) if at + 1 < end => path[at + 1..end].clone()
+        _ => path[0..end].clone()
+    }
+}
+
+/// The parent folder of `path` for showing as a compact subtitle, or "" for a bare name.
+pub fn parent_dir(path: str) -> str {
+    let .Some(at) = island.core.last_separator(path) else { return "" }
+    if at == 0 { return "/" }
+    // The root of a drive keeps its separator: `C:\`.
+    if at == 2 && island.core.is_windows_path(path) { return path[0..3].clone() }
+    path[0..at].clone()
+}

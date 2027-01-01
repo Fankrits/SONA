@@ -9,6 +9,8 @@ priv const FOCUS_SPARE_NS: u64 = 200_000_000
 priv const EVENT_BYTES: u64 = 262144
 /// How often the login item and the updater are read again while the settings window shows.
 priv const LOOK_NS: u64 = 1000000000
+/// How often Linux and Windows read the display again, which can change under the island.
+priv const SCREEN_NS: u64 = 2000000000
 priv const WEBSITE: str = "https://github.com/Fankrits/SONA"
 priv const RELEASES: str = "https://github.com/Fankrits/SONA/releases"
 
@@ -18,6 +20,18 @@ pub enum Win { Island, Settings }
 
 priv fn read_now() -> island.Now {
     island.Now { mono_ns: std.perf.now_ns() }
+}
+
+priv fn current_os() -> island.core.Os {
+    match std.os.target() {
+        .MacOs => .Mac
+        .Windows => .Windows
+        _ => .Linux
+    }
+}
+
+priv fn home_dir(os: island.core.Os) -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty(if os is .Windows { "USERPROFILE" } else { "HOME" }) ?? "."
 }
 
 priv fn screen_of(d: ui.DisplayMetrics) -> island.core.Screen {
@@ -40,12 +54,12 @@ priv fn screen_of(d: ui.DisplayMetrics) -> island.core.Screen {
 
 /// An overlay window: no frame, above menu bars and other windows, never taking focus.
 priv fn window_spec(s: island.State, screen: Option<island.core.Screen>) -> ui.app.WindowSpec {
-    // Keep the overlay window at its full open size on macOS so hovering, opening, closing and
-    // switching tabs never resize the native NSPanel (which stretches and squishes during Mission
-    // Control). Clicks outside the active silhouette pass through via native/pin_mac.m.
-    let roomy = s.mac || s.presence.needs_room(s.now.mono_ns)
-    let tall = if s.mac { s.settings.search || s.settings.clipboard } else { s.search_room() || s.held_tall }
-    let agent = if s.mac { s.settings.agent } else { s.agent_room() || s.held_agent }
+    // Where clicks outside the island pass through, the window stays at its full open size, so
+    // hovering, opening, closing and switching tabs never resize it, which would stretch and
+    // squash what it shows (on macOS also while Mission Control runs).
+    let roomy = s.click_through || s.presence.needs_room(s.now.mono_ns)
+    let tall = if s.click_through { s.settings.search || s.settings.clipboard } else { s.search_room() || s.held_tall }
+    let agent = if s.click_through { s.settings.agent } else { s.agent_room() || s.held_agent }
     let size = island.core.extent_panel(
         s.settings.shape,
         s.notch(),
@@ -61,14 +75,21 @@ priv fn window_spec(s: island.State, screen: Option<island.core.Screen>) -> ui.a
         }
         .None => .None
     }
+    let extent = ui.Size { w: size.w, h: size.h }
+    // An overlay HUD takes no keys outside macOS, so Linux and Windows use a floating panel
+    // that never activates, shown once it is set up to stay above the system's panels.
     ui.app.WindowSpec {
-        kind: .OverlayHud { size: ui.Size { w: size.w, h: size.h }, origin }
+        kind: if s.os is .Mac {
+            .OverlayHud { size: extent, origin }
+        } else {
+            .FloatingPanel { size: extent, origin, focus: .NonActivating, visible: s.window_ready }
+        }
     }
 }
 
 priv fn settings_spec(s: island.State) -> ui.app.WindowSpec {
     // The sidebar runs under the window buttons, on macOS only.
-    let toolbar: ui.app.Toolbar = if s.mac { .Unified { sidebar_w: island.view.SIDEBAR_W } } else { .None }
+    let toolbar: ui.app.Toolbar = if s.os is .Mac { .Unified { sidebar_w: island.view.SIDEBAR_W } } else { .None }
     ui.app.WindowSpec {
         kind: .Standard {
             initial_size: ui.Size { w: 720.0, h: 520.0 }
@@ -113,10 +134,18 @@ priv fn perform(mut state: island.State, settings_file: Option<str>, mut pending
             }
             .Chime => island.Desktop.chime()
             .SetLogin(on) => state.login = island.login_item(island.Desktop.set_login(if on { 1 } else { 0 }))
-            .CheckUpdates => island.Desktop.check_updates()
-            .SetAutoUpdates(on) => {
+            .CheckUpdates => if state.os is .Mac {
+                island.Desktop.check_updates()
+            } else {
+                // The loop's ReleaseCheck asks and reads the answer.
+                state.release = .Checking
+            }
+            .SetAutoUpdates(on) => if state.os is .Mac {
                 island.Desktop.set_auto_updates(if on { 1 } else { 0 })
                 state.updates = island.updates_of(island.Desktop.updater_status())
+            } else {
+                state.settings.check_updates = on
+                state.updates = if on { .Automatic } else { .Manual }
             }
             .OpenLink(link) => {
                 let target: str = match link {
@@ -172,11 +201,34 @@ priv fn read_scene(mut state: island.State, mut runner: ui.app.Runner<island.Win
 /// Reads what only the system knows. True when something changed.
 priv fn look_up(mut state: island.State) -> bool needs { island.Desktop } {
     let login = island.login_item(island.Desktop.login_status())
-    let updates = island.updates_of(island.Desktop.updater_status())
-    let changed = login != state.login || updates != state.updates
+    let updates: island.Updates = if state.os is .Mac {
+        island.updates_of(island.Desktop.updater_status())
+    } else if state.settings.check_updates {
+        .Automatic
+    } else {
+        .Manual
+    }
+    let mode = island.shortcut_mode_of(island.Desktop.shortcut_mode())
+    let labels: Vec<str> = if mode == .Desktop { island.desktop_labels() } else { [] }
+    let changed = login != state.login || updates != state.updates || mode != state.shortcut_mode
+        || labels != state.desktop_shortcuts
     state.login = login
     state.updates = updates
+    state.shortcut_mode = mode
+    state.desktop_shortcuts = labels
     changed
+}
+
+/// The desktop's names for the keys it holds, in `SHORTCUT_SLOTS` order.
+priv fn desktop_labels() -> Vec<str> needs { island.Desktop } {
+    let labels: Vec<str> = []
+    let buf: Vec<u8> = []
+    buf.resize_u8(64, 0u8)
+    for slot in island.core.SHORTCUT_SLOTS {
+        let len = island.Desktop.shortcut_label(island.slot_id(slot), mut buf.view_of_mut())
+        labels.push(std.text.from_utf8_lossy(buf.view_range(0, len)).clone())
+    }
+    labels
 }
 
 /// Restores the shelf and clears away dropped files nothing points at, so the chat history has
@@ -217,16 +269,20 @@ priv fn name_shortcut(mut state: island.State, slot: island.core.ShortcutSlot, b
     if !state.take_shortcut(slot, shortcut) { state.recording = .Some(slot) }
 }
 
-/// Has the system watch for `shortcut`; an off one is let go.
-priv fn hold_hotkey(shortcut: island.core.Shortcut, slot: island.core.ShortcutSlot) needs { island.Desktop } {
-    let id: u32 = match slot {
+/// The number the native side knows a shortcut by.
+priv fn slot_id(slot: island.core.ShortcutSlot) -> u32 {
+    match slot {
         .Search => 1
         .Agent => 2
         .Send => 3
         .Clipboard => 4
     }
+}
+
+/// Has the system watch for `shortcut`; an off one is let go.
+priv fn hold_hotkey(shortcut: island.core.Shortcut, slot: island.core.ShortcutSlot) needs { island.Desktop } {
     let key = std.bytes.of_str(shortcut.key)
-    island.Desktop.set_hotkey(id, island.mods_of(shortcut), key.view_of())
+    island.Desktop.set_hotkey(island.slot_id(slot), island.mods_of(shortcut), key.view_of())
 }
 
 /// The held keys as the native side reads them.
@@ -235,7 +291,7 @@ priv fn mods_of(shortcut: island.core.Shortcut) -> u32 {
         + (if shortcut.option { 4 } else { 0 }) + (if shortcut.control { 8 } else { 0 })
 }
 
-/// The shortcuts whose keys macOS holds. It can change these while the app runs.
+/// The shortcuts whose keys the system holds. It can change these while the app runs.
 priv fn system_taken(settings: island.core.Settings) -> Vec<island.core.ShortcutSlot> needs { island.Desktop } {
     let taken: Vec<island.core.ShortcutSlot> = []
     for slot in island.core.SHORTCUT_SLOTS {
@@ -264,7 +320,6 @@ priv fn open_clips(mut state: island.State, settings_file: str) needs { std.sys.
 
 /// Takes up what was copied since the last turn. True when there was something.
 priv fn read_copied(mut state: island.State, folder: str, mut buf: Vec<u8>) -> bool needs { island.Desktop } {
-    if !state.mac { return false }
     let on: u32 = if state.settings.clipboard { 1 } else { 0 }
     let name = std.bytes.of_str(folder)
     let len = island.Desktop.read_clipboard(on, name.view_of(), mut buf.view_of_mut())
@@ -309,17 +364,27 @@ fn place_focus(mut s: island.State, mut cmds: ui.Cmds<island.Msg>) {
     }
 }
 
-priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch, mut acp: island.AcpBridge, path: Option<str>) -> u8
+priv fn run(
+    mut bridge: island.media.Bridge,
+    mut file_search: island.FileSearch,
+    mut acp: island.AcpBridge,
+    mut release_check: island.ReleaseCheck,
+    path: Option<str>,
+) -> u8
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, island.Pin, island.Desktop } {
     let runner = ui.app.Runner.open<island.Win, island.Msg>()
     defer runner.close()
+    let os = island.current_os()
     let settings = match path {
-        .Some(p) => island.load_settings(p)
-        .None => island.core.Settings {}
+        .Some(p) => island.load_settings(p, os)
+        .None => island.core.default_settings(os)
     }
     let saved = settings.clone()
-    let mac = std.os.target() is .MacOs
-    let state = island.State { now: island.read_now(), settings, mac, search_apps: island.scan_apps() }
+    // Outside macOS the window is set up first, which also tells whether it passes clicks on.
+    let mac = os is .Mac
+    let state = island.State {
+        now: island.read_now(), settings, os, window_ready: mac, click_through: mac, search_apps: island.scan_apps()
+    }
     let kept: Vec<str> = []
     let kept_agent: Vec<island.core.Conversation> = []
     let pending_copies: Vec<str> = []
@@ -346,6 +411,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
     let detected = state.settings.agent_command.clone()
     // A pipe that gets a byte for each event the system side has waiting, or -1.
     let wake = island.Desktop.start(std.bytes.of_str(drops).view_of())
+    if !mac { island.load_tray_icon() }
     let buffer: Vec<u8> = []
     buffer.resize_u8(EVENT_BYTES, 0u8)
     let clip_buf: Vec<u8> = []
@@ -366,6 +432,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
     // Blood UI starts with a Dock icon.
     let dock = true
     let looked_ns: u64 = 0
+    let screen_ns: u64 = 0
     // A save that failed is tried again from this time on.
     let retry_ns: u64 = 0
     let was_open = false
@@ -415,6 +482,15 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         if island.read_copied(mut state, clips_folder, mut clip_buf) { redraw = true }
         let login = state.login
         let updates = state.updates
+        if !state.window_ready {
+            // Bits: 1 it may show, 2 it passes clicks on.
+            let window = island.Pin.prepare_window()
+            if window & 1 != 0 {
+                state.window_ready = true
+                state.click_through = window & 2 != 0
+                redraw = true
+            }
+        }
         // What an action changes is drawn again.
         if !state.actions.is_empty() { redraw = true }
         if island.perform(mut state, path, mut pending_copies) { quit = true }
@@ -423,7 +499,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         let cwd: str = if !state.settings.agent_cwd.is_empty() {
             state.settings.agent_cwd.clone()
         } else {
-            std.sys.Env.var_non_empty("HOME") ?? "."
+            island.home_dir(state.os)
         }
         let outbox = std.mem.take(mut state.agent_outbox)
         let acp_preset = state.settings.agent_preset
@@ -522,6 +598,7 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             if need_session { acp.request_new_session(cwd) }
             redraw = true
         }
+        if release_check.step(mut state) { redraw = true }
         let query = state.search_field.value.trim().clone()
         if state.settings.search_files_on {
             if query != state.search_last_query {
@@ -549,15 +626,22 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         }
         was_open = state.presence.open
         let _ = runner.with_window(island.Win.Island) { mut w =>
-            if screen is .None {
+            // macOS keeps the island under its notch itself; elsewhere a display can change.
+            if screen is .None || (!(state.os is .Mac) && state.now.mono_ns >= screen_ns) {
+                screen_ns = state.now.mono_ns + SCREEN_NS
                 if ui.Window.window_display(w) is .Some(d) {
                     let found = island.screen_of(d)
-                    state.cutout = found.cutout
-                    screen = .Some(found)
-                    assets.load_icons(mut w, d.scale)
-                    assets.load_airdrop_icon(mut w)
-                    // Also starts the updater, which checks on its own schedule.
-                    if island.look_up(mut state) { redraw = true }
+                    if screen is .None {
+                        assets.load_icons(mut w, d.scale)
+                        assets.load_airdrop_icon(mut w)
+                        // Also starts the updater, which checks on its own schedule.
+                        if island.look_up(mut state) { redraw = true }
+                    }
+                    if screen != .Some(found) {
+                        state.cutout = found.cutout
+                        screen = .Some(found)
+                        redraw = true
+                    }
                 }
             }
             assets.show_cover(mut w, state.media)
@@ -598,12 +682,24 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
             }
             if state.agent_paste {
                 state.agent_paste = false
-                if w.clipboard_read() is .Some(text) {
-                    island.paste_draft(mut state, text)
-                    redraw = true
+                // Files and pictures go to the agent as attachments instead of as text.
+                if island.Desktop.paste_attach() == 0 {
+                    if w.clipboard_read() is .Some(text) {
+                        island.paste_draft(mut state, text)
+                        redraw = true
+                    }
                 }
             }
-            if state.mac && state.settings.dock_icon != dock {
+            if state.search_paste {
+                state.search_paste = false
+                if island.Desktop.paste_attach() == 0 {
+                    if w.clipboard_read() is .Some(text) {
+                        island.paste_search(mut state, text)
+                        redraw = true
+                    }
+                }
+            }
+            if state.os is .Mac && state.settings.dock_icon != dock {
                 dock = state.settings.dock_icon
                 let _ = w.set_dock_icon_visible(dock)
                 // Hiding the Dock icon can push the settings window behind other apps.
@@ -642,7 +738,8 @@ priv fn run(mut bridge: island.media.Bridge, mut file_search: island.FileSearch,
         island.Desktop.menu(state.menu_flags())
         if screen is .Some(sc) {
             island.Pin.pin_top(island.core.top_inset(state.settings.shape, sc))
-            if state.mac {
+            // The part of the window that is the island: where clicks and drops land.
+            if state.window_ready {
                 let active = state.presence.open || !(state.drag is .None) || !(state.dragging_out is .None)
                 let base_sil = if state.presence.open {
                     state.reach()
@@ -716,14 +813,23 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio,
         ui.WindowHost, island.Pin, island.Desktop,
     } {
-        let path = island.settings_path()
-        let bridge = island.media.Bridge.start()?
-        let file_search = island.FileSearch.new()
-        let acp = island.AcpBridge.new()
-        let code = island.run(mut bridge, mut file_search, mut acp, path)
-        acp.close()
-        file_search.stop()
-        bridge.stop()
-        code
+        // A second launch, such as `sona --search` from a desktop shortcut, hands its command to
+        // the running app and leaves. On macOS the system starts only one.
+        let command = island.core.launch_command(std.os.args())
+        if island.Desktop.claim_instance(std.bytes.of_str(command).view_of()) == 0 {
+            0
+        } else {
+            let path = island.settings_path()
+            let bridge = island.media.Bridge.start()?
+            let file_search = island.FileSearch.new()
+            let acp = island.AcpBridge.new()
+            let release_check = island.ReleaseCheck.new()
+            let code = island.run(mut bridge, mut file_search, mut acp, mut release_check, path)
+            release_check.stop()
+            acp.close()
+            file_search.stop()
+            bridge.stop()
+            code
+        }
     }
 }

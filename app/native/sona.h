@@ -1,0 +1,79 @@
+// The C side of app/desktop.blood and app/pin.blood. macOS implements it in desktop_mac.m,
+// pin_mac.m and shim_mac.c; Linux in linux/; Windows in windows/. Blood passes a `[u8]` as a
+// pointer and a length.
+#ifndef SONA_H
+#define SONA_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+// The id the app registers with the desktop, the same as the macOS bundle identifier.
+#define SONA_APP_ID "io.github.fankrits.sona"
+
+// sona_set_hotkey slots, also the bits of the modifiers (see app/main.blood).
+#define SONA_SLOTS 4
+#define SONA_MOD_CMD 1u     // Command on macOS; Ctrl elsewhere, as Blood UI maps it.
+#define SONA_MOD_SHIFT 2u
+#define SONA_MOD_OPTION 4u  // Option on macOS; Alt elsewhere.
+#define SONA_MOD_CONTROL 8u // Control on macOS; the Super or Windows key elsewhere.
+
+// sona_set_hit_rect flags.
+#define SONA_HIT_OPEN 1u
+#define SONA_HIT_DROPS 2u
+#define SONA_HIT_KEYS 4u
+
+// sona_menu flags: State.menu_flags in app/model.blood.
+#define SONA_MENU_ON 1u
+#define SONA_MENU_SHELF 2u
+#define SONA_MENU_AIRDROP 4u
+#define SONA_MENU_FILES 8u
+#define SONA_MENU_UPDATER 16u
+
+// sona_prepare_window bits.
+#define SONA_WINDOW_READY 1u
+#define SONA_WINDOW_CLICK_THROUGH 2u
+
+int32_t sona_start(const uint8_t *drops, size_t len);
+uint32_t sona_claim_instance(const uint8_t *command, size_t len);
+uint64_t sona_next_event(uint8_t *out, size_t cap);
+
+uint32_t sona_prepare_window(void);
+void sona_pin_top(float inset);
+void sona_set_hit_rect(float w, float h, uint32_t flags);
+void sona_set_key_window(uint32_t on);
+
+void sona_set_hotkey(uint32_t slot, uint32_t mods, const uint8_t *key, size_t len);
+uint32_t sona_system_hotkey(uint32_t mods, const uint8_t *key, size_t len);
+uint64_t sona_latin_key(const uint8_t *key, size_t len, uint8_t *out, size_t cap);
+uint32_t sona_shortcut_mode(void);
+uint64_t sona_shortcut_label(uint32_t slot, uint8_t *out, size_t cap);
+
+uint64_t sona_read_text_input(uint32_t mode, uint8_t *out, size_t cap);
+uint64_t sona_read_clipboard(uint32_t on, const uint8_t *folder, size_t folder_len, uint8_t *out, size_t cap);
+void sona_copy_image(const uint8_t *path, size_t len);
+void sona_set_paste_attach(uint32_t on);
+uint32_t sona_paste_attach(void);
+
+void sona_accept_drops(uint32_t on);
+void sona_drag_file(const uint8_t *path, size_t len);
+
+void sona_menu(uint32_t flags);
+void sona_set_tray_icon(const uint8_t *rgba, size_t len, uint32_t size);
+
+void sona_airdrop(const uint8_t *paths, size_t len);
+void sona_choose_files(uint32_t zone);
+void sona_open(const uint8_t *target, size_t len);
+// The installed apps as "name\ttarget\n" lines, UTF-8, as many whole lines as fit: the bytes
+// written, or 0 where the app lists them itself.
+uint64_t sona_installed_apps(uint8_t *out, size_t cap);
+uint64_t sona_thumbnail(const uint8_t *path, size_t len, uint8_t *out, size_t cap);
+uint64_t sona_airdrop_icon(uint8_t *out, size_t cap);
+void sona_chime(void);
+
+int32_t sona_login_status(void);
+int32_t sona_set_login(uint32_t on);
+int32_t sona_updater_status(void);
+void sona_check_updates(void);
+void sona_set_auto_updates(uint32_t on);
+
+#endif
