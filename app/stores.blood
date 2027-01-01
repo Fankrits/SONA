@@ -1,0 +1,192 @@
+/// The files kept beside the settings: the shelf, the clipboard's pins and pictures and the chat
+/// history. The clipboard and the chats are read only while their feature is on, and are dropped
+/// from memory once it is off and they are saved. Everything is written only when it changes.
+namespace island
+
+/// How long a save that failed waits before it is tried again.
+priv const RETRY_NS: u64 = 1_000_000_000
+
+pub struct Stores {
+    /// The settings file, beside which the rest is kept; none without a folder to keep it in.
+    path: Option<str>
+    // What was last written, so that only changes are saved.
+    saved: island.core.Settings = island.core.Settings {}
+    shelved: Vec<str> = []
+    pinned: Vec<island.core.Clip> = []
+    pictures: Vec<str> = []
+    chats: Vec<island.core.Conversation> = []
+    clips_loaded: bool = false
+    chats_loaded: bool = false
+    /// A save that failed is tried again from this time on.
+    retry_ns: u64 = 0
+}
+
+/// Loads what every start needs. The history is read first, whatever is switched on, as the files
+/// its chats attached must not be swept away as strays.
+pub fn Stores.open(path: Option<str>, mut s: island.State) -> island.Stores needs { std.sys.Fs, std.sys.Stdio } {
+    let stores = island.Stores { path: path.clone(), saved: s.settings.clone() }
+    let .Some(file) = path else { return stores }
+    stores.load_chats(mut s)
+    stores.shelved = island.open_shelf(mut s, file)
+    stores.load(mut s)
+    stores.drop_unwanted(mut s)
+    stores
+}
+
+/// Reads what has just been switched on. True when something was read, so it is drawn.
+pub fn Stores.load(mut st: island.Stores, mut s: island.State) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    if st.path is .None { return false }
+    let read = false
+    if island.wants_chats(s) && !st.chats_loaded {
+        st.load_chats(mut s)
+        read = true
+    }
+    if s.settings.clipboard && !st.clips_loaded {
+        st.load_clips(mut s)
+        read = true
+    }
+    read
+}
+
+/// Writes what has changed, then drops what a switch has turned off.
+pub fn Stores.save(mut st: island.Stores, mut s: island.State, now_ns: u64) needs { std.sys.Fs, std.sys.Stdio } {
+    if now_ns >= st.retry_ns { st.write(mut s, now_ns) }
+    st.drop_unwanted(mut s)
+}
+
+/// Saves what outlasts the app: only the pinned pictures, and the chat on screen.
+pub fn Stores.close(move st: island.Stores, mut s: island.State) needs { std.sys.Fs, std.sys.Stdio } {
+    let island.Stores { path, clips_loaded, chats_loaded, .. } = move st
+    let .Some(file) = path else { return }
+    if clips_loaded {
+        s.clips.recent = []
+        island.prune_clips(island.clips_dir(file), s.clips)
+    }
+    if chats_loaded && s.settings.agent_keep_history {
+        island.archive_current_chat(mut s)
+        if (try island.save_agent_history(island.agent_history_path(file), s.agent_history)).is_err() {
+            std.sys.Stdio.eprintln("sona: could not save agent history")
+        }
+    }
+}
+
+/// The chats are in memory while the agent is on, and while its settings page shows them.
+priv fn wants_chats(s: island.State) -> bool {
+    s.settings.agent || (s.settings_open && s.page == .Agent)
+}
+
+priv fn Stores.load_chats(mut st: island.Stores, mut s: island.State) needs { std.sys.Fs } {
+    let .Some(file) = st.path else { return }
+    st.chats_loaded = true
+    if !s.settings.agent_keep_history { return }
+    let loaded = island.load_agent_history(island.agent_history_path(file))
+    st.chats = loaded.clone()
+    // The chat on screen last time comes back, unless one is under way.
+    if s.agent_current.messages.is_empty() && !loaded.is_empty() { s.agent_current = loaded[0].clone() }
+    s.agent_history = loaded
+}
+
+priv fn Stores.load_clips(mut st: island.Stores, mut s: island.State) needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(file) = st.path else { return }
+    st.clips_loaded = true
+    island.open_clips(mut s, file)
+    st.pinned = s.clips.pinned.clone()
+    st.pictures = s.clips.images()
+}
+
+priv fn Stores.write(mut st: island.Stores, mut s: island.State, now_ns: u64) needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(file) = st.path else { return }
+    if s.settings != st.saved {
+        if (try island.save_settings(file, s.settings)).is_err() {
+            std.sys.Stdio.eprintln("sona: could not save the settings")
+            st.retry_ns = now_ns + RETRY_NS
+        } else {
+            st.saved = s.settings.clone()
+        }
+    }
+    let shelved: Vec<str> = if s.settings.keep_shelf { s.shelf.files.clone() } else { [] }
+    if shelved != st.shelved {
+        if (try island.save_shelf(island.shelf_path(file), island.core.Shelf { files: shelved.clone() })).is_err() {
+            std.sys.Stdio.eprintln("sona: could not save the shelf")
+            st.retry_ns = now_ns + RETRY_NS
+        } else {
+            st.shelved = shelved
+        }
+    }
+    if st.clips_loaded {
+        let pictures = s.clips.images()
+        if pictures != st.pictures {
+            island.prune_clips(island.clips_dir(file), s.clips)
+            st.pictures = pictures
+        }
+        if s.clips.pinned != st.pinned {
+            if (try island.save_clips(island.clips_path(file), s.clips)).is_err() {
+                std.sys.Stdio.eprintln("sona: could not save the pinned texts")
+                st.retry_ns = now_ns + RETRY_NS
+            } else {
+                st.pinned = s.clips.pinned.clone()
+            }
+        }
+    }
+    if st.chats_loaded && s.settings.agent_keep_history && s.agent_history != st.chats {
+        if (try island.save_agent_history(island.agent_history_path(file), s.agent_history)).is_err() {
+            std.sys.Stdio.eprintln("sona: could not save agent history")
+            st.retry_ns = now_ns + RETRY_NS
+        } else {
+            st.chats = s.agent_history.clone()
+        }
+    }
+}
+
+/// Frees the clipboard and the chats of a switched-off feature, once nothing of theirs is unsaved.
+priv fn Stores.drop_unwanted(mut st: island.Stores, mut s: island.State) {
+    if st.clips_loaded && !s.settings.clipboard && s.clips.pinned == st.pinned {
+        st.clips_loaded = false
+        st.pinned = []
+        st.pictures = []
+        s.clips = island.core.Clips {}
+    }
+    if st.chats_loaded && !island.wants_chats(s) && (!s.settings.agent_keep_history || s.agent_history == st.chats) {
+        st.chats_loaded = false
+        st.chats = []
+        s.agent_history = []
+        s.agent_current = island.core.Conversation {}
+    }
+}
+
+/// Restores the shelf and clears away dropped files nothing points at, so the chat history has
+/// to be loaded first. Returns what the shelf file holds. A damaged file is renamed to
+/// `shelf.json.bad`, and while that is there no promised file is removed, since nothing says
+/// which ones are still wanted.
+priv fn open_shelf(mut state: island.State, settings_file: str) -> Vec<str> needs { std.sys.Fs } {
+    let path = island.shelf_path(settings_file)
+    let on_disk: Vec<str> = []
+    if island.load_shelf(path) is .Some(stored) {
+        on_disk = stored.files.clone()
+        if state.settings.keep_shelf {
+            island.drop_missing(mut stored)
+            state.shelf = move stored
+        }
+    } else if (try std.sys.Fs.rename(path, "${path}.bad")).is_err() {
+        return on_disk
+    }
+    if !(std.sys.Fs.exists("${path}.bad") ?? true) {
+        island.prune_drops(island.drops_dir(settings_file), state.shelf, state.agent_history)
+    }
+    on_disk
+}
+
+/// Restores the pinned entries and clears away other pictures. A damaged file is renamed to
+/// `clipboard.json.bad`, and the pictures it may point at are set aside with it.
+priv fn open_clips(mut state: island.State, settings_file: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let path = island.clips_path(settings_file)
+    if island.load_clips(path) is .Some(stored) {
+        state.clips = move stored
+    } else {
+        let pictures = island.clips_dir(settings_file)
+        if (try std.sys.Fs.rename(path, "${path}.bad")).is_err() || (try std.sys.Fs.rename(pictures, "${pictures}.bad")).is_err() {
+            std.sys.Stdio.eprintln("sona: could not set aside the damaged clipboard file")
+        }
+    }
+    island.prune_clips(island.clips_dir(settings_file), state.clips)
+}

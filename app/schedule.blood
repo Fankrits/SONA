@@ -1,0 +1,114 @@
+/// When the event loop wakes by itself. Native events wake it as they come, so what is left is
+/// what moves on screen, what ends at a time and what can only be polled. An island with none of
+/// these asks for nothing, so a feature that is off, or out of sight, costs no wakeups.
+namespace island
+
+/// Between the frames of the agent mark and the equalizer.
+priv const ANIMATION_MS: i64 = 50
+/// Between the frames of the seek bar and the countdown's ring.
+priv const PROGRESS_MS: i64 = 250
+/// Between the frames that hand a new tab's field the keyboard.
+priv const FOCUS_MS: i64 = 33
+
+/// A wake asked of the toolkit: once at `at_ns`, or again every `every_ms`.
+@derive(Eq, Show)
+pub struct Wake {
+    pub name: str
+    pub at_ns: u64 = 0
+    pub every_ms: i64 = 0
+    /// Only draws again, without running the timers.
+    pub frame: bool = false
+}
+
+priv fn wake_at(name: str, at_ns: u64) -> island.Wake { island.Wake { name: name.clone(), at_ns } }
+
+priv fn wake_every(name: str, every_ms: i64) -> island.Wake { island.Wake { name: name.clone(), every_ms } }
+
+priv fn wake_frames(name: str, every_ms: i64) -> island.Wake { island.Wake { name: name.clone(), every_ms, frame: true } }
+
+/// Everything that has to wake the loop. A one-shot time that has passed wakes once, at once,
+/// and never again.
+pub fn State.wakes(s: island.State) -> Vec<island.Wake> {
+    let out: Vec<island.Wake> = []
+    // The window shrinks once the closing morph has landed.
+    if s.presence.settles_ns > 0 { out.push(island.wake_at("settle", s.presence.settles_ns)) }
+    if s.search_settles_ns > 0 { out.push(island.wake_at("search-settle", s.search_settles_ns)) }
+    if s.agent_settles_ns > 0 { out.push(island.wake_at("agent-settle", s.agent_settles_ns)) }
+    if (s.focus_search && s.is_searching()) || (s.focus_agent && s.is_agent_open()) {
+        out.push(island.wake_every("focus", FOCUS_MS))
+    }
+    if s.opens_ns is .Some(time) { out.push(island.wake_at("open", time)) }
+    if s.swipe_progress() != 0.0 { out.push(island.wake_at("swipe-end", s.swipe_ns + island.SWIPE_HOLD_NS)) }
+    // Every global shortcut is let go while one is recorded, so the wait has an end.
+    if s.recording is .Some(_) { out.push(island.wake_at("record", s.record_ns + island.RECORD_NS)) }
+    s.push_timer_wakes(mut out)
+    s.push_motion_wakes(mut out)
+    out
+}
+
+/// A countdown ends on time, and is drawn again as it shows: its figure on the closed island
+/// once a second, and the ring on its tab more often.
+priv fn State.push_timer_wakes(s: island.State, mut out: Vec<island.Wake>) {
+    let .Running { deadline_ns } = s.timer.phase else { return }
+    out.push(island.wake_at("timer-end", deadline_ns))
+    if s.is_timer_open() {
+        out.push(island.wake_frames("timer-ring", PROGRESS_MS))
+    } else if !s.presence.open && !s.shows_mark() {
+        // The figure counts whole seconds, so it changes that many seconds before the end.
+        let left = s.timer.remaining_ns(s.now.mono_ns)
+        let shown = (left + island.core.NS_PER_SEC - 1) / island.core.NS_PER_SEC
+        if shown > 1 {
+            out.push(island.wake_at("timer-second", deadline_ns - (shown - 1) * island.core.NS_PER_SEC))
+        }
+    }
+}
+
+/// What moves by itself while it is on screen.
+priv fn State.push_motion_wakes(s: island.State, mut out: Vec<island.Wake>) {
+    // The seek bar counts on from the player's last report.
+    if s.is_music_open() && s.media.playback == .Playing && !s.scrubbing {
+        out.push(island.wake_frames("seek", PROGRESS_MS))
+    }
+    if !s.presence.open && s.shows_mark() { out.push(island.wake_frames("mark", ANIMATION_MS)) }
+    if s.bars_dancing() { out.push(island.wake_frames("bars", ANIMATION_MS)) }
+    // "Thinking… 4s" counts while a reply is being thought up.
+    if s.is_agent_open() && s.agent_busy && s.agent_thought_start_ns > 0 {
+        let start = s.agent_thought_start_ns
+        let counted = (std.num.max(s.now.mono_ns, start) - start) / island.core.NS_PER_SEC
+        out.push(island.wake_at("thought", start + (counted + 1) * island.core.NS_PER_SEC))
+    }
+}
+
+/// Whether the agent's program owes an answer soon.
+pub fn State.awaits_agent(s: island.State) -> bool {
+    s.agent_busy || s.agent_connecting || (s.is_agent_open() && !s.agent_connected && s.agent_error.is_empty())
+}
+
+/// What the loop has to look in on, because nothing can wake it for it.
+@derive(Copy, Eq, Show)
+pub struct Watch {
+    /// The window or the display is not set up yet.
+    pub starting: bool = false
+    /// A file search runs, or the agent owes an answer.
+    pub busy: bool = false
+    /// The release check is under way, or the player was just told something.
+    pub expecting: bool = false
+    /// The media helper or the agent program runs, or the clipboard has to be polled.
+    pub listening: bool = false
+}
+
+/// How long the loop may sleep when nothing else wakes it.
+pub fn idle_wait_ms(watch: island.Watch, os: island.core.Os) -> u64 {
+    if watch.starting { return 16 }
+    if watch.busy { return 50 }
+    if watch.expecting { return 100 }
+    if watch.listening { return 500 }
+    match os {
+        .Mac => 60_000
+        // The taskbar and other windows that are always on top rise over the island, which is
+        // only raised again on a turn of the loop.
+        .Windows => 500
+        // The display is read again, as it can change under the island.
+        .Linux => 2_000
+    }
+}

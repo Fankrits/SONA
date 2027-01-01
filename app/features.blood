@@ -1,0 +1,138 @@
+/// The parts of the app that exist only while their feature is on: the media helper, the list of
+/// applications and the search for installed agents. The settings are the only switch: `sync`
+/// runs every turn, starting what is wanted and stopping, then forgetting, what is not.
+namespace island
+
+/// How long after a command the helper is looked in on often, so its answer is not kept waiting.
+priv const ANSWER_NS: u64 = 1_000_000_000
+
+pub linear struct Features {
+    player: Option<island.media.Bridge>
+    /// The player the helper was last told to follow. It starts on automatic.
+    told: island.core.MediaSource
+    /// The helper would not start, so it is not asked again until music is switched off and on.
+    failed: bool
+    /// When a command was last sent to the helper.
+    asked_ns: u64
+    /// The applications have been listed.
+    listed: bool
+    /// The custom command the installed agents were last looked for with.
+    looked_for: Option<str>
+}
+
+pub fn Features.new() -> island.Features {
+    island.Features { player: .None, told: .Automatic, failed: false, asked_ns: 0, listed: false, looked_for: .None }
+}
+
+/// Brings everything in line with the settings and carries one turn of the helper's traffic.
+/// True when what is on screen changed.
+pub fn Features.sync(mut f: island.Features, mut s: island.State, now_ns: u64) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, island.Desktop } {
+    let music = f.sync_player(mut s, now_ns)
+    let apps = f.sync_apps(mut s)
+    let agents = f.sync_agents(mut s)
+    music || apps || agents
+}
+
+/// The media helper runs.
+pub fn Features.is_listening(f: island.Features) -> bool { f.player is .Some(_) }
+
+/// The helper was just told something and owes an answer.
+pub fn Features.is_expecting(f: island.Features, now_ns: u64) -> bool {
+    f.player is .Some(_) && f.asked_ns > 0 && now_ns < f.asked_ns + ANSWER_NS
+}
+
+pub fn Features.close(move f: island.Features) needs { std.sys.Process } {
+    let island.Features { player, .. } = move f
+    match move player {
+        .Some(bridge) => bridge.stop()
+        .None => {}
+    }
+}
+
+/// The helper, and the processes it starts, run only while music is on.
+priv fn Features.sync_player(mut f: island.Features, mut s: island.State, now_ns: u64) -> bool needs { std.sys.Process } {
+    if !s.settings.music {
+        f.failed = false
+        f.stop_player()
+        return false
+    }
+    if f.player is .None && !f.failed {
+        let started = try island.media.Bridge.start()
+        match move started {
+            .Ok(bridge) => {
+                f.told = .Automatic
+                f.keep_player(move bridge)
+            }
+            .Err(_) => {
+                f.failed = true
+                s.media = island.core.Track { playback: .Unavailable, title: "Could not start the media helper" }
+                return true
+            }
+        }
+    }
+    let taken = std.mem.replace(mut f.player, .None)
+    match move taken {
+        .None => false
+        .Some(bridge) => {
+            if s.settings.source != f.told {
+                f.told = s.settings.source
+                bridge.send(.Source(f.told))
+            }
+            if std.mem.replace(mut s.outbox, .None) is .Some(command) {
+                bridge.send(command)
+                f.asked_ns = now_ns
+            }
+            let changed = false
+            if bridge.poll() is .Some(track) {
+                let before = s.media.clone()
+                island.report(mut s, track, now_ns)
+                changed = island.core.redraws(before, s.media)
+            }
+            f.keep_player(move bridge)
+            changed
+        }
+    }
+}
+
+priv fn Features.keep_player(mut f: island.Features, move bridge: island.media.Bridge) needs { std.sys.Process } {
+    let old = std.mem.replace(mut f.player, .Some(move bridge))
+    match move old {
+        .Some(previous) => previous.stop()
+        .None => {}
+    }
+}
+
+priv fn Features.stop_player(mut f: island.Features) needs { std.sys.Process } {
+    let old = std.mem.replace(mut f.player, .None)
+    match move old {
+        .Some(bridge) => bridge.stop()
+        .None => {}
+    }
+}
+
+/// The applications are listed only while search looks for them.
+priv fn Features.sync_apps(mut f: island.Features, mut s: island.State) -> bool needs { island.Desktop, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let wanted = s.settings.search && s.settings.search_apps_on
+    if wanted == f.listed { return false }
+    f.listed = wanted
+    s.search_apps = if wanted { island.scan_apps() } else { [] }
+    s.refresh_search()
+    true
+}
+
+/// Installed agents are looked for while the agent is on, and while its settings page shows.
+priv fn Features.sync_agents(mut f: island.Features, mut s: island.State) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if !s.settings.agent && !(s.settings_open && s.page == .Agent) {
+        if f.looked_for is .None { return false }
+        f.looked_for = .None
+        s.agent_available = []
+        s.agent_installed = []
+        return true
+    }
+    if f.looked_for is .Some(command) && command == s.settings.agent_command { return false }
+    let first = f.looked_for is .None
+    f.looked_for = .Some(s.settings.agent_command.clone())
+    s.agent_available = island.detect_available_presets(s.settings.agent_command, s.settings.agent_args)
+    if first { s.agent_installed = island.detect_catalog_agents() }
+    true
+}

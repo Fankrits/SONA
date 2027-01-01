@@ -46,6 +46,9 @@ The login item and the updater work only in the packaged `.app`.
 
 ## Things that break if missed
 
+- A feature that is switched off runs no process and holds no data or pictures. A new one starts its
+  helpers from `app/features.blood`, loads its files from `app/stores.blood`, loads its pictures in
+  `Assets.follow`, and adds a wake in `app/schedule.blood` only for what is on screen or running.
 - Each `sona_*` function declared in `app/native/sona.h` needs an implementation on every system,
   or that system fails to link: macOS in `desktop_mac.m`, `pin_mac.m` or `shim_mac.c`, Linux in
   `linux/` and Windows in `windows/` (what both share is in `common/`).

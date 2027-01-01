@@ -17,13 +17,16 @@ pub linear struct ReleaseCheck {
 
 pub fn ReleaseCheck.new() -> island.ReleaseCheck { island.ReleaseCheck { active: .None } }
 
+/// A request is under way, and has to be looked in on.
+pub fn ReleaseCheck.is_busy(c: island.ReleaseCheck) -> bool { c.active is .Some(_) }
+
 /// Starts the check `.Checking` asks for, or the daily one when it is due, and takes in the
 /// answer. True when the state changed.
-pub fn ReleaseCheck.step(mut c: island.ReleaseCheck, mut s: island.State) -> bool needs { std.sys.Process } {
+pub fn ReleaseCheck.step(mut c: island.ReleaseCheck, mut s: island.State, now_ns: u64) -> bool needs { std.sys.Process } {
     if s.os is .Mac { return false }
     let changed = false
-    if s.settings.check_updates && c.active is .None && s.release != .Checking && s.now.mono_ns >= c.next_ns {
-        c.next_ns = s.now.mono_ns + CHECK_EVERY_NS
+    if s.settings.check_updates && c.active is .None && s.release != .Checking && now_ns >= c.next_ns {
+        c.next_ns = now_ns + CHECK_EVERY_NS
         c.unasked = true
         s.release = .Checking
         changed = true

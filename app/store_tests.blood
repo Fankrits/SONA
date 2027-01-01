@@ -84,3 +84,59 @@ test "a damaged shelf file is set aside and no promised copy is removed" {
         assert std.sys.Fs.exists(photo) ?? false
     }
 }
+
+priv fn saved_chat(text: str) -> island.core.Conversation {
+    island.core.Conversation { id: "c", messages: [island.core.ChatMessage { role: .User, text: text.clone() }] }
+}
+
+test "the chat history is read only while the agent is on" {
+    provide { std.sys.MemFs, std.sys.SystemStdio } {
+        put(agent_history_path(SETTINGS_FILE))
+        let written = try save_agent_history(agent_history_path(SETTINGS_FILE), [saved_chat("earlier")])
+        assert written.is_ok()
+
+        let s = State {}
+        s.settings.agent = false
+        let stores = Stores.open(.Some(SETTINGS_FILE), mut s)
+        assert s.agent_history.is_empty() && s.agent_current.messages.is_empty()
+
+        s.settings.agent = true
+        assert stores.load(mut s)
+        assert s.agent_history.len() == 1 && s.agent_current == saved_chat("earlier")
+    }
+}
+
+test "switching the agent off saves the chat, then drops it from memory" {
+    provide { std.sys.MemFs, std.sys.SystemStdio } {
+        let s = State {}
+        let stores = Stores.open(.Some(SETTINGS_FILE), mut s)
+        s.agent_current = saved_chat("keep me")
+        update(mut s, .Toggle(.Agent), Now {})
+        stores.save(mut s, 0)
+        assert load_agent_history(agent_history_path(SETTINGS_FILE)) == [saved_chat("keep me")]
+        assert s.agent_history.is_empty() && s.agent_current.messages.is_empty()
+        // Quitting with the agent off leaves the saved chats alone.
+        stores.close(mut s)
+        assert load_agent_history(agent_history_path(SETTINGS_FILE)) == [saved_chat("keep me")]
+    }
+}
+
+test "pinned pictures outlast switching the clipboard off and quitting" {
+    provide { std.sys.MemFs, std.sys.SystemStdio } {
+        let picture = std.path.join(clips_dir(SETTINGS_FILE), "a.png")
+        put(picture)
+        let pinned = island.core.Clips { pinned: [island.core.image_clip(picture)] }
+        let written = try save_clips(clips_path(SETTINGS_FILE), pinned)
+        assert written.is_ok()
+
+        let s = State {}
+        let stores = Stores.open(.Some(SETTINGS_FILE), mut s)
+        assert s.clips == pinned
+        update(mut s, .Toggle(.Clipboard), Now {})
+        stores.save(mut s, 0)
+        assert s.clips.pinned.is_empty()
+        stores.close(mut s)
+        assert std.sys.Fs.exists(picture) ?? false
+        assert load_clips(clips_path(SETTINGS_FILE)) == .Some(pinned)
+    }
+}

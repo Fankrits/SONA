@@ -544,3 +544,11 @@ test "a batch file's line quotes every word, and refuses what quoting cannot kee
     assert batch_line("bot.cmd", ["%PATH%"]) == .None
     assert batch_line("bot.cmd", ["a\nb"]) == .None
 }
+
+test "a playing track's new position changes nothing on screen" {
+    let was = island.core.Track { playback: .Playing, title: "Song", position_ms: 1000, duration_ms: 200000 }
+    assert !island.core.redraws(was, island.core.Track { playback: .Playing, title: "Song", position_ms: 2000, duration_ms: 200000 })
+    assert island.core.redraws(was, island.core.Track { playback: .Playing, title: "Next", position_ms: 0, duration_ms: 200000 })
+    let paused = island.core.Track { playback: .Paused, title: "Song", position_ms: 1000, duration_ms: 200000 }
+    assert island.core.redraws(paused, island.core.Track { playback: .Paused, title: "Song", position_ms: 5000, duration_ms: 200000 })
+}

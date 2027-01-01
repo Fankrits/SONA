@@ -1,8 +1,6 @@
 /// Window setup and the event loop: the only file that touches the operating system.
 namespace island
 
-priv const TICK_MS: i64 = 200
-priv const FRAME_MS: i64 = 33
 /// How long past the opening animation a new tab's field is still asked to take the keyboard.
 priv const FOCUS_SPARE_NS: u64 = 200_000_000
 /// Room for one event from the system: a few hundred file paths.
@@ -231,28 +229,6 @@ priv fn desktop_labels() -> Vec<str> needs { island.Desktop } {
     labels
 }
 
-/// Restores the shelf and clears away dropped files nothing points at, so the chat history has
-/// to be loaded first. Returns what the shelf
-/// file holds. A damaged file is renamed to `shelf.json.bad`, and while that is there no
-/// promised file is removed, since nothing says which ones are still wanted.
-priv fn open_shelf(mut state: island.State, settings_file: str) -> Vec<str> needs { std.sys.Fs } {
-    let path = island.shelf_path(settings_file)
-    let on_disk: Vec<str> = []
-    if island.load_shelf(path) is .Some(stored) {
-        on_disk = stored.files.clone()
-        if state.settings.keep_shelf {
-            island.drop_missing(mut stored)
-            state.shelf = move stored
-        }
-    } else if (try std.sys.Fs.rename(path, "${path}.bad")).is_err() {
-        return on_disk
-    }
-    if !(std.sys.Fs.exists("${path}.bad") ?? true) {
-        island.prune_drops(island.drops_dir(settings_file), state.shelf, state.agent_history)
-    }
-    on_disk
-}
-
 /// Renames a recorded key as the Latin layout has it. One that turns out to be an everyday
 /// key is undone and asked for again.
 priv fn name_shortcut(mut state: island.State, slot: island.core.ShortcutSlot, before: island.core.Shortcut) needs { island.Desktop } {
@@ -303,21 +279,6 @@ priv fn system_taken(settings: island.core.Settings) -> Vec<island.core.Shortcut
     taken
 }
 
-/// Restores the pinned entries and clears away other pictures. A damaged file is renamed to
-/// `clipboard.json.bad`, and the pictures it may point at are set aside with it.
-priv fn open_clips(mut state: island.State, settings_file: str) needs { std.sys.Fs, std.sys.Stdio } {
-    let path = island.clips_path(settings_file)
-    if island.load_clips(path) is .Some(stored) {
-        state.clips = move stored
-    } else {
-        let pictures = island.clips_dir(settings_file)
-        if (try std.sys.Fs.rename(path, "${path}.bad")).is_err() || (try std.sys.Fs.rename(pictures, "${pictures}.bad")).is_err() {
-            std.sys.Stdio.eprintln("sona: could not set aside the damaged clipboard file")
-        }
-    }
-    island.prune_clips(island.clips_dir(settings_file), state.clips)
-}
-
 /// Takes up what was copied since the last turn. True when there was something.
 priv fn read_copied(mut state: island.State, folder: str, mut buf: Vec<u8>) -> bool needs { island.Desktop } {
     let on: u32 = if state.settings.clipboard { 1 } else { 0 }
@@ -328,20 +289,6 @@ priv fn read_copied(mut state: island.State, folder: str, mut buf: Vec<u8>) -> b
     let clip = if buf[0] == 105u8 { island.core.image_clip(body) } else { island.core.text_clip(body) }
     island.update(mut state, .ClipSeen(clip), island.read_now())
     true
-}
-
-/// Exchanges data with the media helper between two turns of the event loop.
-priv fn sync_media(mut state: island.State, mut bridge: island.media.Bridge, mut told: island.core.MediaSource) {
-    // The helper starts on automatic and is told of any other choice.
-    if state.settings.source != told {
-        told = state.settings.source
-        bridge.send(.Source(told))
-    }
-    if state.outbox is .Some(command) {
-        bridge.send(command)
-        state.outbox = .None
-    }
-    if bridge.poll() is .Some(track) { island.report(mut state, track, std.perf.now_ns()) }
 }
 
 /// Gives the field of a tab that has just come up the keyboard. A field takes it only once it
@@ -365,7 +312,7 @@ fn place_focus(mut s: island.State, mut cmds: ui.Cmds<island.Msg>) {
 }
 
 priv fn run(
-    mut bridge: island.media.Bridge,
+    mut features: island.Features,
     mut file_search: island.FileSearch,
     mut acp: island.AcpBridge,
     mut release_check: island.ReleaseCheck,
@@ -379,64 +326,41 @@ priv fn run(
         .Some(p) => island.load_settings(p, os)
         .None => island.core.default_settings(os)
     }
-    let saved = settings.clone()
     // Outside macOS the window is set up first, which also tells whether it passes clicks on.
     let mac = os is .Mac
-    let state = island.State {
-        now: island.read_now(), settings, os, window_ready: mac, click_through: mac, search_apps: island.scan_apps()
-    }
-    let kept: Vec<str> = []
-    let kept_agent: Vec<island.core.Conversation> = []
+    let state = island.State { now: island.read_now(), settings, os, window_ready: mac, click_through: mac }
+    let stores = island.Stores.open(path, mut state)
+    let _ = features.sync(mut state, std.perf.now_ns())
     let pending_copies: Vec<str> = []
     let pending_prompt: Option<(str, Vec<str>)> = .None
     let drops: str = ""
+    // Without a folder, pictures are not recorded.
+    let clips_folder: str = ""
     if path is .Some(p) {
-        if state.settings.agent_keep_history {
-            let loaded = island.load_agent_history(island.agent_history_path(p))
-            kept_agent = loaded.clone()
-            state.agent_history = loaded.clone()
-            if !loaded.is_empty() {
-                state.agent_current = loaded[0].clone()
-            }
-        }
-        // After the history, whose attachments keep their files.
-        kept = island.open_shelf(mut state, p)
-        island.open_clips(mut state, p)
         drops = island.drops_dir(p)
+        clips_folder = island.clips_dir(p)
     }
-    // Detect installed ACP agent CLIs so the model picker only shows available providers.
-    state.agent_available = island.detect_available_presets(state.settings.agent_command, state.settings.agent_args)
-    state.agent_installed = island.detect_catalog_agents()
     state.command_field.set(state.settings.agent_command)
-    let detected = state.settings.agent_command.clone()
     // A pipe that gets a byte for each event the system side has waiting, or -1.
-    let wake = island.Desktop.start(std.bytes.of_str(drops).view_of())
+    let events_fd = island.Desktop.start(std.bytes.of_str(drops).view_of())
     if !mac { island.load_tray_icon() }
     let buffer: Vec<u8> = []
     buffer.resize_u8(EVENT_BYTES, 0u8)
     let clip_buf: Vec<u8> = []
     clip_buf.resize_u8(65536, 0u8)
-    let kept_pins = state.clips.pinned.clone()
-    let kept_pictures = state.clips.images()
-    // Without a folder, pictures are not recorded.
-    let clips_folder: str = match path {
-        .Some(p) => island.clips_dir(p)
-        .None => ""
-    }
     let assets = island.Assets.new()
     // The settings window's own images: an image belongs to the window it was uploaded to.
     let panel = island.Assets.new()
     let stale_thumbs: Vec<str> = []
     let screen: Option<island.core.Screen> = .None
-    let told: island.core.MediaSource = .Automatic
     // Blood UI starts with a Dock icon.
     let dock = true
     let looked_ns: u64 = 0
     let screen_ns: u64 = 0
-    // A save that failed is tried again from this time on.
-    let retry_ns: u64 = 0
     let was_open = false
     let quit = false
+    // The first turns look in at once: the window and the display are not known yet.
+    runner.set_idle_wait_ms(island.idle_wait_ms(island.Watch { starting: true }, os))
 
     while !quit && runner.next(
         mut state,
@@ -447,22 +371,15 @@ priv fn run(
                 sh.window_with(island.Win.Settings, "SONA Settings", island.settings_spec(s))
                 sh.on_close(.CloseSettings)
             }
-            sh.every("tick", std.time.millis(TICK_MS), .Tick)
-            // Shrink the window as soon as the closing morph has landed.
-            if s.now.mono_ns < s.presence.settles_ns { sh.at("settle", s.presence.settles_ns, .Tick) }
-            if s.now.mono_ns < s.search_settles_ns { sh.at("search-settle", s.search_settles_ns, .Tick) }
-            if s.now.mono_ns < s.agent_settles_ns { sh.at("agent-settle", s.agent_settles_ns, .Tick) }
-            if (s.focus_search && s.is_searching()) || (s.focus_agent && s.is_agent_open()) {
-                sh.every("focus", std.time.millis(FRAME_MS), .Tick)
+            for wake in s.wakes() {
+                let msg: island.Msg = if wake.frame { .Frame } else { .Tick }
+                if wake.every_ms > 0 {
+                    sh.every(wake.name, std.time.millis(wake.every_ms), msg)
+                } else {
+                    sh.at(wake.name, wake.at_ns, msg)
+                }
             }
-            if s.opens_ns is .Some(at) { sh.at("open", at, .Tick) }
-            if s.swipe_progress() != 0.0 { sh.at("swipe-end", s.swipe_ns + island.SWIPE_HOLD_NS, .Tick) }
-            if s.agent_busy || (s.agent_connecting && s.agent_error.is_empty()) || (s.is_agent_open() && (!s.agent_ready || s.agent_models.is_empty()) && s.agent_error.is_empty()) { sh.every("agent-stream", std.time.millis(FRAME_MS), .Tick) }
-            if s.mood() is .Some(_) { sh.every("agent-mark", std.time.millis(FRAME_MS), .Frame) }
-            if s.media.playback == .Playing && s.settings.music && s.settings.equalizer {
-                sh.every("equalizer", std.time.millis(FRAME_MS), .Frame)
-            }
-            if wake >= 0 { sh.fd(wake, .Native) }
+            if events_fd >= 0 { sh.fd(events_fd, .Native) }
         },
         { id, s, mut v =>
             match id {
@@ -476,9 +393,11 @@ priv fn run(
             island.place_focus(mut s, mut cmds)
         },
     ) {
+        let now = std.perf.now_ns()
         let moved = island.read_scene(mut state, mut runner)
         // Changes made here, outside `update`, need the windows drawn again.
         let redraw = island.take_events(mut state, mut buffer, mut stale_thumbs) || moved
+        if stores.load(mut state) { redraw = true }
         if island.read_copied(mut state, clips_folder, mut clip_buf) { redraw = true }
         let login = state.login
         let updates = state.updates
@@ -495,7 +414,7 @@ priv fn run(
         if !state.actions.is_empty() { redraw = true }
         if island.perform(mut state, path, mut pending_copies) { quit = true }
         if login != state.login || updates != state.updates { redraw = true }
-        island.sync_media(mut state, mut bridge, mut told)
+        if features.sync(mut state, now) { redraw = true }
         let cwd: str = if !state.settings.agent_cwd.is_empty() {
             state.settings.agent_cwd.clone()
         } else {
@@ -506,10 +425,6 @@ priv fn run(
         let acp_command = state.settings.agent_command.clone()
         let acp_args = state.settings.agent_args.clone()
         let approval = state.settings.agent_approval
-        if acp_command != detected {
-            detected = acp_command.clone()
-            state.agent_available = island.detect_available_presets(acp_command, acp_args)
-        }
         for acp_cmd in outbox {
             match acp_cmd.clone() {
                 .NewSession => {
@@ -577,7 +492,11 @@ priv fn run(
                 acp.send_prompt(acp.with_recap(state.agent_current, text, command), files)
             }
         }
-        for ev in acp.poll() {
+        let replies = acp.poll()
+        // Replies are timed by when they arrive, however long the loop slept. Nothing else here
+        // moves the clock on: what wakes the loop next is worked out from the time last drawn.
+        if !replies.is_empty() { state.now = island.read_now() }
+        for ev in replies {
             let need_session = ev is .Initialized { .. } && state.settings.agent_preset != .Claude && state.settings.agent_preset != .Codex
             let failed = ev is .RpcError { .. } || ev is .AuthRequired { .. }
             island.apply_acp_event(mut state, ev.clone())
@@ -598,9 +517,9 @@ priv fn run(
             if need_session { acp.request_new_session(cwd) }
             redraw = true
         }
-        if release_check.step(mut state) { redraw = true }
+        if release_check.step(mut state, now) { redraw = true }
         let query = state.search_field.value.trim().clone()
-        if state.settings.search_files_on {
+        if state.settings.search && state.settings.search_files_on {
             if query != state.search_last_query {
                 state.search_last_query = query.clone()
                 state.search_files = []
@@ -618,8 +537,9 @@ priv fn run(
             state.search_files = []
             file_search.start("")
             state.refresh_search()
+            redraw = true
         }
-        if state.presence.open && !was_open {
+        if state.presence.open && !was_open && state.settings.shelf {
             let count = state.shelf.files.len()
             island.drop_missing(mut state.shelf)
             if state.shelf.files.len() != count { redraw = true }
@@ -627,13 +547,12 @@ priv fn run(
         was_open = state.presence.open
         let _ = runner.with_window(island.Win.Island) { mut w =>
             // macOS keeps the island under its notch itself; elsewhere a display can change.
-            if screen is .None || (!(state.os is .Mac) && state.now.mono_ns >= screen_ns) {
-                screen_ns = state.now.mono_ns + SCREEN_NS
+            if screen is .None || (!(state.os is .Mac) && now >= screen_ns) {
+                screen_ns = now + SCREEN_NS
                 if ui.Window.window_display(w) is .Some(d) {
                     let found = island.screen_of(d)
                     if screen is .None {
                         assets.load_icons(mut w, d.scale)
-                        assets.load_airdrop_icon(mut w)
                         // Also starts the updater, which checks on its own schedule.
                         if island.look_up(mut state) { redraw = true }
                     }
@@ -644,6 +563,7 @@ priv fn run(
                     }
                 }
             }
+            if assets.follow(mut w, island.Art { agent: state.settings.agent, airdrop: state.zones().airdrop }) { redraw = true }
             assets.show_cover(mut w, state.media)
             if assets.show_mark(mut w, state) { redraw = true }
             if state.palette != assets.palette {
@@ -653,24 +573,7 @@ priv fn run(
             for thumb_path in std.mem.take(mut stale_thumbs) {
                 if assets.drop_thumb(mut w, thumb_path) { redraw = true }
             }
-            let thumb_targets: Vec<str> = state.shelf.files.clone()
-            for i in 0..state.agent_attachments.len() {
-                thumb_targets.push(state.agent_attachments[i].clone())
-            }
-            for message in state.agent_current.messages {
-                for i in 0..message.files.len() { thumb_targets.push(message.files[i].clone()) }
-            }
-            if state.settings.search_icons {
-                for i in 0..state.search_results.len() {
-                    if state.search_results[i].kind == .App || state.search_results[i].kind == .File {
-                        thumb_targets.push(state.search_results[i].target.clone())
-                    }
-                }
-            }
-            if state.shown_tab() == .Some(.Clipboard) {
-                for picture in state.clips.images() { thumb_targets.push(picture.clone()) }
-            }
-            if assets.show_thumbs(mut w, thumb_targets) { redraw = true }
+            if assets.show_thumbs(mut w, state.thumb_targets()) { redraw = true }
             // The window exists by now, so it can be given file drops.
             let zones = state.zones()
             island.Desktop.accept_drops(if zones.shelf || zones.airdrop || zones.agent { 1 } else { 0 })
@@ -710,9 +613,10 @@ priv fn run(
             if panel.icons.len() == 0 {
                 panel.load_icons(mut w, assets.scale)
                 panel.load_app_icon(mut w)
-                panel.load_airdrop_icon(mut w)
                 redraw = true
             }
+            // Settings shows them whatever is switched on, and lets them go as it closes.
+            if panel.follow(mut w, island.Art { agent: true, airdrop: true }) { redraw = true }
             let shown = panel.cover
             panel.show_cover(mut w, state.media)
             if panel.cover != shown { redraw = true }
@@ -731,8 +635,8 @@ priv fn run(
             }
         }
         // The system can change these behind the app's back.
-        if showing && state.now.mono_ns >= looked_ns + LOOK_NS {
-            looked_ns = state.now.mono_ns
+        if showing && now >= looked_ns + LOOK_NS {
+            looked_ns = now
             if island.look_up(mut state) { redraw = true }
         }
         island.Desktop.menu(state.menu_flags())
@@ -754,61 +658,22 @@ priv fn run(
                 island.Pin.set_hit_rect(hit_sil.outer_width(), hit_sil.h, flags)
             }
         }
+        // Events can arrive while the windows are talked to, which nothing else would wake for.
+        if island.take_events(mut state, mut buffer, mut stale_thumbs) { redraw = true }
         if redraw { runner.invalidate_all() }
-        if path is .Some(p) && state.now.mono_ns >= retry_ns {
-            if state.settings != saved {
-                if (try island.save_settings(p, state.settings)).is_err() {
-                    std.sys.Stdio.eprintln("sona: could not save the settings")
-                    retry_ns = state.now.mono_ns + LOOK_NS
-                } else {
-                    saved = state.settings.clone()
-                }
-            }
-            let shelved: Vec<str> = if state.settings.keep_shelf { state.shelf.files.clone() } else { [] }
-            if shelved != kept {
-                if (try island.save_shelf(island.shelf_path(p), island.core.Shelf { files: shelved.clone() })).is_err() {
-                    std.sys.Stdio.eprintln("sona: could not save the shelf")
-                    retry_ns = state.now.mono_ns + LOOK_NS
-                } else {
-                    kept = shelved
-                }
-            }
-            let pictures = state.clips.images()
-            if pictures != kept_pictures {
-                island.prune_clips(clips_folder, state.clips)
-                kept_pictures = pictures
-            }
-            if state.clips.pinned != kept_pins {
-                if (try island.save_clips(island.clips_path(p), state.clips)).is_err() {
-                    std.sys.Stdio.eprintln("sona: could not save the pinned texts")
-                    retry_ns = state.now.mono_ns + LOOK_NS
-                } else {
-                    kept_pins = state.clips.pinned.clone()
-                }
-            }
-            if state.settings.agent_keep_history && state.agent_history != kept_agent {
-                if (try island.save_agent_history(island.agent_history_path(p), state.agent_history)).is_err() {
-                    std.sys.Stdio.eprintln("sona: could not save agent history")
-                    retry_ns = state.now.mono_ns + LOOK_NS
-                } else {
-                    kept_agent = state.agent_history.clone()
-                }
-            }
-        }
+        stores.save(mut state, now)
+        runner.set_idle_wait_ms(island.idle_wait_ms(island.Watch {
+            starting: !state.window_ready || screen is .None
+            busy: file_search.is_busy() || (acp.is_running() && state.awaits_agent())
+            expecting: release_check.is_busy() || features.is_expecting(now)
+            listening: features.is_listening() || acp.is_running() || (mac && state.settings.clipboard)
+        }, os))
     }
-    // Only the pinned pictures outlast the app.
-    if path is .Some(p) {
-        state.clips.recent = []
-        island.prune_clips(island.clips_dir(p), state.clips)
-    }
-    if path is .Some(p) && state.settings.agent_keep_history {
-        island.archive_current_chat(mut state)
-        let _ = try island.save_agent_history(island.agent_history_path(p), state.agent_history)
-    }
+    stores.close(mut state)
     if runner.open_error_count() > 0 { 2 } else { 0 }
 }
 
-pub fn main() -> u8 fails { std.sys.IoError } {
+pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio,
         ui.WindowHost, island.Pin, island.Desktop,
@@ -820,15 +685,15 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             0
         } else {
             let path = island.settings_path()
-            let bridge = island.media.Bridge.start()?
+            let features = island.Features.new()
             let file_search = island.FileSearch.new()
             let acp = island.AcpBridge.new()
             let release_check = island.ReleaseCheck.new()
-            let code = island.run(mut bridge, mut file_search, mut acp, mut release_check, path)
+            let code = island.run(mut features, mut file_search, mut acp, mut release_check, path)
             release_check.stop()
             acp.close()
             file_search.stop()
-            bridge.stop()
+            features.close()
             code
         }
     }

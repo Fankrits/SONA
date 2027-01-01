@@ -531,6 +531,57 @@ pub fn State.is_clipboard_open(s: island.State) -> bool {
     s.presence.open && s.shown_tab() == .Some(.Clipboard) && s.drag is .None
 }
 
+/// True while the music tab is the active tab in the expanded island.
+pub fn State.is_music_open(s: island.State) -> bool {
+    s.presence.open && s.shown_tab() == .Some(.Music) && s.drag is .None
+}
+
+/// True while the timer tab is the active tab in the expanded island.
+pub fn State.is_timer_open(s: island.State) -> bool {
+    s.presence.open && s.shown_tab() == .Some(.Timer) && s.drag is .None
+}
+
+/// The closed island shows the cover and the bars of what plays.
+pub fn State.shows_music(s: island.State) -> bool {
+    s.settings.music && (s.media.playback == .Playing || s.media.playback == .Paused)
+}
+
+/// The agent mark takes the bars' place, and the countdown's only when the agent needs an answer.
+pub fn State.shows_mark(s: island.State) -> bool {
+    let mood = s.mood()
+    mood == .Some(.NeedsYou) || (s.timer.phase is .Idle && !(mood is .None))
+}
+
+/// The closed island's equalizer is moving.
+pub fn State.bars_dancing(s: island.State) -> bool {
+    !s.presence.open && s.shows_music() && !s.shows_mark() && s.timer.phase is .Idle
+        && s.settings.closed_equalizer && s.settings.equalizer && s.media.playback == .Playing
+}
+
+/// The files a thumbnail is drawn for: only what switched-on features show.
+pub fn State.thumb_targets(s: island.State) -> Vec<str> {
+    let targets: Vec<str> = if s.settings.shelf { s.shelf.files.clone() } else { [] }
+    if s.settings.agent {
+        for i in 0..s.agent_attachments.len() {
+            targets.push(s.agent_attachments[i].clone())
+        }
+        for message in s.agent_current.messages {
+            for i in 0..message.files.len() { targets.push(message.files[i].clone()) }
+        }
+    }
+    if s.settings.search && s.settings.search_icons {
+        for i in 0..s.search_results.len() {
+            if s.search_results[i].kind == .App || s.search_results[i].kind == .File {
+                targets.push(s.search_results[i].target.clone())
+            }
+        }
+    }
+    if s.shown_tab() == .Some(.Clipboard) {
+        for picture in s.clips.images() { targets.push(picture.clone()) }
+    }
+    targets
+}
+
 /// What the agent mark shows, or none while the agent has nothing to tell.
 pub fn State.mood(s: island.State) -> Option<island.core.Mood> {
     if !s.settings.agent { return .None }
@@ -1645,10 +1696,15 @@ priv fn diff_of(s: island.State, id: str) -> str {
     ""
 }
 
-/// Forgets what was known about the agent, and stops it: the next one starts clean.
+/// Forgets what was known about the agent and the model picked for it: the next one starts clean.
 priv fn reset_provider(mut s: island.State) {
-    island.abandon_turn(mut s)
+    island.forget_provider(mut s)
     s.settings.agent_model = ""
+}
+
+/// Forgets what was known about the agent, and stops it.
+priv fn forget_provider(mut s: island.State) {
+    island.abandon_turn(mut s)
     s.agent_name = ""
     s.agent_models = []
     s.agent_commands = []
@@ -2080,17 +2136,59 @@ priv fn hover(mut s: island.State, inside: bool) {
     }
 }
 
+/// Forgets what was typed and found, so search holds nothing while it is off.
+priv fn close_search(mut s: island.State) {
+    s.search_field = ui.TextField {}
+    s.search_files = []
+    s.search_results = []
+    s.search_selected = 0
+}
+
+/// Stops the agent and forgets the chat on screen, which goes to the history first. The history
+/// itself is dropped from memory once it is saved.
+priv fn close_agent(mut s: island.State) {
+    if s.settings.agent_keep_history { island.archive_current_chat(mut s) }
+    island.forget_provider(mut s)
+    s.agent_current = island.core.Conversation {}
+    s.agent_draft = island.core.Draft {}
+    s.agent_field = ui.TextField {}
+    s.agent_attachments = []
+    s.agent_thought = ""
+    s.agent_thought_start_ns = 0
+    s.agent_open_thoughts = []
+    s.agent_open_panels = []
+    s.agent_history_open = false
+    s.agent_broke_turn = false
+    s.agent_ended_ns = .None
+    s.focus_agent = false
+}
+
 priv fn toggle(mut s: island.State, flag: island.Flag) {
     match flag {
-        .Music => s.settings.music = !s.settings.music
+        .Music => {
+            s.settings.music = !s.settings.music
+            // Nothing of the track is kept, so its cover is released too.
+            if !s.settings.music {
+                s.media = island.core.Track {}
+                s.outbox = .None
+                s.scrubbing = false
+            }
+        }
         .Equalizer => s.settings.equalizer = !s.settings.equalizer
         .CoverAccent => s.settings.cover_accent = !s.settings.cover_accent
         .AccentControls => s.settings.accent_controls = !s.settings.accent_controls
         .Shadow => s.settings.shadow = !s.settings.shadow
         .ClosedArt => s.settings.closed_art = !s.settings.closed_art
         .ClosedEqualizer => s.settings.closed_equalizer = !s.settings.closed_equalizer
-        .Timer => s.settings.timer = !s.settings.timer
-        .Search => s.settings.search = !s.settings.search
+        .Timer => {
+            s.settings.timer = !s.settings.timer
+            // A countdown does not run on out of sight.
+            if !s.settings.timer { s.timer.reset() }
+        }
+        .Search => {
+            s.settings.search = !s.settings.search
+            if !s.settings.search { island.close_search(mut s) }
+        }
         .SearchApps => {
             s.settings.search_apps_on = !s.settings.search_apps_on
             s.refresh_search()
@@ -2106,7 +2204,10 @@ priv fn toggle(mut s: island.State, flag: island.Flag) {
         }
         .SearchIcons => s.settings.search_icons = !s.settings.search_icons
         .SearchSubtitles => s.settings.search_subtitles = !s.settings.search_subtitles
-        .Agent => s.settings.agent = !s.settings.agent
+        .Agent => {
+            s.settings.agent = !s.settings.agent
+            if !s.settings.agent { island.close_agent(mut s) }
+        }
         .AgentInSearch => s.settings.agent_in_search = !s.settings.agent_in_search
         .AgentKeepHistory => s.settings.agent_keep_history = !s.settings.agent_keep_history
         .OpenWhenDone => s.settings.open_when_done = !s.settings.open_when_done
@@ -2115,7 +2216,10 @@ priv fn toggle(mut s: island.State, flag: island.Flag) {
         .KeepShelf => s.settings.keep_shelf = !s.settings.keep_shelf
         .Clipboard => {
             s.settings.clipboard = !s.settings.clipboard
-            if !s.settings.clipboard { s.clips.recent = [] }
+            if !s.settings.clipboard {
+                s.clips.recent = []
+                s.clip_copied = .None
+            }
         }
         .RemoveDragged => s.settings.remove_dragged = !s.settings.remove_dragged
         .Airdrop => s.settings.airdrop = !s.settings.airdrop

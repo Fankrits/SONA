@@ -1,0 +1,129 @@
+namespace island
+
+/// The names of what would wake the loop.
+priv fn wakes(s: island.State) -> Vec<str> {
+    let names: Vec<str> = []
+    for wake in s.wakes() { names.push(wake.name.clone()) }
+    names
+}
+
+priv fn playing() -> island.core.Track {
+    island.core.Track { playback: .Playing, title: "Song", duration_ms: 200000 }
+}
+
+test "an island with nothing going on asks for no wakes" {
+    assert State {}.wakes().is_empty()
+}
+
+test "the closed bars wake the loop only while they move" {
+    let s = State { media: playing() }
+    assert wakes(s) == ["bars"]
+    s.media.playback = .Paused
+    assert s.wakes().is_empty()
+    s.media.playback = .Playing
+    s.settings.equalizer = false
+    assert s.wakes().is_empty()
+    s.settings.equalizer = true
+    s.settings.closed_equalizer = false
+    assert s.wakes().is_empty()
+    s.settings.closed_equalizer = true
+    s.settings.music = false
+    assert s.wakes().is_empty()
+    // The open island has no bars, but its seek bar counts on.
+    s.settings.music = true
+    s.presence = island.core.Presence { open: true }
+    assert wakes(s) == ["seek"]
+    s.scrubbing = true
+    assert s.wakes().is_empty()
+}
+
+test "a countdown wakes for each figure while closed, and for its ring while its tab shows" {
+    let s = State {}
+    update(mut s, .StartTimer(300), Now {})
+    assert wakes(s) == ["timer-end", "timer-second"]
+    assert s.wakes()[0].at_ns == 300 * SEC && s.wakes()[1].at_ns == SEC
+    // Half a second on, the figure still changes at the next whole second.
+    s.now = Now { mono_ns: SEC + SEC / 2 }
+    assert s.wakes()[1].at_ns == 2 * SEC
+    s.presence = island.core.Presence { open: true }
+    s.tab = .Timer
+    assert wakes(s) == ["timer-end", "timer-ring"]
+    s.tab = .Music
+    assert wakes(s) == ["timer-end"]
+    update(mut s, .ToggleTimer, Now { mono_ns: 2 * SEC })
+    assert s.wakes().is_empty()
+}
+
+test "the agent mark and a recording shortcut wake the loop" {
+    let s = State { agent_busy: true, agent_status: "Thinking…" }
+    assert wakes(s) == ["mark"]
+    s.settings.agent = false
+    assert s.wakes().is_empty()
+    s.recording = .Some(.Search)
+    s.record_ns = SEC
+    assert s.wakes()[0].at_ns == SEC + RECORD_NS
+}
+
+test "the agent is waited for only while it owes an answer" {
+    let s = State {}
+    assert !s.awaits_agent()
+    s.agent_busy = true
+    assert s.awaits_agent()
+    s.agent_busy = false
+    s.presence = island.core.Presence { open: true }
+    s.tab = .Agent
+    assert s.awaits_agent()
+    s.agent_connected = true
+    assert !s.awaits_agent()
+    s.agent_connected = false
+    s.agent_error = "Unavailable"
+    assert !s.awaits_agent()
+}
+
+test "the loop sleeps as long as what it watches allows" {
+    assert idle_wait_ms(Watch {}, .Mac) == 60_000
+    assert idle_wait_ms(Watch {}, .Linux) == 2_000
+    assert idle_wait_ms(Watch {}, .Windows) == 500
+    assert idle_wait_ms(Watch { listening: true }, .Mac) == 500
+    assert idle_wait_ms(Watch { listening: true, expecting: true }, .Mac) == 100
+    assert idle_wait_ms(Watch { expecting: true, busy: true }, .Linux) == 50
+    assert idle_wait_ms(Watch { busy: true, starting: true }, .Windows) == 16
+}
+
+test "switching a feature off leaves nothing of it running or held" {
+    let s = State { media: playing() }
+    update(mut s, .Toggle(.Music), Now {})
+    assert s.media == (island.core.Track {}) && s.wakes().is_empty()
+
+    update(mut s, .StartTimer(60), Now {})
+    update(mut s, .Toggle(.Timer), Now {})
+    assert s.timer.phase is .Idle && s.wakes().is_empty()
+
+    s.search_field.set("note")
+    s.search_files = ["/home/ada/notes.txt"]
+    s.refresh_search()
+    assert !s.search_results.is_empty()
+    update(mut s, .Toggle(.Search), Now {})
+    assert s.search_results.is_empty() && s.search_files.is_empty() && s.search_field.value.is_empty()
+
+    update(mut s, .ClipSeen(island.core.text_clip("copied")), Now {})
+    update(mut s, .Toggle(.Clipboard), Now {})
+    assert s.clips.recent.is_empty()
+
+    s.agent_current = island.core.Conversation {
+        id: "c"
+        messages: [island.core.ChatMessage { role: .User, text: "hello" }]
+    }
+    update(mut s, .Toggle(.Agent), Now {})
+    assert s.agent_current.messages.is_empty() && s.agent_history.len() == 1
+    assert s.agent_outbox.contains(.Reset)
+}
+
+test "a thumbnail is loaded only for what a switched-on feature shows" {
+    let s = State { shelf: island.core.Shelf { files: ["/tmp/a.png"] }, agent_attachments: ["/tmp/b.png"] }
+    assert s.thumb_targets() == ["/tmp/a.png", "/tmp/b.png"]
+    s.settings.shelf = false
+    assert s.thumb_targets() == ["/tmp/b.png"]
+    s.settings.agent = false
+    assert s.thumb_targets().is_empty()
+}

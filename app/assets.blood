@@ -15,6 +15,13 @@ priv const TRAY_PX: u64 = 64
 pub const MARK_W: f32 = 24.0
 pub const MARK_H: f32 = 12.0
 
+/// The pictures only some features draw with.
+@derive(Copy)
+pub struct Art {
+    pub agent: bool = false
+    pub airdrop: bool = false
+}
+
 pub struct Assets {
     pub icons: Map<island.Icon, ui.ImageId>
     pub cover: ui.ImageId
@@ -31,6 +38,8 @@ pub struct Assets {
     pub app_icon: ui.ImageId
     /// The system's full-colour AirDrop icon, uploaded for this window.
     pub airdrop_icon: ui.ImageId
+    /// The system has been asked for it.
+    pub airdrop_asked: bool
     /// Brand SVG logos for each ACP agent preset, indexed by `agent_logo_index`.
     pub agent_logos: Vec<ui.ImageId>
     /// The logos of `agent_catalog`'s agents, in its order.
@@ -53,6 +62,7 @@ pub fn Assets.new() -> island.Assets {
         thumbs: Map.new()
         app_icon: ui.ImageId.none()
         airdrop_icon: ui.ImageId.none()
+        airdrop_asked: false
         agent_logos: []
         catalog_logos: []
         mark: ui.ImageId.none()
@@ -87,7 +97,7 @@ pub fn Assets.thumb(a: island.Assets, path: str) -> ui.ImageId {
     a.thumbs.lookup(path.clone()) ?? ui.ImageId.none()
 }
 
-/// Rasterizes and uploads every icon for a display with `scale` pixels per point.
+/// Rasterizes and uploads the icons for a display with `scale` pixels per point.
 pub fn Assets.load_icons(mut a: island.Assets, mut w: ui.Window, scale: f32) needs { ui.WindowHost } {
     a.scale = std.f32.max(scale, 1.0)
     let side = island.pixels(ICON_RASTER_PT, a.scale)
@@ -97,6 +107,37 @@ pub fn Assets.load_icons(mut a: island.Assets, mut w: ui.Window, scale: f32) nee
         let .Some(surface) = (try svg.render(document.view_of(), side, side)).ok() else { continue }
         a.icons.insert(icon, w.upload_image(surface.pixels.view_of(), surface.width, surface.height))
     }
+}
+
+/// Loads what a switched-on feature draws with and releases what a switched-off one left behind.
+/// True when a picture came or went.
+pub fn Assets.follow(mut a: island.Assets, mut w: ui.Window, art: island.Art) -> bool needs { island.Desktop, ui.WindowHost } {
+    // The icons come first, with the scale everything is drawn at.
+    if a.icons.len() == 0 { return false }
+    let changed = false
+    if art.agent && a.agent_logos.is_empty() {
+        a.load_agent_art(mut w)
+        changed = true
+    } else if !art.agent && !a.agent_logos.is_empty() {
+        a.drop_agent_art(mut w)
+        changed = true
+    }
+    if art.airdrop && !a.airdrop_asked {
+        a.airdrop_asked = true
+        a.load_airdrop_icon(mut w)
+        changed = true
+    } else if !art.airdrop && a.airdrop_asked {
+        a.airdrop_asked = false
+        w.release_image(a.airdrop_icon)
+        a.airdrop_icon = ui.ImageId.none()
+        changed = true
+    }
+    changed
+}
+
+/// The agents' logos and the shape the agent mark is made from.
+priv fn Assets.load_agent_art(mut a: island.Assets, mut w: ui.Window) needs { ui.WindowHost } {
+    let side = island.pixels(ICON_RASTER_PT, a.scale)
     a.agent_logos = []
     for preset in island.ALL_AGENT_PRESETS {
         let doc = std.bytes.of_str(island.agent_logo_svg(preset))
@@ -116,6 +157,17 @@ pub fn Assets.load_icons(mut a: island.Assets, mut w: ui.Window, scale: f32) nee
         }
     }
     a.mark_mask = island.logo_mask(island.pixels(MARK_W, a.scale), island.pixels(MARK_H, a.scale))
+}
+
+priv fn Assets.drop_agent_art(mut a: island.Assets, mut w: ui.Window) needs { ui.WindowHost } {
+    for i in 0..a.agent_logos.len() { w.release_image(a.agent_logos[i]) }
+    for i in 0..a.catalog_logos.len() { w.release_image(a.catalog_logos[i]) }
+    w.release_image(a.mark)
+    a.agent_logos = []
+    a.catalog_logos = []
+    a.mark = ui.ImageId.none()
+    a.mark_mask = []
+    a.mark_ns = 0
 }
 
 /// The ∞ of the logo as coverage: its black path, without the white tile behind it.
@@ -165,7 +217,7 @@ pub fn Assets.load_app_icon(mut a: island.Assets, mut w: ui.Window) needs { ui.W
     }
 }
 
-pub fn Assets.load_airdrop_icon(mut a: island.Assets, mut w: ui.Window) needs { island.Desktop, ui.WindowHost } {
+priv fn Assets.load_airdrop_icon(mut a: island.Assets, mut w: ui.Window) needs { island.Desktop, ui.WindowHost } {
     let pixels: Vec<u8> = []
     pixels.resize_u8(THUMB_PX * THUMB_PX * 4, 0u8)
     if island.Desktop.airdrop_icon(mut pixels.view_of_mut()) == 0 {
@@ -270,6 +322,8 @@ priv fn load_square(path: str) -> Option<image.Image> needs { std.sys.Fs } {
     let .Some(art) = (try image.decode(bytes.view_of(), image.Caps.default())).ok() else { return .None }
     let w = art.w.to_u64()
     let h = art.h.to_u64()
+    // Covers are mostly square already, and cropping one would only copy it at full size.
+    if w == h { return .Some(art) }
     let side = std.num.min(w, h)
     .Some(image.Image { w: side.to_u32(), h: side.to_u32(), pixels: island.core.center_square(art.pixels.view_of(), w, h) })
 }
