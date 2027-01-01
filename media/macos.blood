@@ -35,9 +35,10 @@ cover_file() { printf '%s/art-%s' "$cache" "$(printf '%s' "$1" | cksum | cut -d 
 player_file() { printf '%s/player-%s' "$cache" "$(printf '%s' "$1" | cksum | cut -d ' ' -f 1)"; }
 
 # Stores the picture in the adapter's JSON, converted to PNG unless the app can read it.
-# Writes to PID-unique temp files and moves into place atomically so readers never see a partial file.
+# Writes to temp files of its own and moves into place atomically so readers never see a partial
+# file. Subshells share `$$`, so the listener and the poll are told apart by `saver`.
 save_adapter_cover() {
-    local data type part="$2.$$.part" out="$2.$$.png" old
+    local data type part="$2.$$.$saver.part" out="$2.$$.$saver.png" old
     data=$(jq -r '.artworkData // empty' <<<"$1")
     [ -n "$data" ] || return 0
     type=$(jq -r '.artworkMimeType // empty' <<<"$1")
@@ -86,35 +87,44 @@ fetch_itunes_cover() {
     } >/dev/null 2>&1 &
 }
 
-# Browsers offer a new song's cover for about a second, which the poll below can miss, so this
-# listens for every change continuously. The wrapper stops the stream once the app exits so it
-# cannot outlive it, without restarting on a timer and leaving a blind gap.
-watch_covers() {
-    local line json file
+# Every change to what plays, as it happens: the covers are saved as they pass, as browsers offer
+# a new song's for about a second, which a poll would miss, and `changed` asks the loop to look
+# again. The wrapper ends the stream once the helper is gone, so it cannot outlive it. While the
+# stream is down the loop is told to poll instead.
+watch_changes() {
+    local line json file saver=listener
     while kill -0 "$1" 2>/dev/null; do
+        echo streaming
         /usr/bin/perl -e '
             my $parent = shift;
             my $pid = fork();
             die "fork: $!" unless defined $pid;
             if ($pid == 0) { exec @ARGV; die "exec: $!"; }
-            while (kill(0, $parent) && waitpid($pid, 1) == 0) { sleep 1; }
+            while (kill(0, $parent) && waitpid($pid, 1) == 0) { sleep 5; }
             kill("TERM", $pid);
             waitpid($pid, 0);
         ' "$1" /usr/bin/perl "$adapter_script" "$framework" \
-            stream --no-diff --debounce=0 2>/dev/null |
+            stream --no-diff --debounce=50 2>/dev/null |
             while IFS= read -r line; do
-                case $line in *'"artworkData"'*) ;; *) continue ;; esac
-                json=$(jq -c .payload <<<"$line")
-                file=$(cover_file "$(jq -r "$cover_name"' | gsub("[\t\n\u001f]"; " ")' <<<"$json")")
-                [ -f "$file" ] || save_adapter_cover "$json" "$file"
+                case $line in
+                    *'"artworkData"'*)
+                        json=$(jq -c .payload <<<"$line")
+                        file=$(cover_file "$(jq -r "$cover_name"' | gsub("[\t\n\u001f]"; " ")' <<<"$json")")
+                        [ -f "$file" ] || save_adapter_cover "$json" "$file"
+                        ;;
+                esac
+                echo changed
             done
-        sleep 0.2
+        echo polling
+        sleep 10
     done
 }
 
 report_adapter() {
-    local json fields file art=
-    json=$(adapter get --now)
+    local json fields file art='' light=''
+    # The picture is long, and the listener already saves it as it changes.
+    [ -n "$streaming" ] && light=--no-artwork
+    json=$(adapter get --now $light)
     if [ -z "$json" ] || [ "$json" = null ]; then
         report_stopped
         return
@@ -129,7 +139,15 @@ report_adapter() {
     ] | map(tostring | gsub("[\t\n\u001f]"; " ")) | join("\u001f")' <<<"$json")
     IFS=$sep read -r -a part <<< "$fields"
     file=$(cover_file "${part[5]}")
-    [ -f "$file" ] || save_adapter_cover "$json" "$file"
+    if [ ! -f "$file" ]; then
+        if [ -z "$light" ]; then
+            save_adapter_cover "$json" "$file"
+        # Once for each song, as for one already playing at the start.
+        elif [ "$file" != "$asked" ]; then
+            asked=$file
+            save_adapter_cover "$(adapter get --now)" "$file"
+        fi
+    fi
     if [ -f "$file" ]; then
         art=$file
     else
@@ -148,7 +166,8 @@ control_adapter() {
     esac >/dev/null
 }
 
-running() { [ "$(osascript -e "application \"$1\" is running" 2>/dev/null)" = true ]; }
+# Asking AppleScript costs far more than asking the process list.
+running() { pgrep -x "$1" >/dev/null 2>&1; }
 
 # State, title, artist, position and length in milliseconds, then what names the cover:
 # Spotify gives its address, Music gives the track's id. Numbers are rounded to whole
@@ -235,19 +254,40 @@ control_scripted() {
 use_now_playing() { [ -n "$use_adapter" ] && [ "$source_choice" = auto ]; }
 
 app=
+asked=
+streaming=
+saver=poll
 source_choice=auto
-[ -n "$use_adapter" ] && watch_covers $PPID >/dev/null &
-while true; do
-    if use_now_playing; then report_adapter; else report_scripted; fi
-    # macOS ships bash 3.2, where a timeout and a closed pipe look alike. The report
-    # written each round is what notices that the app is gone.
-    if IFS= read -r -t 1 cmd; then
-        # Only the app writes here, but a seek position must be a plain number.
-        case $cmd in
-            'seek '*[!0-9]*|'seek ') continue ;;
-            'source auto'|'source music'|'source spotify') source_choice=${cmd#source }; continue ;;
-        esac
-        if use_now_playing; then control_adapter "$cmd"; else control_scripted "$cmd"; fi
-    fi
-done
+
+# Reads the app's commands, and `changed`, `streaming` and `polling` from the listener.
+serve() {
+    local cmd wait
+    while true; do
+        kill -0 $$ 2>/dev/null || exit 0
+        if use_now_playing; then report_adapter; else report_scripted; fi
+        # Seconds until the players are asked again when no change is told. The app counts the
+        # position on by itself, so only a missed change or a seek waits for this.
+        if [ -z "$streaming" ]; then wait=1; elif use_now_playing; then wait=5; else wait=2; fi
+        # macOS ships bash 3.2, where a timeout and a closed pipe look alike. The report
+        # written each round is what notices that the app is gone.
+        if IFS= read -r -t "$wait" cmd; then
+            # Only the app and the listener write here, but a seek position must be a plain number.
+            case $cmd in
+                changed) ;;
+                streaming) streaming=1 ;;
+                polling) streaming= ;;
+                'seek '*[!0-9]*|'seek ') ;;
+                'source auto'|'source music'|'source spotify') source_choice=${cmd#source } ;;
+                *) if use_now_playing; then control_adapter "$cmd"; else control_scripted "$cmd"; fi ;;
+            esac
+        fi
+    done
+}
+
+# `cat` hands the app's commands on, beside what the listener tells.
+if [ -n "$use_adapter" ]; then
+    { watch_changes $$ & cat; } | serve
+else
+    serve
+fi
 "#

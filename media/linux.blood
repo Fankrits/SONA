@@ -46,17 +46,20 @@ pctl() {
 source_choice=auto
 format="{{lc(status)}}$sep{{title}}$sep{{artist}}$sep{{position}}$sep{{mpris:length}}$sep{{mpris:artUrl}}"
 while true; do
+    # Players are asked every second only while one plays, to save the battery.
+    wait=2
     found=$(pctl metadata --format "$format" 2>/dev/null)
     if [ -n "$found" ]; then
         found=${found//$tab/ }
         found=${found//$'\n'/ }
         IFS=$sep read -r status title artist position length art <<< "$found"
+        [ "$status" = playing ] && wait=1
         printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$status" "$title" "$artist" \
             "$(to_ms "$position")" "$(to_ms "$length")" "$(art_path "$art")" || exit 0
     else
         printf 'stopped\t\t\t0\t0\t\n' || exit 0
     fi
-    if IFS= read -r -t 1 cmd; then
+    if IFS= read -r -t "$wait" cmd; then
         case $cmd in
             toggle) pctl play-pause ;;
             next) pctl next ;;
