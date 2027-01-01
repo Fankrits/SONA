@@ -189,8 +189,21 @@ void sona_dnd_moved(void) {
     if (in.up) place_drop_window();
 }
 
+// Other programs' drags wake the app only while something takes drops.
+static void watch_drags(bool on) {
+    if (!sona_x.conn || !sona_x.xfixes || !out.window) return;
+    uint32_t events = XCB_XFIXES_SELECTION_EVENT_MASK_SET_SELECTION_OWNER |
+                      XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_WINDOW_DESTROY |
+                      XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_CLIENT_CLOSE;
+    xcb_xfixes_select_selection_input(sona_x.conn, out.window, sona_atom("XdndSelection"), on ? events : 0);
+    xcb_flush(sona_x.conn);
+}
+
 void sona_accept_drops(uint32_t on) {
-    in.taking = on != 0;
+    if ((on != 0) != in.taking) {
+        in.taking = on != 0;
+        watch_drags(in.taking);
+    }
     if (!in.taking && sona_x.conn) hide();
 }
 
@@ -510,12 +523,6 @@ void sona_dnd_init(void) {
     uint32_t events = XCB_EVENT_MASK_PROPERTY_CHANGE;
     xcb_create_window(sona_x.conn, XCB_COPY_FROM_PARENT, out.window, sona_x.root, -1, -1, 1, 1, 0,
                       XCB_WINDOW_CLASS_INPUT_ONLY, XCB_COPY_FROM_PARENT, XCB_CW_EVENT_MASK, &events);
-    if (sona_x.xfixes) {
-        xcb_xfixes_select_selection_input(sona_x.conn, out.window, sona_atom("XdndSelection"),
-                                          XCB_XFIXES_SELECTION_EVENT_MASK_SET_SELECTION_OWNER |
-                                              XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_WINDOW_DESTROY |
-                                              XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_CLIENT_CLOSE);
-    }
 }
 
 void sona_dnd_event(const xcb_generic_event_t *event) {

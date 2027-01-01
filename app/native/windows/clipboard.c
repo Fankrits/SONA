@@ -15,6 +15,14 @@ static UINT png_format(void) {
     return format;
 }
 
+// The system tells of copies only while history is on, so that none wakes the app otherwise.
+static void listen_for_copies(bool on) {
+    static bool listening;
+    if (on == listening) return;
+    HWND window = sona_message_window();
+    if (window && (on ? AddClipboardFormatListener(window) : RemoveClipboardFormatListener(window))) listening = on;
+}
+
 // Another program may be holding it for a moment.
 static bool open_clipboard(void) {
     for (int i = 0; i < 5; i++) {
@@ -147,6 +155,7 @@ static char *keep_picture(const uint8_t *png, size_t len, const char *folder) {
 uint64_t sona_read_clipboard(uint32_t on, const uint8_t *folder, size_t folder_len, uint8_t *out, size_t cap) {
     static DWORD seen;
     static bool looked;
+    listen_for_copies(on != 0);
     DWORD now = GetClipboardSequenceNumber();
     // The first look only notes where it stands, so nothing copied before is taken.
     if (!looked) {
