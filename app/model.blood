@@ -336,6 +336,8 @@ pub struct State {
     /// that one was.
     pub held_tall: bool = false
     pub held_agent: bool = false
+    /// When freed memory is asked back from the allocator, or 0.
+    pub trim_ns: u64 = 0
     /// When a hover still waiting out its delay opens the island.
     pub opens_ns: Option<u64> = .None
     /// Files are being dragged over the island, this many points right of its center.

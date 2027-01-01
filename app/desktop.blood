@@ -57,6 +57,8 @@ pub extern service Desktop {
     /// The system's full-colour 96 by 96 straight-alpha RGBA AirDrop icon. 1 when `rgba` was filled.
     fn airdrop_icon(mut rgba: [u8]) -> u64 = "sona_airdrop_icon";
     fn chime() = "sona_chime";
+    /// Hands memory that has been freed back to the system.
+    fn trim_memory() = "sona_trim_memory";
     /// -1 not available, 0 off, 1 on, 2 turned off or waiting for approval in the system's settings.
     fn login_status() -> i32 = "sona_login_status";
     fn set_login(on: u32) -> i32 = "sona_set_login";

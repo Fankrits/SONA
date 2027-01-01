@@ -127,3 +127,30 @@ test "a thumbnail is loaded only for what a switched-on feature shows" {
     s.settings.agent = false
     assert s.thumb_targets().is_empty()
 }
+
+test "freed memory is asked back once, a while after the start" {
+    let trim = Trim {}
+    let s = State {}
+    assert !trim.step(mut s, SEC)
+    assert wakes(s) == ["trim"] && s.wakes()[0].at_ns == SEC + TRIM_NS
+    assert !trim.step(mut s, SEC + TRIM_NS - 1)
+    assert trim.step(mut s, SEC + TRIM_NS)
+    assert s.wakes().is_empty()
+    assert !trim.step(mut s, 100 * SEC)
+}
+
+test "closing the island or switching a feature off asks for freed memory again, never while open" {
+    let trim = Trim {}
+    let s = State {}
+    assert !trim.step(mut s, 0)
+    assert trim.step(mut s, TRIM_NS)
+    s.presence = island.core.Presence { open: true }
+    assert !trim.step(mut s, 2 * TRIM_NS)
+    assert !trim.step(mut s, 4 * TRIM_NS)
+    s.presence = island.core.Presence {}
+    assert !trim.step(mut s, 5 * TRIM_NS)
+    assert trim.step(mut s, 6 * TRIM_NS)
+    s.settings.search = false
+    assert !trim.step(mut s, 7 * TRIM_NS)
+    assert trim.step(mut s, 8 * TRIM_NS)
+}

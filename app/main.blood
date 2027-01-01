@@ -358,6 +358,7 @@ priv fn run(
     let looked_ns: u64 = 0
     let screen_ns: u64 = 0
     let was_open = false
+    let trim = island.Trim {}
     let quit = false
     // The first turns look in at once: the window and the display are not known yet.
     runner.set_idle_wait_ms(island.idle_wait_ms(island.Watch { starting: true }, os))
@@ -662,6 +663,7 @@ priv fn run(
         if island.take_events(mut state, mut buffer, mut stale_thumbs) { redraw = true }
         if redraw { runner.invalidate_all() }
         stores.save(mut state, now)
+        if trim.step(mut state, now) { island.Desktop.trim_memory() }
         runner.set_idle_wait_ms(island.idle_wait_ms(island.Watch {
             starting: !state.window_ready || screen is .None
             busy: file_search.is_busy() || (acp.is_running() && state.awaits_agent())

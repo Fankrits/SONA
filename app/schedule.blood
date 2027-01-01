@@ -34,6 +34,7 @@ pub fn State.wakes(s: island.State) -> Vec<island.Wake> {
     if s.presence.settles_ns > 0 { out.push(island.wake_at("settle", s.presence.settles_ns)) }
     if s.search_settles_ns > 0 { out.push(island.wake_at("search-settle", s.search_settles_ns)) }
     if s.agent_settles_ns > 0 { out.push(island.wake_at("agent-settle", s.agent_settles_ns)) }
+    if s.trim_ns > 0 { out.push(island.wake_at("trim", s.trim_ns)) }
     if (s.focus_search && s.is_searching()) || (s.focus_agent && s.is_agent_open()) {
         out.push(island.wake_every("focus", FOCUS_MS))
     }
