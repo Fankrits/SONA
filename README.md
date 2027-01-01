@@ -127,7 +127,7 @@ On Windows it runs on the real desktop, so use a CI machine or a throwaway VM, a
 .\packaging\windows\feature-test.ps1 -Setup (Get-Item dist\packages\*-setup.exe).FullName -Shots shots
 ```
 
-Linux builds also need Clang 19+ (the UI uses C23 `#embed`), a Vulkan driver, `wgpu-native` v29 in `/usr/local`, and dev headers for Wayland, XCB, xkbcommon, FreeType, HarfBuzz, and Fontconfig. [`packaging/linux/install-deps.sh`](packaging/linux/install-deps.sh) installs them on Ubuntu 22.04.
+Linux builds also need Clang 19+ (the UI uses C23 `#embed`), a Vulkan driver, `wgpu-native` v29 in `/usr/local`, and dev headers for Wayland, XCB, xkbcommon, FreeType, HarfBuzz, and Fontconfig. [`packaging/linux/install-deps.sh`](packaging/linux/install-deps.sh) installs them on Ubuntu 22.04. It builds `wgpu-native` from source with Rust (installed first if missing), which leaves the app about 4 MB lighter than the official download ([`build-wgpu.sh`](packaging/linux/build-wgpu.sh)).
 
 ## Releasing
 
