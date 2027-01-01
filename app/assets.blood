@@ -15,11 +15,30 @@ priv const TRAY_PX: u64 = 64
 pub const MARK_W: f32 = 24.0
 pub const MARK_H: f32 = 12.0
 
-/// The pictures only some features draw with.
+/// The pictures only some features draw with. Each is loaded while its feature is on.
 @derive(Copy)
 pub struct Art {
+    pub music: bool = false
     pub agent: bool = false
+    pub clipboard: bool = false
+    pub timer: bool = false
     pub airdrop: bool = false
+}
+
+/// All of them: the Settings window draws them whatever is switched on.
+pub fn Art.all() -> island.Art {
+    island.Art { music: true, agent: true, clipboard: true, timer: true, airdrop: true }
+}
+
+/// Whether `icon` is loaded. One that a single feature's views draw comes and goes with it.
+pub fn Art.draws(art: island.Art, icon: island.Icon) -> bool {
+    match icon {
+        .SkipBack | .SkipForward | .Note => art.music
+        .History | .Terminal | .Check | .CaretRight | .CaretDown | .ListChecks | .Warning | .Folder => art.agent
+        .Pin | .Pinned => art.clipboard
+        .Bell => art.timer
+        _ => true
+    }
 }
 
 pub struct Assets {
@@ -97,16 +116,33 @@ pub fn Assets.thumb(a: island.Assets, path: str) -> ui.ImageId {
     a.thumbs.lookup(path.clone()) ?? ui.ImageId.none()
 }
 
-/// Rasterizes and uploads the icons for a display with `scale` pixels per point.
+/// Loads the icons no single feature owns, for a display with `scale` pixels per point.
 pub fn Assets.load_icons(mut a: island.Assets, mut w: ui.Window, scale: f32) needs { ui.WindowHost } {
     a.scale = std.f32.max(scale, 1.0)
+    let _ = a.match_icons(mut w, island.Art {})
+}
+
+/// Loads the icons `art` draws that are missing and releases the rest. True when one came or went.
+priv fn Assets.match_icons(mut a: island.Assets, mut w: ui.Window, art: island.Art) -> bool needs { ui.WindowHost } {
     let side = island.pixels(ICON_RASTER_PT, a.scale)
+    let changed = false
     for icon in island.ALL_ICONS {
-        // The icons are built in and checked by a test; a failure would only lose that glyph.
+        let wanted = art.draws(icon)
+        if wanted == (a.icons.lookup(icon) is .Some) { continue }
+        changed = true
+        if !wanted {
+            if a.icons.remove(icon) is .Some(image) { w.release_image(image) }
+            continue
+        }
+        // The icons are built in and checked by a test; one that fails stays blank.
         let document = std.bytes.of_str(island.icon_svg(icon))
-        let .Some(surface) = (try svg.render(document.view_of(), side, side)).ok() else { continue }
-        a.icons.insert(icon, w.upload_image(surface.pixels.view_of(), surface.width, surface.height))
+        let image = match (try svg.render(document.view_of(), side, side)).ok() {
+            .Some(surface) => w.upload_image(surface.pixels.view_of(), surface.width, surface.height)
+            .None => ui.ImageId.none()
+        }
+        a.icons.insert(icon, image)
     }
+    changed
 }
 
 /// Loads what a switched-on feature draws with and releases what a switched-off one left behind.
@@ -114,7 +150,7 @@ pub fn Assets.load_icons(mut a: island.Assets, mut w: ui.Window, scale: f32) nee
 pub fn Assets.follow(mut a: island.Assets, mut w: ui.Window, art: island.Art) -> bool needs { island.Desktop, ui.WindowHost } {
     // The icons come first, with the scale everything is drawn at.
     if a.icons.len() == 0 { return false }
-    let changed = false
+    let changed = a.match_icons(mut w, art)
     if art.agent && a.agent_logos.is_empty() {
         a.load_agent_art(mut w)
         changed = true

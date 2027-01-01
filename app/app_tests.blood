@@ -226,6 +226,14 @@ test "pressing the seek bar in the middle seeks to the middle" {
     assert s.outbox is .Some(.Seek(100000))
 }
 
+test "an icon only one feature draws is loaded only while that feature is on" {
+    let on = State {}.art()
+    let off = State { settings: island.core.Settings { music: false, agent: false, clipboard: false, timer: false } }.art()
+    let owned: [Icon; 4] = [.SkipBack, .CaretRight, .Pin, .Bell]
+    for icon in owned { assert on.draws(icon) && !off.draws(icon) }
+    assert off.draws(.Gear) && off.draws(.Play)
+}
+
 test "every icon rasterizes to something visible" {
     for icon in ALL_ICONS {
         let document = std.bytes.of_str(icon_svg(icon))

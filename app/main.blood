@@ -570,7 +570,7 @@ priv fn run(
                     }
                 }
             }
-            if assets.follow(mut w, island.Art { agent: state.settings.agent, airdrop: state.zones().airdrop }) { redraw = true }
+            if assets.follow(mut w, state.art()) { redraw = true }
             assets.show_cover(mut w, state.media)
             if assets.show_mark(mut w, state) { redraw = true }
             if state.palette != assets.palette {
@@ -623,7 +623,7 @@ priv fn run(
                 redraw = true
             }
             // Settings shows them whatever is switched on, and lets them go as it closes.
-            if panel.follow(mut w, island.Art { agent: true, airdrop: true }) { redraw = true }
+            if panel.follow(mut w, island.Art.all()) { redraw = true }
             let shown = panel.cover
             panel.show_cover(mut w, state.media)
             if panel.cover != shown { redraw = true }

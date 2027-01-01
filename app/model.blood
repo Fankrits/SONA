@@ -695,6 +695,17 @@ pub fn State.attach(mut s: island.State, paths: [str]) {
     }
 }
 
+/// The pictures the island draws with under the current settings.
+pub fn State.art(s: island.State) -> island.Art {
+    island.Art {
+        music: s.settings.music
+        agent: s.settings.agent
+        clipboard: s.settings.clipboard
+        timer: s.settings.timer
+        airdrop: s.zones().airdrop
+    }
+}
+
 /// Which drop zones a drag over the island can use.
 pub fn State.zones(s: island.State) -> island.core.Zones {
     let shown = s.shown_tab()

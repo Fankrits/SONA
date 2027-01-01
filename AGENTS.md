@@ -51,6 +51,8 @@ The login item and the updater work only in the packaged `.app`.
   loads its pictures in `Assets.follow`, adds a wake in `app/schedule.blood` only for what is on
   screen or running, and subscribes to system events only while it is on. One that holds memory is
   listed in `app/trim.blood`, so that the memory goes back to the system when it is switched.
+- An icon that `Art.draws` (`app/assets.blood`) gives to one feature is blank while that feature is
+  off: take it out of that list before drawing it anywhere else.
 - Each `sona_*` function declared in `app/native/sona.h` needs an implementation on every system,
   or that system fails to link: macOS in `desktop_mac.m`, `pin_mac.m` or `shim_mac.c`, Linux in
   `linux/` and Windows in `windows/` (what both share is in `common/`).
