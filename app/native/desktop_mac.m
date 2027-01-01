@@ -981,22 +981,32 @@ int32_t sona_set_login(uint32_t on) {
 - (void)setAutomaticallyChecksForUpdates:(BOOL)checks;
 @end
 
-// SPUStandardUpdaterController, or nil without the framework or the key that signs updates.
+// Where Sparkle is, or nil without the framework or the key that signs updates.
+static NSString *sparkle_path(void) {
+    NSBundle *app = NSBundle.mainBundle;
+    if (![[app objectForInfoDictionaryKey:@"SUPublicEDKey"] length]) return nil;
+    NSString *path = [app.privateFrameworksPath stringByAppendingPathComponent:@"Sparkle.framework"];
+    return [NSFileManager.defaultManager fileExistsAtPath:path] ? path : nil;
+}
+
+static id sparkle_controller;
+
+// SPUStandardUpdaterController, loaded on first use, or nil without an updater.
 static id sparkle(void) {
-    static id controller;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        NSBundle *app = NSBundle.mainBundle;
-        if (![[app objectForInfoDictionaryKey:@"SUPublicEDKey"] length]) return;
-        NSString *path = [app.privateFrameworksPath stringByAppendingPathComponent:@"Sparkle.framework"];
-        if (![[NSBundle bundleWithPath:path] load]) return;
-        controller = [[NSClassFromString(@"SPUStandardUpdaterController") alloc]
+        NSString *path = sparkle_path();
+        if (!path || ![[NSBundle bundleWithPath:path] load]) return;
+        sparkle_controller = [[NSClassFromString(@"SPUStandardUpdaterController") alloc]
             initWithStartingUpdater:YES updaterDelegate:nil userDriverDelegate:nil];
     });
-    return controller;
+    return sparkle_controller;
 }
 
 int32_t sona_updater_status(void) {
+    // With automatic checks switched off, Sparkle stays unloaded until a check is asked for.
+    NSNumber *choice = [NSUserDefaults.standardUserDefaults objectForKey:@"SUEnableAutomaticChecks"];
+    if (!sparkle_controller && choice && !choice.boolValue && sparkle_path()) return 0;
     if (!sparkle()) return -1;
     return [[sparkle() updater] automaticallyChecksForUpdates] ? 1 : 0;
 }

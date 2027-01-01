@@ -24,6 +24,7 @@ int32_t sona_start(const uint8_t *drops, size_t len) {
     free(dir);
     int loop = sona_loop_open();
     if (loop < 0) return -1;
+    sona_gl_hide();
     signal(SIGPIPE, SIG_IGN); // a tray host or selection owner that goes must not end the app
     if (sona_x_open()) {
         sona_loop_watch(xcb_get_file_descriptor(sona_x.conn), x_ready, NULL);

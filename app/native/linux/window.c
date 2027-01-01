@@ -20,6 +20,7 @@
 #define SCROLL_LEFT 6     // the buttons X reports sideways scrolling as
 #define SCROLL_RIGHT 7
 #define SCROLL_STEP 32    // points of swipe each one is worth
+#define EGL_VENDORS "__EGL_VENDOR_LIBRARY_FILENAMES"
 
 static struct {
     xcb_window_t window;
@@ -137,16 +138,35 @@ static void set_up_window(void) {
     xcb_flush(c);
 }
 
+// ---- OpenGL ----
+// Blood UI draws with Vulkan alone, but its GPU library starts OpenGL as well, which holds tens of
+// megabytes. With no EGL vendor to load, OpenGL does not start. The setting is taken back once the
+// window is up, so that what is opened from here finds the system as it was.
+
+static bool gl_hidden;
+
+void sona_gl_hide(void) {
+    gl_hidden = !getenv(EGL_VENDORS) && setenv(EGL_VENDORS, "/dev/null", 0) == 0;
+}
+
+static uint32_t ready(uint32_t bits) {
+    if (gl_hidden) unsetenv(EGL_VENDORS);
+    gl_hidden = false;
+    return SONA_WINDOW_READY | bits;
+}
+
+// ---- The window ----
+
 uint32_t sona_prepare_window(void) {
-    if (!sona_x_open()) return SONA_WINDOW_READY; // Blood UI's own Wayland window: nothing to do
+    if (!sona_x_open()) return ready(0); // Blood UI's own Wayland window: nothing to do
     if (!island.window) {
         island.window = find_island();
-        if (!island.window) return ++island.searches >= SEARCH_TURNS ? SONA_WINDOW_READY : 0;
+        if (!island.window) return ++island.searches >= SEARCH_TURNS ? ready(0) : 0;
         set_up_window();
     }
     // Without a compositor the empty parts of a full-size window would be black, so it follows
     // the island's size instead.
-    return SONA_WINDOW_READY | (sona_x.shape && sona_x.composited ? SONA_WINDOW_CLICK_THROUGH : 0);
+    return ready(sona_x.shape && sona_x.composited ? SONA_WINDOW_CLICK_THROUGH : 0);
 }
 
 // Blood UI places the window itself; it stays put on X, unlike on macOS.

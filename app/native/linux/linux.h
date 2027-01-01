@@ -53,6 +53,7 @@ xcb_timestamp_t sona_x_now(void); // a current server time, for taking selection
 void sona_x_message(xcb_window_t to, xcb_window_t about, xcb_atom_t type, const uint32_t data[5], uint32_t mask);
 
 // window.c: Blood UI's island window.
+void sona_gl_hide(void); // keeps OpenGL from starting, until the window is up
 xcb_window_t sona_window_island(void); // 0 before it is found
 // The hit box in root pixels, `pad` points bigger on the sides and below. False when unknown.
 bool sona_window_hit_box(float pad_w, float pad_h, int *x, int *y, int *w, int *h);
