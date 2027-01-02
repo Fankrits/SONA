@@ -34,7 +34,7 @@ Package {
                 "native/windows/instance.c", "native/windows/loop.c", "native/windows/tray.c",
                 "native/windows/util.c", "native/windows/window.c",
             ]
-            libs: ["advapi32", "gdi32", "ole32", "shell32", "user32", "uuid", "windowscodecs", "winmm"]
+            libs: ["advapi32", "dwmapi", "gdi32", "ole32", "shell32", "user32", "uuid", "windowscodecs", "winmm"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

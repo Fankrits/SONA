@@ -5,7 +5,22 @@
 // pointer and switches that on and off as it leaves and reaches the island.
 #include "win.h"
 
+#include <dwmapi.h>
 #include <math.h>
+
+// Windows 11 DWM attributes (Build 22000+), defined here for older SDK headers.
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
+#ifndef DWMWA_COLOR_NONE
+#define DWMWA_COLOR_NONE 0xFFFFFFFEu
+#endif
+#ifndef DWMWCP_DONOTROUND
+#define DWMWCP_DONOTROUND 1
+#endif
 
 #define ISLAND_CLASS L"BloodUiWindowClass"
 #define SEARCH_TURNS 40    // turns of the app's loop to look for the window before giving up
@@ -201,6 +216,12 @@ static void set_up(HWND window) {
     LONG_PTR style = GetWindowLongPtrW(window, GWL_EXSTYLE);
     SetWindowLongPtrW(window, GWL_EXSTYLE, style | WS_EX_LAYERED);
     if (!(style & WS_EX_NOREDIRECTIONBITMAP)) SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
+    // Windows 11 adds rounded corners and a 1-pixel border to top-level windows, which shows as
+    // a faint frame around the transparent panel. Ignored on Windows 10, which lacks both.
+    DWORD corner = DWMWCP_DONOTROUND;
+    DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof corner);
+    COLORREF border = DWMWA_COLOR_NONE;
+    DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &border, sizeof border);
     publish();
     static bool watching;
     if (watching) return;
