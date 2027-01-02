@@ -24,6 +24,15 @@ void sona_standin_paint(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const ui
     (void)len;
 }
 
+void sona_standin_figures(const uint8_t *text, size_t len, float right, float middle, float size, uint8_t shade) {
+    (void)text;
+    (void)len;
+    (void)right;
+    (void)middle;
+    (void)size;
+    (void)shade;
+}
+
 void sona_standin_retire(void) {}
 
 void sona_standin_wait(uint32_t ms) { (void)ms; }

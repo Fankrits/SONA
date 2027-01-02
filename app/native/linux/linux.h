@@ -77,6 +77,9 @@ void sona_window_report_pointer(void);
 void sona_window_release(void);
 void sona_window_raise(xcb_window_t window); // back on top, now and then
 
+// figures.c: lets go of the font a stand-in writes figures with.
+void sona_figures_forget(void);
+
 // standin.c: the island while its window is closed.
 void sona_standin_event(const xcb_generic_event_t *event);
 bool sona_standin_up(void);

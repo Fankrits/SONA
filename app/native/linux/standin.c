@@ -170,6 +170,7 @@ static void take_down(void) {
     standin.hovered = false;
     sona_loop_cancel(standin.timer);
     standin.timer = -1;
+    sona_figures_forget();
     if (!sona_x.conn) return;
     watch_screen(false);
     xcb_unmap_window(sona_x.conn, standin.window);

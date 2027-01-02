@@ -64,7 +64,26 @@ test "what has just changed is not copied before it has been drawn" {
     assert turn(mut rest, s, SEC + 2 * REST_NS) == .Close
 }
 
-test "the island is quiet only while nobody uses it and nothing moves that a stand-in can't" {
+test "a countdown rests while it runs, until its figure takes more or less room" {
+    let s = State {}
+    update(mut s, .StartTimer(602), Now {})
+    let rest = Rest { copies: true }
+    s.now = Now { mono_ns: SEC }
+    assert s.face().right is .Countdown { text: "10:01", .. }
+    assert turn(mut rest, s, SEC) == .Keep
+    assert turn(mut rest, s, SEC + REST_NS) == .Close
+    assert turn(mut rest, s, SEC + REST_NS + 1) == .Trim
+    // The stand-in writes the next figure itself.
+    s.now = Now { mono_ns: 2 * SEC }
+    assert s.face().right is .Countdown { text: "10:00", .. }
+    assert turn(mut rest, s, 2 * SEC + REST_NS) == .Keep
+    // A shorter one leaves other room beside it, which the window has to draw.
+    s.now = Now { mono_ns: 3 * SEC }
+    assert s.face().right is .Countdown { text: "9:59", .. }
+    assert turn(mut rest, s, 3 * SEC + REST_NS) == .Reopen
+}
+
+test "the island is quiet only while nobody uses it" {
     assert State {}.is_quiet(SEC)
     let busy: Vec<State> = [
         State { window_ready: false },
@@ -79,11 +98,9 @@ test "the island is quiet only while nobody uses it and nothing moves that a sta
         State { screen_changed: true },
     ]
     for s in busy { assert !s.is_quiet(SEC) }
+    // What moves by itself is not use of it: the stand-in moves that too.
     let s = State {}
     update(mut s, .StartTimer(300), Now {})
-    assert !s.is_quiet(SEC)
-    // A paused countdown stands still, and the stand-in can move the equalizer and the agent mark.
-    update(mut s, .ToggleTimer, Now { mono_ns: SEC })
     assert s.is_quiet(SEC)
     assert State { media: playing() }.is_quiet(SEC)
     assert State { agent_busy: true, agent_status: "Thinking…" }.is_quiet(SEC)

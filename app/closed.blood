@@ -3,6 +3,9 @@
 /// is added to the closed island belongs here.
 namespace island
 
+/// The countdown's figure, in points of the desktop's monospace font.
+pub const COUNTDOWN_SIZE: f32 = 13.0
+
 /// At the left end.
 @derive(Eq, Show)
 pub enum LeftFace {
@@ -38,6 +41,18 @@ pub struct Face {
 
 /// Nothing is on the island but its outline.
 pub fn Face.is_blank(f: island.Face) -> bool { f.left is .Blank && f.right is .Blank }
+
+/// The face as far as a change of it needs the window: a countdown's figure, which the stand-in
+/// writes itself, only counts for the room it takes.
+pub fn Face.still(f: island.Face) -> island.Face {
+    let still = f.clone()
+    if f.right is .Countdown { text, icon } {
+        let blank = std.bytes.Bytes.new()
+        for _ in 0..text.len() { blank.push_str("0") }
+        still.right = .Countdown { text: blank.into_str_lossy(), icon }
+    }
+    still
+}
 
 /// The equalizer's bars move while a track plays, unless they are set to stay still.
 pub fn State.equalizer_moves(s: island.State) -> bool {

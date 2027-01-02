@@ -17,11 +17,13 @@ Package {
                 "native/common/commands.c", "native/common/events.c", "native/common/menu.c",
                 "native/common/sha256.c", "native/common/sound.c",
                 "native/linux/clipboard.c", "native/linux/dbus.c", "native/linux/desktop.c", "native/linux/dnd.c",
-                "native/linux/files.c", "native/linux/hotkeys.c", "native/linux/instance.c", "native/linux/loop.c",
+                "native/linux/figures.c", "native/linux/files.c", "native/linux/hotkeys.c", "native/linux/instance.c",
+                "native/linux/loop.c",
                 "native/linux/players.c", "native/linux/portal.c", "native/linux/process.c", "native/linux/selection.c",
                 "native/linux/standin.c", "native/linux/tray.c", "native/linux/window.c", "native/linux/x11.c",
             ]
-            libs: ["xcb", "xcb-shape", "xcb-xfixes", "xkbcommon", "m", "dl"]
+            c_flags: ["-I/usr/include/freetype2"]
+            libs: ["xcb", "xcb-shape", "xcb-xfixes", "xkbcommon", "fontconfig", "freetype", "m", "dl"]
         }
         windows: Link {
             c_sources: [

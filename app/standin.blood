@@ -13,6 +13,10 @@ pub extern service StandIn {
     fn show(w: f32, h: f32, ear: f32, top: f32, bottom: f32, border: u32, copy: u32) -> u32 = "sona_standin_show";
     /// Paints opaque `w` by `h` RGBA pixels over its picture, their top left at (x, y) of it.
     fn paint(x: u32, y: u32, w: u32, h: u32, rgba: [u8]) = "sona_standin_paint";
+    /// Writes a countdown's figure on its picture as the window writes it: ending `right` points
+    /// from its left and centered `middle` points from its top, `size` points of the desktop's
+    /// monospace font in the gray `shade`, on black.
+    fn figures(text: [u8], right: f32, middle: f32, size: f32, shade: u8) = "sona_standin_figures";
     /// The window is on its way back: the stand-in goes once it is up.
     fn retire() = "sona_standin_retire";
     /// Waits at most `ms` for the system to have something to report.
@@ -28,8 +32,9 @@ pub fn show_standin(face: island.Face) -> bool needs { island.StandIn } {
     island.StandIn.show(o.w, o.h, o.ear, o.top, o.bottom, border, copy) == 1
 }
 
-/// Paints what moves by itself, the equalizer's bars or the agent mark, on the stand-in, whose
-/// picture is otherwise still. `mask` is the logo's coverage the mark is made from.
+/// Draws what changes by itself on the stand-in, whose picture is otherwise still: the equalizer's
+/// bars, the agent mark or a running countdown's figure. `mask` is the logo's coverage the mark is
+/// made from.
 pub fn animate_standin(face: island.Face, s: island.State, mask: [u8], scale: f32, now_ns: u64) needs { island.StandIn } {
     match face.right {
         .Bars { ink, moving: true } => {
@@ -43,6 +48,11 @@ pub fn animate_standin(face: island.Face, s: island.State, mask: [u8], scale: f3
                 island.core.over_black(mut frame)
                 paint_end(face, island.MARK_W, island.MARK_H, scale, frame)
             }
+        }
+        // A paused countdown stands as it was copied.
+        .Countdown { text, .. } if !(s.timer.phase is .Paused { .. }) => {
+            let (right, middle) = island.core.closed_end_origin(face.outline, face.split, 0.0, 0.0)
+            island.StandIn.figures(std.bytes.of_str(text).view_of(), right, middle, island.COUNTDOWN_SIZE, island.BRIGHT)
         }
         _ => {}
     }

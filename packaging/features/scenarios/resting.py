@@ -10,6 +10,8 @@ GREEN = (16, 200, 64)
 DONE = (61, 220, 132)  # the agent mark once a turn is over
 BARS = (60, 5, 96, 27)  # the closed equalizer
 MARK = (46, 6, 86, 26)  # the closed agent mark
+MINUTES = (57, 6, 72, 27)  # "4:" of the closed countdown
+SECONDS = (73, 6, 88, 27)
 
 
 def run(t):
@@ -126,14 +128,26 @@ def music(t):
     island.close()
 
 
+def alike(a, b):
+    """The same picture, give or take a renderer's rounding."""
+    return all(abs(x - y) <= 2 for p, q in zip(a, b) for x, y in zip(p, q))
+
+
 def countdown(t):
-    """A paused countdown rests; a running one keeps the window, which draws its seconds."""
+    """A countdown rests, running or not: the copy writes the seconds of a running one."""
     island = t.island
     t.app()
     island.tab("timer")
     island.click("timer-start")
     island.close()
-    t.check("a running countdown keeps the window", not rests(t))
+    wait.settle(2.0)
+    minutes = island.region(*MINUTES)
+    rested = rests(t)
+    seconds = island.region(*SECONDS)
+    t.check("a running countdown rests too, counting on",
+            rested and wait.until(lambda: island.region(*SECONDS) != seconds, timeout=3))
+    t.check("written as the window wrote it",
+            any(min(pixel) > 128 for pixel in minutes) and alike(island.region(*MINUTES), minutes))
     island.tab("timer")
     island.click("timer-pause")
     island.close()

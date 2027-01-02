@@ -53,10 +53,12 @@ The login item and the updater work only in the packaged `.app`.
   listed in `app/trim.blood`, so that the memory goes back to the system when it is switched.
 - On X11 the island's window is closed while nobody uses it (`app/rest.blood`), and a stand-in shows
   a copy of it. Whatever shows on the closed island is part of its `Face` (`app/closed.blood`): a
-  change of the face brings the window back. What moves on its own counts in `State.is_quiet`, unless
-  the stand-in moves it too, as `app/standin.blood` does the equalizer's bars and the agent mark. A
-  change to how a blank island is drawn also goes in `app/native/linux/standin.c`, and one to the
-  bars in `equalizer_frame` (`core/visual.blood`). A window that comes back is new: it has no
+  change of the face brings the window back, unless it is only a countdown's figure (`Face.still`).
+  What moves or changes on its own is drawn on the stand-in by `app/standin.blood` (the equalizer's
+  bars, the agent mark, the figure), or else counts in `State.is_quiet`. A change to how a blank
+  island is drawn also goes in `app/native/linux/standin.c`, one to the bars in `equalizer_frame`
+  (`core/visual.blood`), and one to how the figure is written in `app/native/linux/figures.c`, which
+  writes it as the toolkit does. A window that comes back is new: it has no
   pictures yet, and has heard nothing of the pointer.
 - On Linux the media helper runs only while a media player is on the session bus
   (`app/native/linux/players.c`). The feature test puts a stand-in there when it gives `player.json`.

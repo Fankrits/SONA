@@ -16,7 +16,7 @@ priv fn collapsed(s: island.State, assets: island.Assets, mut v: ui.View<island.
                 .Mark => v.image("mark", ui.Size { w: island.MARK_W, h: island.MARK_H }, assets.mark)
                 .Countdown { text, icon } => {
                     if icon is .Some(icon) { glyph(mut v, assets, "timer-icon", icon, 12.0, island.ICON_DIM) }
-                    let figures = type_style(mut v, 13.0, ui.FACE_TABULAR_MONO, island.BRIGHT)
+                    let figures = type_style(mut v, island.COUNTDOWN_SIZE, ui.FACE_TABULAR_MONO, island.BRIGHT)
                     v.text("left", text, figures)
                 }
                 .Bars { ink, moving } => equalizer(mut v, "bars", island.rgb(ink), moving)
