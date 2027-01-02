@@ -49,12 +49,22 @@ pub fn Features.close(move f: island.Features) needs { std.sys.Process } {
     }
 }
 
-/// The helper, and the processes it starts, run only while music is on.
-priv fn Features.sync_player(mut f: island.Features, mut s: island.State, now_ns: u64) -> bool needs { std.sys.Process } {
+/// The helper, and the processes it starts, run only while music is on and, where that can be
+/// told, a player is there.
+priv fn Features.sync_player(mut f: island.Features, mut s: island.State, now_ns: u64) -> bool needs { std.sys.Process, island.Desktop } {
+    // Players are watched for only while music is on.
+    let there = island.Desktop.media_players(if s.settings.music { 1 } else { 0 }) == 1
     if !s.settings.music {
         f.failed = false
         f.stop_player()
         return false
+    }
+    if !there {
+        s.outbox = .None // a command pressed as the last player left has nobody to take it
+        if f.player is .None { return false }
+        f.stop_player()
+        island.report(mut s, island.core.Track {}, now_ns) // what the helper would have said
+        return true
     }
     if f.player is .None && !f.failed {
         let started = try island.media.Bridge.start()

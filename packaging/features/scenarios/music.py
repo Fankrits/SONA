@@ -17,6 +17,8 @@ def run(t):
 
     art = lambda: island.pixel("closed-art")
     t.check("with nothing playing the closed island shows no cover", not is_colour(art(), RED))
+    if t.desk.watches_players:
+        t.check("and no helper runs while no player is open", not t.desk.started_by(app), t.desk.started_by(app))
     app.give("player.json", track(cover.as_uri()))
     t.check("a playing track shows its cover on the closed island", wait.until(lambda: is_colour(art(), RED)),
             art())
@@ -64,6 +66,8 @@ def run(t):
         t.skip("a cover kept on the web", "Windows players hand SONA the picture itself")
 
     t.desk.check_media_helper(t, app)
+    if t.desk.watches_players:
+        player_quit(t, app, art)
 
     spotify = t.app({"source": "spotify"})
     spotify.give("player.json", track(""))
@@ -72,6 +76,17 @@ def run(t):
     island.click("music-play")
     t.check("choosing Spotify as the source controls only Spotify", spotify.asked("toggle", "spotify"))
     settings_page(t)
+
+
+def player_quit(t, app, art):
+    """The helper, and what it reported, go with the last player and come back with the next."""
+    shown = art()
+    t.desk.drop_player()
+    t.check("when the player quits, its cover and the helper go",
+            wait.until(lambda: not is_colour(art(), shown) and not t.desk.started_by(app)),
+            (art(), t.desk.started_by(app)))
+    app.give("player.json", track((app.work / "local.png").as_uri()))
+    t.check("and both come back with the next player", wait.until(lambda: is_colour(art(), RED)), art())
 
 
 def settings_page(t):

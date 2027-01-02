@@ -73,6 +73,8 @@ class App:
         partial = self.work / f".{name}"
         partial.write_text(json.dumps(value))
         wait.replace(partial, self.work / name)
+        if name == "player.json":
+            self.desk.show_player(self)
 
     def _lines(self, name):
         try:

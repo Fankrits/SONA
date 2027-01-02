@@ -66,7 +66,8 @@ class Catcher:
 class Desktop(desktop.Desktop):
     dnd_script = STANDINS / "linux/dnd.py"
     document_suffix = ".txt"
-    opens_links = lists_apps = reveals = web_covers = rests = True
+    opens_links = lists_apps = reveals = web_covers = rests = watches_players = True
+    player = None  # the stand-in player's name on the session bus
     clock_missing = "libfaketime is not installed"
 
     def __init__(self, folder):
@@ -117,6 +118,20 @@ class Desktop(desktop.Desktop):
 
     def run_standin(self, script, *args):
         return self.spawn([sys.executable, str(script), *map(str, args)], env=self.x_env)
+
+    def show_player(self, app):
+        if not self.player:
+            self.player = self.spawn([sys.executable, str(STANDINS / "linux/mpris.py")], env=app.env)
+
+    def drop_player(self):
+        self.player.terminate()
+        self.player.wait()
+        self.helpers.remove(self.player)
+        self.player = None
+
+    def stop_helpers(self):
+        super().stop_helpers()
+        self.player = None
 
     def started_by(self, app):
         found, parents = [], [app.process.pid]

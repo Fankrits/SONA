@@ -30,6 +30,8 @@ pub extern service Desktop {
     /// What was copied since the last call, or 0: `t` and the text, or `i` and the path of the
     /// picture, written under `folder`. With `on` 0 it only keeps count.
     fn read_clipboard(on: u32, folder: [u8], mut buf: [u8]) -> u64 = "sona_read_clipboard";
+    /// 1 when a media player may be running. Watched for only while `on` is 1.
+    fn media_players(on: u32) -> u32 = "sona_media_players";
     /// Puts the picture at `path` on the clipboard.
     fn copy_image(path: [u8]) = "sona_copy_image";
     /// 1 when the clipboard held files or a picture, which go to the agent by a `picked` event.

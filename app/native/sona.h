@@ -52,6 +52,10 @@ uint32_t sona_standin_show(float w, float h, float ear, float top, float bottom,
 void sona_standin_retire(void);
 void sona_standin_wait(uint32_t ms);
 
+// Whether a media player may be running, asked every turn with `on` while music is on, so that the
+// media helper starts only then. 1 where that can't be told.
+uint32_t sona_media_players(uint32_t on);
+
 void sona_set_hotkey(uint32_t slot, uint32_t mods, const uint8_t *key, size_t len);
 uint32_t sona_system_hotkey(uint32_t mods, const uint8_t *key, size_t len);
 uint64_t sona_latin_key(const uint8_t *key, size_t len, uint8_t *out, size_t cap);

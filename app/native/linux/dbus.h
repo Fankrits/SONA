@@ -64,6 +64,7 @@ typedef struct {
     X(void, dbus_connection_unref, (DBusConnection *))                                                \
     X(const char *, dbus_bus_get_unique_name, (DBusConnection *))                                     \
     X(void, dbus_bus_add_match, (DBusConnection *, const char *, DBusError *))                        \
+    X(void, dbus_bus_remove_match, (DBusConnection *, const char *, DBusError *))                     \
     X(DBusMessage *, dbus_message_new_method_call,                                                    \
       (const char *, const char *, const char *, const char *))                                       \
     X(DBusMessage *, dbus_message_new_method_return, (DBusMessage *))                                 \
@@ -99,6 +100,7 @@ bool sona_dbus_open(void);     // connects once; false without a session bus
 void sona_dbus_dispatch(void); // handles what has arrived, without waiting
 void sona_dbus_handle(SonaHandler handler);
 void sona_dbus_match(const char *rule);
+void sona_dbus_unmatch(const char *rule); // takes back a rule given to sona_dbus_match
 const char *sona_dbus_name(void); // our unique name
 
 // Each of these takes over the message.
