@@ -603,12 +603,7 @@ priv fn run(
                 if assets.drop_thumb(mut w, thumb_path) { redraw = true }
             }
             if assets.show_thumbs(mut w, state.thumb_targets()) { redraw = true }
-            // The window exists by now, so it can be given file drops.
-            let zones = state.zones()
-            island.Desktop.accept_drops(if zones.shelf || zones.airdrop || zones.agent { 1 } else { 0 })
-            island.Desktop.set_paste_attach(if zones.agent { 1 } else { 0 })
             island.Desktop.set_key_window(if state.wants_key_focus() { 1 } else { 0 })
-            for slot in island.core.SHORTCUT_SLOTS { island.hold_hotkey(state.hotkey(slot), slot) }
             for clip in std.mem.take(mut pending_copies) {
                 let _ = w.clipboard_write(clip)
             }
@@ -637,6 +632,14 @@ priv fn run(
                 // Hiding the Dock icon can push the settings window behind other apps.
                 if state.settings_open { state.focus_settings = true }
             }
+        }
+        // File drops and shortcuts belong to the app, not to the island's window: Settings can
+        // change them while the island rests. The first window has been prepared by then.
+        if state.window_ready {
+            let zones = state.zones()
+            island.Desktop.accept_drops(if zones.shelf || zones.airdrop || zones.agent { 1 } else { 0 })
+            island.Desktop.set_paste_attach(if zones.agent { 1 } else { 0 })
+            for slot in island.core.SHORTCUT_SLOTS { island.hold_hotkey(state.hotkey(slot), slot) }
         }
         let showing = runner.with_window(island.Win.Settings) { mut w =>
             if panel.icons.len() == 0 {
@@ -731,8 +734,10 @@ priv fn run(
             }
             if rest.closed { island.animate_standin(face, state, assets.mark_mask.view_of(), assets.scale, now) }
         }
-        runner.set_idle_wait_ms(if rest.closed { 0 } else { wait })
-        if rest.sleeps() { island.StandIn.wait(state.sleep_ms(wait, now).to_u32()) }
+        // Settings keeps a window up, which the runner waits for; without one the stand-in waits.
+        let windowless = rest.closed && !state.settings_open
+        runner.set_idle_wait_ms(if windowless { 0 } else { wait })
+        if windowless && rest.sleeps() { island.StandIn.wait(state.sleep_ms(wait, now).to_u32()) }
         // Opening the window failed, as without a graphics driver. The runner then neither waits
         // nor stops trying, and each try is costly.
         if runner.has_open_error(island.Win.Island) { std.time.sleep(std.time.millis(REOPEN_MS)) }

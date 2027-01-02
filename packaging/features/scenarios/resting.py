@@ -23,6 +23,7 @@ def run(t):
     music(t)
     countdown(t)
     agent(t)
+    behind_settings(t)
     tray(t)
 
 
@@ -176,6 +177,55 @@ def agent(t):
     t.check("which turns green when the work is done", wait.until(lambda: has_colour(mark(), DONE), timeout=4))
     t.check("and the window comes back once it goes",
             wait.until(lambda: t.desk.windows("SONA"), timeout=8) and wait.until(lambda: mark() == blank))
+
+
+def behind_settings(t):
+    """Settings is a window of its own: the island rests behind it, and still follows it."""
+    island, desk = t.island, t.desk
+    app = t.app()
+    t.settings("Search")
+    t.check("with Settings open the island rests too", rests(t) and t.window.shown())
+    app.give("player.json", track(png.solid(app.work / "behind.png", RED).as_uri()))
+    wait.until(lambda: is_colour(island.pixel("closed-art"), RED))
+    rested = rests(t)
+    bars = island.region(*BARS)
+    t.check("and a playing track's equalizer still moves on it",
+            rested and wait.until(lambda: island.region(*BARS) != bars))
+    shortcuts_behind_settings(t, app)
+
+    t.window.click("Appearance")
+    # A pill floats below the top edge of the screen, which a notch covers.
+    floats = lambda: desk.shows_desktop(island.centre, 2) and sum(desk.pixel(island.centre, 24)) < 12
+    rested = rests(t)
+    t.window.click("appearance-pill")
+    t.check("a change made there shows on it", rested and wait.until(floats), app.setting("shape"))
+    t.check("and it rests again with it", rests(t) and floats())
+    t.check("where the pointer still opens it", island.open() and t.window.shown())
+    island.close()
+    rested = rests(t)
+    t.window.close()
+    wait.settle(1.0)
+    t.check("and closing Settings leaves it resting", rested and not desk.windows("SONA") and island.open())
+
+
+def shortcuts_behind_settings(t, app):
+    """Shortcuts belong to the app, not to the island's window: changed while it rests, they hold."""
+    island, desk = t.island, t.desk
+    rested = rests(t)
+    t.window.click("search-shortcut")
+    desk.key("ctrl+alt+k")
+    recorded = wait.until(lambda: app.setting("search_shortcut") == "option-cmd-k")
+    wait.settle(0.5)
+    desk.key("ctrl+alt+k")
+    t.check("a shortcut recorded there is held while the island rests",
+            rested and recorded and wait.until(lambda: island.shows_tab("search")))
+    island.close()
+    rested = rests(t)
+    t.window.click("search-shortcut")
+    wait.settle(0.5)
+    desk.key("ctrl+alt+k")
+    wait.settle(1.0)
+    t.check("and let go of while another is recorded", rested and not island.is_open())
 
 
 def tray(t):

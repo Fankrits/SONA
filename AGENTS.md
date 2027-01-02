@@ -63,6 +63,9 @@ The login item and the updater work only in the packaged `.app`.
 - In a Wayland session (XWayland) the island's window and the stand-in are both managed windows, and
   the compositor places and stacks them by their properties: one added to the island's window for
   that also goes in `TOLD` (`app/native/linux/window.c`), which the stand-in is given.
+- The island can rest while Settings is open, so what Settings can change for the whole app (the
+  global shortcuts, which drags are watched) is applied in `app/main.blood` outside the island
+  window's block, which only runs while that window exists.
 - On Linux the media helper runs only while a media player is on the session bus
   (`app/native/linux/players.c`). The feature test puts a stand-in there when it gives `player.json`.
 - An icon that `Art.draws` (`app/assets.blood`) gives to one feature is blank while that feature is

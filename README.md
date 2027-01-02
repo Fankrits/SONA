@@ -60,7 +60,7 @@ Desktop only. AirDrop and installing updates from inside the app are macOS-only;
 | Windows 10/11 | Windows media controls via PowerShell | Not on real hardware yet — built for Windows and run under Wine; the media script was tested only against stand-in sessions, and Blood's Windows target is still experimental |
 
 **Linux notes**
-- On Linux, SONA closes its window while nobody is using the island, which gives back most of its memory. A plain copy of the closed island stands in until the pointer or a dragged file reaches it, a shortcut is pressed or what it shows changes, and the equalizer, the agent mark and a countdown keep moving in it. On X11, copying anything but an empty island needs a compositor. On macOS and Windows the window always stays.
+- On Linux, SONA closes the island's window while nobody is using it, even with Settings open, which gives back most of its memory. A plain copy of the closed island stands in until the pointer or a dragged file reaches it, a shortcut is pressed or what it shows changes, and the equalizer, the agent mark and a countdown keep moving in it. On X11, copying anything but an empty island needs a compositor. On macOS and Windows the window always stays.
 - The music helper starts only while a media player is open.
 - Rounded corners and shadows need a compositor. GNOME, KDE, and most desktops have one already; on a bare window manager, run something like `picom` or you'll get a black box behind the island.
 - Album art hosted on the web and update checks use `curl`.

@@ -94,10 +94,11 @@ test "the island is quiet only while nobody uses it" {
         State { hovering: true },
         State { drag: .Some(0.0) },
         State { dragging_out: .Some("/tmp/a") },
-        State { settings_open: true },
         State { screen_changed: true },
     ]
     for s in busy { assert !s.is_quiet(SEC) }
+    // Settings is a window of its own: the island rests behind it.
+    assert State { settings_open: true }.is_quiet(SEC)
     // What moves by itself is not use of it: the stand-in moves that too.
     let s = State {}
     update(mut s, .StartTimer(300), Now {})

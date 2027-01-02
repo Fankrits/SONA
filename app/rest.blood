@@ -77,10 +77,10 @@ pub fn Rest.refused(mut r: island.Rest, now_ns: u64) {
 pub fn Rest.sleeps(r: island.Rest) -> bool { r.closed && r.trimmed }
 
 /// Nothing is being done with the island. What moves on it by itself, a stand-in that copies the
-/// window moves too (standin.blood).
+/// window moves too (standin.blood). Settings is a window of its own, which may stay open.
 pub fn State.is_quiet(s: island.State, now_ns: u64) -> bool {
     s.window_ready && !s.presence.needs_room(now_ns) && s.opens_ns is .None && !s.hovering
-        && s.drag is .None && s.dragging_out is .None && !s.settings_open && !s.screen_changed
+        && s.drag is .None && s.dragging_out is .None && !s.screen_changed
 }
 
 /// How long the loop may sleep while it waits by itself: `idle_ms`, or less when something is due
