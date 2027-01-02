@@ -1,15 +1,18 @@
-/// Fuzzy search engine for apps, files, and web queries.
-/// Fuzzy scoring adapted from blood-launcher (https://github.com/davidpdrsn/blood-launcher).
+/// Search matcher, ranking, and URL detection ported from switchblade
+/// (https://github.com/anomalyco/switchblade), Copyright (c) 2026 Anomaly, MIT License.
+///
+/// Zero-allocation Centibit Log-Odds matcher: validated word boundaries, length-scaled contiguous
+/// scoring, acronym matching, anchored affine-gap Smith-Waterman DP, gated TypoSwap/OSA-1, and
+/// packed 64-bit stratified RankKey.
 namespace island.core
 
-const SCORE_MATCH: u64 = 16
-const GAP_START: u64 = 3
-const GAP_EXTENSION: u64 = 1
-const BONUS_BOUNDARY: u64 = 8
-const BONUS_DELIMITER: u64 = 9
-const BONUS_WHITE: u64 = 10
-const BONUS_CAMEL: u64 = 5
-const BONUS_CONSECUTIVE: u64 = 4
+priv const SWAR_ALL: u64 = 0xffff_ffff_ffff_ffff
+priv const LOOSE_FUZZY_MIN_PER_BYTE: i64 = 210
+priv const APP_PRIOR_CB: i64 = 1200
+/// Matches `match_contiguous`'s 260 cb title-prefix bonus so an app's prior does not lift a
+/// single-term mid-word substring hit above a title-prefix match.
+priv const APP_SUBSTRING_PRIOR_PENALTY_CB: i64 = 260
+priv const OPEN_URL_MAX_BYTES: u64 = 2048
 
 @derive(Copy, Eq, Show)
 pub enum SearchKind { App, File, Web, Calc }
@@ -30,102 +33,615 @@ pub struct SearchResult {
     pub target: str
 }
 
-@derive(Copy, Eq)
-priv enum CharClass { White, NonWord, Delimiter, Lower, Upper, Letter, Number }
-
-priv fn class_of(c: u32) -> island.core.CharClass {
-    if c >= 'a' && c <= 'z' { return .Lower }
-    if c >= 'A' && c <= 'Z' { return .Upper }
-    if c >= '0' && c <= '9' { return .Number }
-    if c == ' ' || (c >= 9 && c <= 13) || c == 0xa0 { return .White }
-    if c == '/' || c == ',' || c == ':' || c == ';' || c == '|' { return .Delimiter }
-    if c < 0xc0 { return .NonWord }
-    .Letter
-}
-
-priv fn bonus_for(before: island.core.CharClass, class: island.core.CharClass) -> u64 {
-    let word = !(class is .White) && !(class is .NonWord) && !(class is .Delimiter)
-    if word {
-        match before {
-            .White => return BONUS_WHITE
-            .Delimiter => return BONUS_DELIMITER
-            .NonWord => return BONUS_BOUNDARY
-            _ => ()
-        }
-    }
-    if (before is .Lower && class is .Upper) || (!(before is .Number) && class is .Number) { return BONUS_CAMEL }
-    match class { .White => BONUS_WHITE, .NonWord => BONUS_BOUNDARY, _ => 0 }
+@derive(Copy, Eq, Show)
+pub enum MatchClass {
+    Exact
+    PrefixWord
+    Prefix
+    Acronym
+    WholeWord
+    WordPrefix
+    TypoSwap
+    Substring
+    TightFuzzy
+    LooseFuzzy
+    PathOnly
+    TypoOsa1
+    None
 }
 
 @derive(Copy)
-priv struct Cell { score: u64 = 0, bonus: u64 = 0, live: bool = false }
+pub struct MatchReceipt {
+    pub class: island.core.MatchClass = .None
+    pub lexical_cb: i64 = 0
+    pub hl_mask64: u64 = 0
+}
 
-priv fn sat_sub(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+@inline
+priv fn is_word_sep(b: u8) -> bool {
+    b == ' ' || b == '/' || b == '\\' || b == '-' || b == '_' || b == '.'
+        || b == '(' || b == ')' || b == '[' || b == ']' || b == '{' || b == '}' || b == ':'
+}
 
-/// Returns a positive fuzzy-match score when every character of `needle` appears in order in
-/// `hay`, or 0 when there is no match.
+@inline
+priv fn find_sub_from(hay: str, needle: str, start: u64) -> Option<u64> {
+    if start > hay.len() { return .None }
+    std.text.find_sub_in(hay, start, hay.len(), needle)
+}
+
+/// Validated word-start bitmask for bytes 0..63: allows delimiter boundaries everywhere, and
+/// camelCase boundaries only inside clean alphabetic tokens (no digits, <= 4 capitals, len <= 24)
+/// so random base62 hashes never trigger false acronyms.
+priv fn compute_word_starts(raw: str) -> u64 {
+    let rb: [u8] = raw
+    let n = std.num.min(rb.len, 64)
+    let mask: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        while i < n && is_word_sep(rb[i]) { i = i + 1 }
+        if i >= n { break () }
+        let start = i
+        mask = mask | (1 << start)
+        let has_digit = false
+        let caps: u64 = 0
+        let j = i
+        while j < n && !is_word_sep(rb[j]) {
+            let b = rb[j]
+            if std.text.is_ascii_digit(b) { has_digit = true }
+            else if std.text.is_ascii_upper(b) { caps = caps + 1 }
+            j = j + 1
+        }
+        let tok_len = j - start
+        if !has_digit && caps <= 4 && tok_len <= 24 {
+            let k = start + 1
+            while k < j {
+                if std.text.is_ascii_upper(rb[k]) && std.text.is_ascii_lower(rb[k - 1]) {
+                    mask = mask | (1 << k)
+                }
+                k = k + 1
+            }
+        }
+        i = j
+    }
+    mask
+}
+
+/// Word-start bitmask aligned to `low`'s byte offsets: preserves camelCase boundaries from `raw`
+/// when folding keeps the same byte length, and falls back to `low` when folding changes it.
+@inline
+priv fn compute_word_starts_for(raw: str, low: str) -> u64 {
+    if raw.len() == low.len() { compute_word_starts(raw) } else { compute_word_starts(low) }
+}
+
+@inline
+priv fn m_bit_set(mask: u64, pos: u64) -> bool {
+    pos < 64 && ((mask >> pos) & 1) != 0
+}
+
+@inline
+priv fn m_is_word_end(raw: str, end_pos: u64, ws_mask: u64) -> bool {
+    if end_pos >= raw.len() {
+        true
+    } else if is_word_sep(raw.byte(end_pos)) {
+        true
+    } else {
+        m_bit_set(ws_mask, end_pos)
+    }
+}
+
+@inline
+priv fn m_span_mask(start: u64, len: u64) -> u64 {
+    if start >= 64 || len == 0 { return 0 }
+    let avail = 64 - start
+    let clen = std.num.min(len, avail)
+    let bits = if clen >= 64 { SWAR_ALL } else { (1 << clen) - 1 }
+    bits << start
+}
+
+/// Fast length-scaled contiguous scorer using SWAR `find_sub_from` and exact highlight mask.
+@inline
+priv fn match_contiguous(raw: str, low: str, ws_mask: u64, term: str) -> island.core.MatchReceipt {
+    match_contiguous_len(raw.len(), low, ws_mask, term)
+}
+
+priv fn match_contiguous_len(raw_len: u64, low: str, ws_mask: u64, term: str) -> island.core.MatchReceipt {
+    let tl = term.len()
+    let nl = low.len()
+    if tl == 0 || tl > nl { return island.core.MatchReceipt {} }
+    if low == term {
+        let tli = tl.to_i64()
+        return island.core.MatchReceipt {
+            class: .Exact
+            lexical_cb: 220 + tli * 270 + 260 + 180 + 60 * tli - 90
+            hl_mask64: m_span_mask(0, raw_len)
+        }
+    }
+    let first_pos = find_sub_from(low, term, 0) ?? return island.core.MatchReceipt {}
+    let tli = tl.to_i64()
+    let base = tli * 180 + (if tli > 1 { (tli - 1) * 90 } else { 0 })
+    let best_cb: i64 = -1
+    let best_cls = island.core.MatchClass.Substring
+    let best_pos = first_pos
+    let cur = first_pos
+    let done = false
+    while !done {
+        let ws = m_bit_set(ws_mask, cur)
+        let we = m_is_word_end(low, cur + tl, ws_mask)
+        let (cls, b): (island.core.MatchClass, i64) = if cur == 0 {
+            (if we { .PrefixWord } else { .Prefix }, 260 + (if we { 180 } else { 0 }))
+        } else if ws {
+            let p_pen = std.num.min(cur * 8, 120).to_i64()
+            (if we { .WholeWord } else { .WordPrefix }, 220 + (if we { 180 } else { 0 }) - p_pen)
+        } else {
+            let p_pen = std.num.min(cur * 10, 160).to_i64()
+            (.Substring, 0 - p_pen)
+        }
+        let cb = base + b
+        if cb > best_cb {
+            best_cb = cb
+            best_cls = cls
+            best_pos = cur
+        }
+        if cur == 0 && we {
+            done = true
+        } else if find_sub_from(low, term, cur + 1) is .Some(np) {
+            cur = np
+        } else {
+            done = true
+        }
+    }
+    let hl = if raw_len == nl { m_span_mask(best_pos, tl) } else { 0 }
+    island.core.MatchReceipt { class: best_cls, lexical_cb: best_cb, hl_mask64: hl }
+}
+
+/// Validated acronym match where every query byte hits a validated `word_starts` boundary in order.
+priv fn match_acronym(low: str, ws_mask: u64, term: str) -> island.core.MatchReceipt {
+    let lb: [u8] = low
+    let tb: [u8] = term
+    let tl = tb.len
+    let m = std.num.min(lb.len, 64)
+    if tl < 2 || tl > m || ws_mask == 0 { return island.core.MatchReceipt {} }
+    let ti: u64 = 0
+    let hl: u64 = 0
+    let prev_idx: i64 = -1
+    let gaps: u64 = 0
+    let bits = ws_mask
+    while bits != 0 && ti < tl {
+        let si = bits.trailing_zeros()
+        if si >= m { break () }
+        if lb[si] == tb[ti] {
+            hl = hl | (1 << si)
+            if prev_idx >= 0 { gaps = gaps + (si - prev_idx.to_u64() - 1) }
+            prev_idx = si.to_i64()
+            ti = ti + 1
+        }
+        bits = bits & (bits - 1)
+    }
+    if ti < tl { return island.core.MatchReceipt {} }
+    let tli = tl.to_i64()
+    let base = tli * 180 + (tli - 1) * 90
+    let g_pen = std.num.min(gaps * 5, 160).to_i64()
+    island.core.MatchReceipt { class: .Acronym, lexical_cb: base + 240 - g_pen, hl_mask64: hl }
+}
+
+/// Finds the earliest word-start anchor `j0` matching `term[0]` and verifies `term[1..]` appears
+/// in order after `j0`. Returns `m` when no anchored subsequence exists.
+priv fn m_first_ws_anchor_subseq(low: str, m: u64, ws_mask: u64, term: str) -> u64 {
+    let lb: [u8] = low
+    let tb: [u8] = term
+    let tl = tb.len
+    let c0 = tb[0]
+    let max_j0 = m - tl
+    let bits = ws_mask | 1
+    let first_j0 = m
+    while bits != 0 {
+        let j = bits.trailing_zeros()
+        if j > max_j0 { break () }
+        if lb[j] == c0 {
+            first_j0 = j
+            break ()
+        }
+        bits = bits & (bits - 1)
+    }
+    if first_j0 >= m { return m }
+    let ti: u64 = 1
+    let si = first_j0 + 1
+    while si < m && ti < tl {
+        if lb[si] == tb[ti] { ti = ti + 1 }
+        si = si + 1
+    }
+    if ti == tl { first_j0 } else { m }
+}
+
+/// Rejects loose-fuzzy jumps that cross a word separator into a mid-word byte (e.g. `ff` -> `Font Info`),
+/// while allowing single compound words (`ff` -> `Firefox`) and jumps onto word starts (`sysm` -> `System Monitor`).
+priv fn m_loose_span_clean(low: str, ws_mask: u64, hl: u64) -> bool {
+    let lb: [u8] = low
+    let bits = hl
+    let prev: u64 = 64
+    while bits != 0 {
+        let j = bits.trailing_zeros()
+        if prev < 64 && j > prev + 1 && !m_bit_set(ws_mask, j) {
+            for k: u64 in (prev + 1)..j {
+                if is_word_sep(lb[k]) { return false }
+            }
+        }
+        prev = j
+        bits = bits & (bits - 1)
+    }
+    true
+}
+
+/// Anchored affine-gap Smith-Waterman DP over capped <= 64 bytes, enforcing word-boundary start
+/// and bounded internal gaps.
+priv fn match_fuzzy_dp(low: str, ws_mask: u64, term: str, is_file: bool, allow_loose: bool) -> island.core.MatchReceipt {
+    let tl = term.len()
+    let m = std.num.min(low.len(), 64)
+    if tl < 2 || tl > 32 || tl > m { return island.core.MatchReceipt {} }
+    let first_j0 = m_first_ws_anchor_subseq(low, m, ws_mask, term)
+    if first_j0 >= m { return island.core.MatchReceipt {} }
+    if tl <= 8 {
+        let bt: [u8; 512] = [255; 512]
+        match_fuzzy_dp_run(low, m, ws_mask, term, first_j0, is_file, allow_loose, mut bt)
+    } else {
+        let bt: [u8; 2048] = [255; 2048]
+        match_fuzzy_dp_run(low, m, ws_mask, term, first_j0, is_file, allow_loose, mut bt)
+    }
+}
+
+priv fn match_fuzzy_dp_run(low: str, m: u64, ws_mask: u64, term: str, first_j0: u64, is_file: bool, allow_loose: bool, mut bt: [u8]) -> island.core.MatchReceipt {
+    let lb: [u8] = low
+    let tb: [u8] = term
+    let tl = tb.len
+    let neg: i32 = -30000
+    let live: i32 = -15000
+    let prev_m: [i32; 64] = [neg; 64]
+    let cur_m: [i32; 64] = [neg; 64]
+
+    let tc0 = tb[0]
+    let max_j0 = m - tl
+    let row_min: u64 = m
+    let row_max: u64 = 0
+    let anchor_bits = (ws_mask | 1) & (SWAR_ALL << first_j0)
+    while anchor_bits != 0 {
+        let j = anchor_bits.trailing_zeros()
+        if j > max_j0 { break () }
+        if lb[j] == tc0 {
+            let b_ws: i32 = if j == 0 { 260 } else { 220 }
+            let p_pen: i32 = if j == 0 { 0 } else { std.num.min(j * 6, 120).to_i32() }
+            prev_m[j] = 180 + b_ws - p_pen
+            bt[j] = 0
+            if j < row_min { row_min = j }
+            row_max = j
+        }
+        anchor_bits = anchor_bits & (anchor_bits - 1)
+    }
+    if row_min > row_max { return island.core.MatchReceipt {} }
+
+    for i: u64 in 1..tl {
+        let tc = tb[i]
+        let row_off = i * 64
+        let j_lo = std.num.max(i, row_min + 1)
+        let j_hi = std.num.min(m - (tl - 1 - i), row_max + 14)
+        let next_min: u64 = m
+        let next_max: u64 = 0
+        for j: u64 in j_lo..j_hi {
+            cur_m[j] = neg
+            if lb[j] == tc {
+                let b_ws: i32 = if ((ws_mask >> j) & 1) != 0 { 220 } else { 0 }
+                let best_v: i32 = neg
+                let best_src: u8 = 255
+                if prev_m[j - 1] > live {
+                    let v = prev_m[j - 1] + 270 + (b_ws / 2)
+                    if v > best_v {
+                        best_v = v
+                        best_src = (j - 1).to_u8()
+                    }
+                }
+                if j >= 2 {
+                    let win_start = if j > 13 { j - 13 } else { 0 }
+                    let p = std.num.max(std.num.max(i - 1, row_min), win_start)
+                    let p_hi = std.num.min(j - 1, row_max + 1)
+                    while p < p_hi {
+                        let pm = prev_m[p]
+                        if pm > live {
+                            let gap = j - p - 1
+                            let gcap = std.num.min(gap, 12).to_i32()
+                            let v = pm + 180 + b_ws - (75 + 20 * gcap)
+                            if v > best_v {
+                                best_v = v
+                                best_src = p.to_u8()
+                            }
+                        }
+                        p = p + 1
+                    }
+                }
+                if best_v > live {
+                    cur_m[j] = best_v
+                    bt[row_off + j] = best_src
+                    if j < next_min { next_min = j }
+                    next_max = j
+                }
+            }
+        }
+        if next_min > next_max { return island.core.MatchReceipt {} }
+        for j: u64 in row_min..(row_max + 1) { prev_m[j] = neg }
+        for j: u64 in next_min..(next_max + 1) { prev_m[j] = cur_m[j] }
+        row_min = next_min
+        row_max = next_max
+    }
+
+    let best_end: u64 = 0
+    let best_sc: i32 = 0
+    for j: u64 in row_min..(row_max + 1) {
+        if prev_m[j] > best_sc {
+            best_sc = prev_m[j]
+            best_end = j
+        }
+    }
+    if best_sc <= 0 { return island.core.MatchReceipt {} }
+
+    let hl: u64 = 0
+    let cur_j: u64 = best_end
+    let last_j: u64 = best_end
+    let total_gaps: u64 = 0
+    let jumps: u64 = 0
+    let valid = true
+    let k = tl
+    while k > 0 {
+        let i = k - 1
+        if cur_j >= 64 {
+            valid = false
+            break ()
+        }
+        hl = hl | (1 << cur_j)
+        if i + 1 < tl {
+            let g = last_j - cur_j - 1
+            if g > 0 {
+                total_gaps = total_gaps + g
+                jumps = jumps + 1
+            }
+        }
+        last_j = cur_j
+        if i > 0 {
+            let nxt = bt[i * 64 + cur_j]
+            if nxt == 255 {
+                valid = false
+                break ()
+            }
+            cur_j = nxt.to_u64()
+        }
+        k = i
+    }
+    let half_tl = tl / 2
+    let max_gaps: u64 = if is_file { 8 } else if half_tl > 2 { half_tl } else { 2 }
+    if !valid || !m_bit_set(ws_mask, last_j) {
+        island.core.MatchReceipt { class: .LooseFuzzy, lexical_cb: 0, hl_mask64: 0 }
+    } else if total_gaps <= max_gaps && (!is_file || jumps <= 2) {
+        island.core.MatchReceipt { class: .TightFuzzy, lexical_cb: best_sc.to_i64(), hl_mask64: hl }
+    } else if allow_loose && total_gaps <= 8 && jumps <= 2 && m_loose_span_clean(low, ws_mask, hl) {
+        let floor = LOOSE_FUZZY_MIN_PER_BYTE * tl.to_i64()
+        let gap_bonus = (8 - total_gaps).to_i64() * 5
+        let anchor_bonus: i64 = if last_j == 0 { 16 } else { 0 }
+        let jump_bonus = (2 - jumps).to_i64() * 4
+        island.core.MatchReceipt { class: .LooseFuzzy, lexical_cb: floor + gap_bonus + anchor_bonus + jump_bonus, hl_mask64: hl }
+    } else {
+        island.core.MatchReceipt { class: .LooseFuzzy, lexical_cb: 0, hl_mask64: 0 }
+    }
+}
+
+@inline
+priv fn match_tight_fuzzy_dp(low: str, ws_mask: u64, term: str, is_file: bool) -> island.core.MatchReceipt {
+    match_fuzzy_dp(low, ws_mask, term, is_file, false)
+}
+
+/// Anchored compound-word abbreviation fallback for app titles (e.g. `ff`/`ffx`/`fx` -> `Firefox`,
+/// `sb` -> `Switchblade`).
+priv fn match_loose_fuzzy_app(low: str, ws_mask: u64, term: str) -> island.core.MatchReceipt {
+    let d = match_fuzzy_dp(low, ws_mask, term, false, true)
+    if (d.class is .LooseFuzzy) && d.lexical_cb > 0 { d } else { island.core.MatchReceipt {} }
+}
+
+/// Full matcher on one field: contiguous fast path, then Acronym fast path, else anchored TightFuzzy DP.
+priv fn match_sw_full(raw: str, low: str, ws_mask: u64, term: str, is_file: bool) -> island.core.MatchReceipt {
+    let c = match_contiguous(raw, low, ws_mask, term)
+    if c.lexical_cb > 0 {
+        c
+    } else if term.len() <= 1 || term.len() > low.len() {
+        island.core.MatchReceipt {}
+    } else {
+        let a = match_acronym(low, ws_mask, term)
+        let r = if a.lexical_cb > 0 { a } else { match_tight_fuzzy_dp(low, ws_mask, term, is_file) }
+        if r.lexical_cb > 0 {
+            if raw.len() == low.len() { r } else { island.core.MatchReceipt { hl_mask64: 0, ..r } }
+        } else {
+            island.core.MatchReceipt {}
+        }
+    }
+}
+
+@inline
+priv fn m_eq_from(a: str, a_off: u64, b: str, b_off: u64, len: u64) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    ab[a_off..(a_off + len)] == bb[b_off..(b_off + len)]
+}
+
+/// Exact single adjacent transposition check between `a[0..n]` and `b[b_off..b_off+n]`.
+priv fn m_is_adj_swap(a: str, b: str, b_off: u64, n: u64) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let i: u64 = 0
+    while i < n && ab[i] == bb[b_off + i] { i = i + 1 }
+    if i + 1 >= n {
+        false
+    } else if ab[i] == bb[b_off + i + 1] && ab[i + 1] == bb[b_off + i] {
+        m_eq_from(a, i + 2, b, b_off + i + 2, n - (i + 2))
+    } else {
+        false
+    }
+}
+
+/// Optimal String Alignment (Damerau-Levenshtein) distance <= 1 between `a` and `b[b_off..b_off+b_len]`.
+priv fn osa_dist_le1_slice(a: str, b: str, b_off: u64, b_len: u64) -> bool {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let la = ab.len
+    if la > b_len + 1 || b_len > la + 1 {
+        false
+    } else {
+        let i: u64 = 0
+        while i < la && i < b_len && ab[i] == bb[b_off + i] { i = i + 1 }
+        if la == b_len {
+            if i == la {
+                true
+            } else if m_eq_from(a, i + 1, b, b_off + i + 1, la - (i + 1)) {
+                true
+            } else if i + 1 < la && ab[i] == bb[b_off + i + 1] && ab[i + 1] == bb[b_off + i] {
+                m_eq_from(a, i + 2, b, b_off + i + 2, la - (i + 2))
+            } else {
+                false
+            }
+        } else if la > b_len {
+            m_eq_from(a, i + 1, b, b_off + i, b_len - i)
+        } else {
+            m_eq_from(a, i, b, b_off + i + 1, la - i)
+        }
+    }
+}
+
+/// Stratum-3 TypoSwap (|term| >= 5): catches single adjacent-character transposition on title prefix.
+priv fn match_typo_swap(low: str, term: str) -> island.core.MatchReceipt {
+    let tl = term.len()
+    if tl < 5 || tl > low.len() {
+        island.core.MatchReceipt {}
+    } else if m_is_adj_swap(term, low, 0, tl) {
+        let tli = tl.to_i64()
+        island.core.MatchReceipt { class: .TypoSwap, lexical_cb: tli * 180 + (tli - 1) * 90 + 260 - 350, hl_mask64: m_span_mask(0, tl) }
+    } else {
+        island.core.MatchReceipt {}
+    }
+}
+
+/// Stratum-2 gated OSA-1 typo fallback (|term| >= 4): checks full title, title prefixes, and words >= 4 chars.
+priv fn match_typo_osa1(low: str, term: str) -> island.core.MatchReceipt {
+    let tl = term.len()
+    if tl < 4 || low.len() < 4 { return island.core.MatchReceipt {} }
+    if osa_dist_le1_slice(term, low, 0, low.len()) {
+        return island.core.MatchReceipt { class: .TypoOsa1, lexical_cb: 1000, hl_mask64: m_span_mask(0, low.len()) }
+    }
+    if tl <= low.len() && osa_dist_le1_slice(term, low, 0, tl) {
+        return island.core.MatchReceipt { class: .TypoOsa1, lexical_cb: 1000, hl_mask64: m_span_mask(0, tl) }
+    }
+    if tl > 4 && tl - 1 <= low.len() && osa_dist_le1_slice(term, low, 0, tl - 1) {
+        return island.core.MatchReceipt { class: .TypoOsa1, lexical_cb: 1000, hl_mask64: m_span_mask(0, tl - 1) }
+    }
+    if tl + 1 <= low.len() && osa_dist_le1_slice(term, low, 0, tl + 1) {
+        return island.core.MatchReceipt { class: .TypoOsa1, lexical_cb: 1000, hl_mask64: m_span_mask(0, tl + 1) }
+    }
+    let lb: [u8] = low
+    let nl = lb.len
+    let i: u64 = 0
+    while i < nl {
+        while i < nl && is_word_sep(lb[i]) { i = i + 1 }
+        let st = i
+        while i < nl && !is_word_sep(lb[i]) { i = i + 1 }
+        let wlen = i - st
+        if wlen >= 4 {
+            if osa_dist_le1_slice(term, low, st, wlen) {
+                return island.core.MatchReceipt { class: .TypoOsa1, lexical_cb: 1000, hl_mask64: m_span_mask(st, wlen) }
+            }
+            if tl <= wlen && osa_dist_le1_slice(term, low, st, tl) {
+                return island.core.MatchReceipt { class: .TypoOsa1, lexical_cb: 1000, hl_mask64: m_span_mask(st, tl) }
+            }
+        }
+    }
+    island.core.MatchReceipt {}
+}
+
+/// Pack `(stratum 0..15, posterior_cb, lexical_cb, health_cb, tie)` into one descending-comparable u64 RankKey.
+@inline
+priv fn pack_rank_key(stratum: u64, posterior_cb: i64, lexical_cb: i64, health_cb: i64, tie: u64) -> u64 {
+    let s = stratum & 15
+    let p = std.num.clamp(posterior_cb + 32768, 0, 65535).to_u64()
+    let l = std.num.clamp(lexical_cb, 0, 65535).to_u64()
+    let h = std.num.clamp(health_cb, 0, 4095).to_u64()
+    let t = tie & 65535
+    (s << 60) | (p << 44) | (l << 28) | (h << 16) | t
+}
+
+/// True when `title_lower` equals the multi-word query `terms` in order, separated by ASCII spaces.
+priv fn is_exact_multi_title(title_lower: str, terms: Vec<str>) -> bool {
+    if terms.len() < 2 { return false }
+    let pos: u64 = 0
+    let n = title_lower.len()
+    for i: u64 in 0..terms.len() {
+        if i > 0 {
+            if pos >= n || title_lower.byte(pos) != ' ' { return false }
+            while pos < n && title_lower.byte(pos) == ' ' { pos = pos + 1 }
+        }
+        let t = terms[i]
+        let tl = t.len()
+        if pos + tl > n { return false }
+        for j: u64 in 0..tl {
+            if title_lower.byte(pos + j) != t.byte(j) { return false }
+        }
+        pos = pos + tl
+    }
+    pos == n
+}
+
+priv fn promote_exact_title(title: str, title_lower: str, ws_mask: u64, terms: Vec<str>, mr: island.core.MatchReceipt) -> island.core.MatchReceipt {
+    if mr.lexical_cb <= 0 || !is_exact_multi_title(title_lower, terms) { return mr }
+    let exact = match_contiguous(title, title_lower, ws_mask, title_lower)
+    if exact.lexical_cb > mr.lexical_cb {
+        exact
+    } else {
+        island.core.MatchReceipt { class: .Exact, lexical_cb: mr.lexical_cb + 220, hl_mask64: exact.hl_mask64 }
+    }
+}
+
+priv fn score_terms(title: str, terms: Vec<str>, is_app: bool) -> island.core.MatchReceipt {
+    if terms.is_empty() { return island.core.MatchReceipt {} }
+    let low = std.text.lower(title)
+    let ws = compute_word_starts_for(title, low)
+    let tot: i64 = 0
+    let hl: u64 = 0
+    let best_cls = island.core.MatchClass.None
+    let has_loose = false
+    let single_term = terms.len() == 1
+    for t in terms {
+        let mr = match_sw_full(title, low, ws, t, !is_app)
+        if mr.lexical_cb <= 0 && single_term && is_app {
+            let sw = match_typo_swap(low, t)
+            if sw.lexical_cb > 0 { mr = sw }
+        }
+        if mr.lexical_cb <= 0 && is_app {
+            let lm = match_loose_fuzzy_app(low, ws, t)
+            if lm.lexical_cb > 0 { mr = lm }
+        }
+        if mr.lexical_cb <= 0 && single_term {
+            let o = match_typo_osa1(low, t)
+            if o.lexical_cb > 0 { mr = o }
+        }
+        if mr.lexical_cb <= 0 { return island.core.MatchReceipt {} }
+        tot = tot + mr.lexical_cb
+        hl = hl | mr.hl_mask64
+        if mr.class is .LooseFuzzy { has_loose = true }
+        best_cls = mr.class
+    }
+    let out_cls = if has_loose { island.core.MatchClass.LooseFuzzy } else { best_cls }
+    promote_exact_title(title, low, ws, terms, island.core.MatchReceipt { class: out_cls, lexical_cb: tot, hl_mask64: hl })
+}
+
+/// Returns a positive match score from switchblade's matcher when `needle` matches `hay`,
+/// or 0 when there is no match.
 pub fn fuzzy_score(needle: str, hay: str) -> u64 {
     let q = std.text.lower(needle.trim())
     if q.is_empty() { return 0 }
-    let want: Vec<u32> = []
-    for c in q.chars() { let u: u32 = c; want.push(u) }
-    let folded: Vec<u32> = []
-    for c in std.text.lower(hay).chars() { let u: u32 = c; folded.push(u) }
-    let bonus: Vec<u64> = []
-    let before = island.core.CharClass.White
-    for c in hay.chars() {
-        let class = island.core.class_of(c)
-        bonus.push(island.core.bonus_for(before, class))
-        before = class
-    }
-    let n = std.num.min(folded.len(), bonus.len())
-    let row: Vec<island.core.Cell> = [island.core.Cell {} for _ in 0..n]
-    let first = n
-    let i: u64 = 0
-    for j in 0..n {
-        if i < want.len() && folded[j] == want[i] {
-            if i == 0 { first = j }
-            i += 1
-        }
-    }
-    if i < want.len() || want.is_empty() { return 0 }
-    for j in first..n {
-        if folded[j] == want[0] {
-            row[j] = island.core.Cell { score: bonus[j] * 2 + SCORE_MATCH, bonus: bonus[j], live: true }
-        }
-    }
-    for k in 1..want.len() {
-        let gap: u64 = 0
-        let last: u64 = 0
-        let cell = island.core.Cell {}
-        let started = false
-        for j in 0..n {
-            let old = row[j]
-            let next = island.core.Cell {}
-            if j > 0 && started && folded[j] == want[k] { next = island.core.step_cell(gap, bonus[j], cell) }
-            row[j] = next
-            gap = std.num.max(island.core.sat_sub(last, GAP_START), island.core.sat_sub(gap, GAP_EXTENSION))
-            if old.live { started = true }
-            last = old.score
-            cell = old
-        }
-    }
-    let best: u64 = 0
-    for cell in row { best = std.num.max(best, cell.score) }
-    best
-}
-
-priv fn step_cell(gap: u64, bonus: u64, cell: island.core.Cell) -> island.core.Cell {
-    if !cell.live { return island.core.Cell { score: gap + bonus + SCORE_MATCH, bonus, live: true } }
-    let run = std.num.max(cell.bonus, BONUS_CONSECUTIVE)
-    if bonus >= BONUS_BOUNDARY && bonus > run { run = bonus }
-    let joined = cell.score + std.num.max(run, bonus)
-    let skipped = gap + bonus
-    if joined > skipped {
-        island.core.Cell { score: joined + SCORE_MATCH, bonus: run, live: true }
-    } else {
-        island.core.Cell { score: skipped + SCORE_MATCH, bonus, live: true }
-    }
+    let terms = std.text.split_whitespace(q)
+    let mr = score_terms(hay, terms, true)
+    if mr.lexical_cb > 0 { mr.lexical_cb.to_u64() } else { 0 }
 }
 
 /// The filename without a trailing `.app` suffix when naming an application.
@@ -163,20 +679,279 @@ pub fn url_encode(text: str) -> str {
     out
 }
 
-/// True when `query` looks like a URL or bare domain (e.g. `https://a.com` or `github.com`).
-pub fn looks_like_url(query: str) -> bool {
-    let q = query.trim()
-    if q.is_empty() || q.contains(" ") { return false }
-    if q.starts_with("https://") || q.starts_with("http://") { return true }
-    let dot = q.rfind(".") catch { std.NotFound {} => return false }
-    dot > 0 && dot + 2 < q.len()
+// ---- Typed URL & bare-domain detection (ported from switchblade's typed_url.blood) ----
+
+priv fn starts_with_ascii_ci(s: str, prefix: str) -> bool {
+    if s.len() < prefix.len() { return false }
+    for i: u64 in 0..prefix.len() {
+        let a = s.byte(i)
+        let b = prefix.byte(i)
+        let al = if a >= 'A' && a <= 'Z' { a + 32 } else { a }
+        let bl = if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+        if al != bl { return false }
+    }
+    true
 }
 
-/// The URL opened when choosing a direct URL result.
+priv fn find_byte_from(s: str, ch: u8, start: u64) -> Option<u64> {
+    let i = start
+    while i < s.len() {
+        if s.byte(i) == ch { return .Some(i) }
+        i = i + 1
+    }
+    .None
+}
+
+priv fn typed_url_has_bad_char(s: str) -> bool {
+    for i: u64 in 0..s.len() {
+        let b = s.byte(i)
+        if b <= ' ' || b == 0x7f || b == '\\' { return true }
+    }
+    false
+}
+
+priv fn typed_url_valid_port(s: str) -> bool {
+    if s.len() == 0 || s.len() > 5 || s.byte(0) == '0' { return false }
+    let port: u64 = 0
+    for i: u64 in 0..s.len() {
+        let b = s.byte(i)
+        if !std.text.is_ascii_digit(b) { return false }
+        port = port * 10 + (b - '0').to_u64()
+    }
+    port >= 1 && port <= 65535
+}
+
+priv fn typed_url_is_hex(b: u8) -> bool {
+    std.text.is_ascii_digit(b) || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+priv fn typed_url_valid_ipv6(inner: str) -> bool {
+    let n = inner.len()
+    if n < 2 || n > 39 { return false }
+    let groups: u64 = 0
+    let digits: u64 = 0
+    let saw_double = false
+    let i: u64 = 0
+    while i < n {
+        let b = inner.byte(i)
+        if b == ':' {
+            if i + 1 < n && inner.byte(i + 1) == ':' {
+                if saw_double { return false }
+                if digits > 0 {
+                    groups = groups + 1
+                    digits = 0
+                }
+                saw_double = true
+                i = i + 2
+                if i < n && inner.byte(i) == ':' { return false }
+            } else {
+                if digits == 0 || i + 1 == n { return false }
+                groups = groups + 1
+                digits = 0
+                i = i + 1
+            }
+        } else if typed_url_is_hex(b) {
+            digits = digits + 1
+            if digits > 4 { return false }
+            i = i + 1
+        } else {
+            return false
+        }
+    }
+    if digits > 0 { groups = groups + 1 }
+    if saw_double { groups < 8 } else { groups == 8 }
+}
+
+priv fn typed_url_is_digits_and_dots(s: str) -> bool {
+    if s.len() == 0 { return false }
+    for i: u64 in 0..s.len() {
+        let b = s.byte(i)
+        if !std.text.is_ascii_digit(b) && b != '.' { return false }
+    }
+    true
+}
+
+priv fn typed_url_valid_ipv4(host: str) -> bool {
+    if host.len() < 7 || host.len() > 15 { return false }
+    let octets: u64 = 0
+    let val: u64 = 0
+    let digits: u64 = 0
+    let first_zero = false
+    for i: u64 in 0..host.len() {
+        let b = host.byte(i)
+        if b == '.' {
+            if digits == 0 || octets >= 3 { return false }
+            octets = octets + 1
+            val = 0
+            digits = 0
+            first_zero = false
+        } else if std.text.is_ascii_digit(b) {
+            if first_zero || digits >= 3 { return false }
+            if digits == 0 && b == '0' { first_zero = true }
+            val = val * 10 + (b - '0').to_u64()
+            if val > 255 { return false }
+            digits = digits + 1
+        } else {
+            return false
+        }
+    }
+    octets == 3 && digits > 0
+}
+
+priv fn typed_url_valid_dns_host(host_low: str, require_dot: bool) -> Option<u64> {
+    let n = host_low.len()
+    if n == 0 || n > 253 { return .None }
+    let dots: u64 = 0
+    let label_len: u64 = 0
+    let last_dot: u64 = n
+    let has_alpha = false
+    for i: u64 in 0..n {
+        let b = host_low.byte(i)
+        if b == '.' {
+            if label_len == 0 || label_len > 63 || host_low.byte(i - 1) == '-' { return .None }
+            dots = dots + 1
+            last_dot = i
+            label_len = 0
+        } else {
+            let is_a = std.text.is_ascii_lower(b)
+            if !is_a && !std.text.is_ascii_digit(b) && b != '-' { return .None }
+            if label_len == 0 && b == '-' { return .None }
+            if is_a { has_alpha = true }
+            label_len = label_len + 1
+        }
+    }
+    if label_len == 0 || label_len > 63 || host_low.byte(n - 1) == '-' || !has_alpha { return .None }
+    if require_dot && dots == 0 { return .None }
+    if dots > 0 {
+        let tld_has_alpha = for i: u64 in (last_dot + 1)..n {
+            if std.text.is_ascii_lower(host_low.byte(i)) { break true }
+        } else {
+            false
+        }
+        if !tld_has_alpha { return .None }
+    }
+    .Some(last_dot)
+}
+
+/// Safe TLD allowlist for bare-domain detection (excludes common file extensions like `.md`, `.py`,
+/// `.txt`, `.json`; `.sh` and `.rs` require an explicit port or `/path`).
+priv fn typed_url_tld_allowed(tld: str, has_port_or_path: bool) -> bool {
+    match tld {
+        "com" | "net" | "org" | "io" | "dev" | "app" | "ai" | "co" | "ly" | "me"
+        | "tv" | "gg" | "fm" | "so" | "to" | "cc" | "us" | "uk" | "ca" | "de"
+        | "fr" | "es" | "it" | "nl" | "se" | "no" | "dk" | "fi" | "ch" | "at"
+        | "be" | "pl" | "pt" | "ie" | "cz" | "eu" | "jp" | "kr" | "cn" | "tw"
+        | "hk" | "sg" | "in" | "au" | "nz" | "br" | "mx" | "ar" | "cl" | "za"
+        | "ru" | "ua" | "tr" | "il" | "ae" | "sa" | "edu" | "gov" | "mil" | "int"
+        | "info" | "biz" | "xyz" | "tech" | "cloud" | "site" | "online" | "shop" | "store" | "blog"
+        | "page" | "link" | "live" | "new" | "run" | "build" | "codes" | "design" | "studio" | "tools"
+        | "work" | "world" | "pro" | "one" | "top" | "space" | "fun" | "lol" | "wtf" => true
+        "sh" | "rs" => has_port_or_path
+        _ => false
+    }
+}
+
+priv fn typed_url_split_authority(auth: str) -> Option<(str, str)> {
+    if auth.len() == 0 || auth.contains("@") { return .None }
+    if auth.byte(0) == '[' {
+        let close = find_byte_from(auth, ']', 1) ?? return .None
+        if close == 1 || !typed_url_valid_ipv6(auth[1..close]) { return .None }
+        let host = auth[0..(close + 1)].clone()
+        if close + 1 == auth.len() { return .Some((host, "")) }
+        if auth.byte(close + 1) != ':' { return .None }
+        let port = auth[(close + 2)..auth.len()]
+        if !typed_url_valid_port(port) { return .None }
+        return .Some((host, port.clone()))
+    }
+    match find_byte_from(auth, ':', 0) {
+        .Some(colon) => {
+            if colon == 0 { return .None }
+            let port = auth[(colon + 1)..auth.len()]
+            if !typed_url_valid_port(port) { return .None }
+            .Some((auth[0..colon].clone(), port.clone()))
+        }
+        .None => .Some((auth.clone(), ""))
+    }
+}
+
+priv fn typed_url_parse(query: str) -> Option<str> {
+    let s = query.trim()
+    if s.len() == 0 || s.len() >= OPEN_URL_MAX_BYTES || typed_url_has_bad_char(s) { return .None }
+    let has_delim = for i: u64 in 0..s.len() {
+        let b = s.byte(i)
+        if b == '.' || b == ':' || b == '/' { break true }
+    } else { false }
+    if !has_delim { return .None }
+
+    let is_https = starts_with_ascii_ci(s, "https://")
+    let is_http = !is_https && starts_with_ascii_ci(s, "http://")
+    if is_https || is_http {
+        let scheme = if is_https { "https://" } else { "http://" }
+        let rest = s[scheme.len()..s.len()]
+        let auth_end: u64 = 0
+        while auth_end < rest.len() {
+            let b = rest.byte(auth_end)
+            if b == '/' || b == '?' || b == '#' { break () }
+            auth_end = auth_end + 1
+        }
+        let (host, port) = typed_url_split_authority(rest[0..auth_end].clone()) ?? return .None
+        let host_low = std.text.lower(host)
+        let host_ok = if host_low.byte(0) == '[' || host_low == "localhost" {
+            true
+        } else if typed_url_is_digits_and_dots(host_low) {
+            typed_url_valid_ipv4(host_low)
+        } else {
+            typed_url_valid_dns_host(host_low, false) is .Some(_)
+        }
+        if !host_ok { return .None }
+        let tail = rest[auth_end..rest.len()]
+        let url = if port.len() > 0 { "${scheme}${host_low}:${port}${tail}" } else { "${scheme}${host_low}${tail}" }
+        return if url.len() < OPEN_URL_MAX_BYTES { .Some(url) } else { .None }
+    }
+
+    let b0 = s.byte(0)
+    if b0 == '/' || b0 == '.' || b0 == '~' { return .None }
+    let auth_end: u64 = 0
+    while auth_end < s.len() {
+        let b = s.byte(auth_end)
+        if b == '/' || b == '?' || b == '#' { break () }
+        auth_end = auth_end + 1
+    }
+    let tail = s[auth_end..s.len()]
+    let has_path = tail.len() > 0 && tail.byte(0) == '/'
+    let (host, port) = typed_url_split_authority(s[0..auth_end].clone()) ?? return .None
+    let has_port = port.len() > 0
+    let host_low = std.text.lower(host)
+    if host_low == "localhost" {
+        if !has_port && !has_path { return .None }
+        let url = if has_port { "http://${host_low}:${port}${tail}" } else { "http://${host_low}${tail}" }
+        return if url.len() < OPEN_URL_MAX_BYTES { .Some(url) } else { .None }
+    }
+    if host_low == "[::1]" {
+        let url = if has_port { "http://${host_low}:${port}${tail}" } else { "http://${host_low}${tail}" }
+        return if url.len() < OPEN_URL_MAX_BYTES { .Some(url) } else { .None }
+    }
+    if host_low.byte(0) == '[' { return .None }
+    if typed_url_is_digits_and_dots(host_low) {
+        if !typed_url_valid_ipv4(host_low) { return .None }
+        let url = if has_port { "http://${host_low}:${port}${tail}" } else { "http://${host_low}${tail}" }
+        return if url.len() < OPEN_URL_MAX_BYTES { .Some(url) } else { .None }
+    }
+    let last_dot = typed_url_valid_dns_host(host_low, true) ?? return .None
+    let tld = host_low[(last_dot + 1)..host_low.len()]
+    if !typed_url_tld_allowed(tld, has_port || has_path) { return .None }
+    let url = if has_port { "https://${host_low}:${port}${tail}" } else { "https://${host_low}${tail}" }
+    if url.len() < OPEN_URL_MAX_BYTES { .Some(url) } else { .None }
+}
+
+/// True when `query` looks like a URL, bare domain, `localhost:port`, IPv4, or `[::1]` literal.
+pub fn looks_like_url(query: str) -> bool {
+    typed_url_parse(query) is .Some(_)
+}
+
+/// The normalized URL opened when choosing a direct URL result.
 pub fn direct_url(query: str) -> str {
-    let q = query.trim()
-    if q.starts_with("https://") || q.starts_with("http://") { return q.clone() }
-    "https://${q}"
+    typed_url_parse(query) ?? "https://${query.trim()}"
 }
 
 /// The web search URL for `query` using the chosen engine.
@@ -207,29 +982,23 @@ pub fn web_search_url(query: str) -> str {
 }
 
 priv struct ScoredHit {
-    exact: bool
-    prefix: bool
-    is_app: bool
-    score: u64
+    rank_key: u64
     lower: str
     result: island.core.SearchResult
 }
 
 priv fn hit_order(a: island.core.ScoredHit, b: island.core.ScoredHit) -> Ordering {
-    if a.exact != b.exact { return if a.exact { .Less } else { .Greater } }
-    if a.prefix != b.prefix { return if a.prefix { .Less } else { .Greater } }
-    if a.is_app != b.is_app { return if a.is_app { .Less } else { .Greater } }
-    if a.score != b.score { return if a.score > b.score { .Less } else { .Greater } }
+    if a.rank_key != b.rank_key { return if a.rank_key > b.rank_key { .Less } else { .Greater } }
     std.text.cmp(a.lower, b.lower)
 }
 
-/// Ranks fuzzy-matched apps and files, plus direct URL and web search actions.
+/// Ranks matched apps and files with switchblade's stratified `RankKey`, plus direct URL and web search actions.
 pub fn rank_results(query: str, apps: [island.core.App], files: [str], max_results: u64) -> Vec<island.core.SearchResult> {
     island.core.rank_results_with(query, apps, files, max_results, true, .Google)
 }
 
-/// Ranks fuzzy-matched apps and files, optionally adding direct URL and web search actions. A
-/// sum is answered above them all.
+/// Ranks matched apps and files with switchblade's Centibit Log-Odds matcher and `RankKey`,
+/// optionally adding direct URL and web search actions. A sum is answered above them all.
 pub fn rank_results_with(
     query: str,
     apps: [island.core.App],
@@ -241,19 +1010,26 @@ pub fn rank_results_with(
     let trimmed = query.trim()
     if trimmed.is_empty() || max_results == 0 { return [] }
     let q = std.text.lower(trimmed)
+    let terms = std.text.split_whitespace(q)
+    let single_term = terms.len() == 1
     let hits: Vec<island.core.ScoredHit> = []
 
     for app in apps {
         let name = app.name.clone()
-        let score = island.core.fuzzy_score(q, name)
-        if score == 0 { continue }
-        let lower = std.text.lower(name)
+        let mr = score_terms(name, terms, true)
+        if mr.lexical_cb <= 0 { continue }
+        let stratum: u64 = if (mr.class is .LooseFuzzy) || (mr.class is .TypoOsa1) { 2 } else { 3 }
+        let prior: i64 = if single_term && (mr.class is .Substring) {
+            APP_PRIOR_CB - APP_SUBSTRING_PRIOR_PENALTY_CB
+        } else {
+            APP_PRIOR_CB
+        }
+        let len_pen = std.num.min(name.len(), 40).to_i64()
+        let post = prior + mr.lexical_cb - len_pen
+        let rk = pack_rank_key(stratum, post, mr.lexical_cb, 0, 1)
         hits.push(island.core.ScoredHit {
-            exact: lower == q
-            prefix: lower.starts_with(q)
-            is_app: true
-            score
-            lower
+            rank_key: rk
+            lower: std.text.lower(name)
             result: island.core.SearchResult {
                 kind: .App
                 title: name
@@ -265,15 +1041,15 @@ pub fn rank_results_with(
 
     for path in files {
         let name = island.core.file_name(path)
-        let score = island.core.fuzzy_score(q, name)
-        if score == 0 { continue }
-        let lower = std.text.lower(name)
+        let mr = score_terms(name, terms, false)
+        if mr.lexical_cb <= 0 { continue }
+        let stratum: u64 = if (mr.class is .LooseFuzzy) || (mr.class is .TypoOsa1) { 2 } else { 3 }
+        let len_pen = std.num.min(name.len(), 40).to_i64()
+        let post = mr.lexical_cb - len_pen
+        let rk = pack_rank_key(stratum, post, mr.lexical_cb, 0, 0)
         hits.push(island.core.ScoredHit {
-            exact: lower == q
-            prefix: lower.starts_with(q)
-            is_app: false
-            score
-            lower
+            rank_key: rk
+            lower: std.text.lower(name)
             result: island.core.SearchResult {
                 kind: .File
                 title: name
@@ -285,7 +1061,8 @@ pub fn rank_results_with(
 
     hits.sort_by({ a, b => island.core.hit_order(a, b) })
 
-    let url_hit = include_web && island.core.looks_like_url(trimmed)
+    let url_parsed: Option<str> = if include_web { typed_url_parse(trimmed) } else { .None }
+    let url_hit = url_parsed is .Some(_)
     let web_slots: u64 = if !include_web { 0 } else if url_hit { 2 } else { 1 }
     let answer = island.core.calculate(trimmed)
     let other_slots: u64 = web_slots + (if answer is .Some(_) { 1 } else { 0 })
@@ -303,8 +1080,7 @@ pub fn rank_results_with(
     for i in 0..taken {
         out.push(hits[i].result.clone())
     }
-    if url_hit {
-        let url = island.core.direct_url(trimmed)
+    if url_parsed is .Some(url) {
         out.push(island.core.SearchResult {
             kind: .Web
             title: "Open ${trimmed}"

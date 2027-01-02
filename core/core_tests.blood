@@ -529,6 +529,42 @@ test "search returns nothing for blank input" {
     assert rank_results("   ", apps, files, 6).is_empty()
 }
 
+test "switchblade matcher handles acronyms, typos, abbreviations, and multi-word ranking" {
+    let apps = [
+        mac_app("/Applications/Visual Studio Code.app"),
+        mac_app("/Applications/System Monitor.app"),
+        mac_app("/Applications/Firefox.app"),
+        mac_app("/Applications/OpenCode.app"),
+        mac_app("/Applications/Safari.app"),
+    ]
+    let files: [str] = []
+    // Acronym
+    assert rank_results("vsc", apps, files, 6)[0].title == "Visual Studio Code"
+    assert rank_results("sm", apps, files, 6)[0].title == "System Monitor"
+    // Loose fuzzy abbreviation
+    assert rank_results("ff", apps, files, 6)[0].title == "Firefox"
+    // Adjacent transposition typo (TypoSwap)
+    assert rank_results("opnecode", apps, files, 6)[0].title == "OpenCode"
+    // Single-edit typo (OSA-1)
+    assert rank_results("safri", apps, files, 6)[0].title == "Safari"
+    // Multi-word exact title beats reordered words
+    let order_apps = [mac_app("/Applications/JSON to YAML.app"), mac_app("/Applications/YAML to JSON.app")]
+    assert rank_results("yaml to json", order_apps, files, 6)[0].title == "YAML to JSON"
+}
+
+test "switchblade typed url detection filters file extensions and accepts local addresses" {
+    assert looks_like_url("github.com")
+    assert looks_like_url("localhost:3000")
+    assert direct_url("localhost:3000") == "http://localhost:3000"
+    assert looks_like_url("127.0.0.1")
+    assert looks_like_url("[::1]:8080")
+    assert looks_like_url("bun.sh/docs")
+    assert !looks_like_url("notes.md")
+    assert !looks_like_url("app.py")
+    assert !looks_like_url("localhost")
+    assert !looks_like_url("bun.sh")
+}
+
 test "native parser decodes search hotkey and menu item" {
     assert parse_native(std.bytes.of_str("hotkey\0search").view_of()) == .Some(.HotkeySearch)
     assert parse_native(std.bytes.of_str("hotkey\0clipboard").view_of()) == .Some(.HotkeyClipboard)
