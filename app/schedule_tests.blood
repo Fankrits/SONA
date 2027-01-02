@@ -139,13 +139,15 @@ test "freed memory is asked back once, a while after the start" {
     assert !trim.step(mut s, 100 * SEC)
 }
 
-test "closing the island or switching a feature off asks for freed memory again, never while open" {
+test "opening or closing the island or switching a feature off asks for freed memory again" {
     let trim = Trim {}
     let s = State {}
     assert !trim.step(mut s, 0)
     assert trim.step(mut s, TRIM_NS)
     s.presence = island.core.Presence { open: true }
     assert !trim.step(mut s, 2 * TRIM_NS)
+    assert trim.step(mut s, 3 * TRIM_NS)
+    // Once for each change, not again while nothing else does.
     assert !trim.step(mut s, 4 * TRIM_NS)
     s.presence = island.core.Presence {}
     assert !trim.step(mut s, 5 * TRIM_NS)

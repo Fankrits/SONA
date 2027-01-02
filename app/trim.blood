@@ -1,6 +1,6 @@
-/// Freed memory stays with the allocator until it is asked back. The start, the island closing,
-/// the Settings window going and a feature being switched off free the most, so it is asked back
-/// a little after each, once things are quiet.
+/// Freed memory stays with the allocator until it is asked back. Most is freed at the start, when
+/// the island or Settings opens or closes (a new window and its shaders leave some behind) and when
+/// a feature is switched, so it is asked back a little after each.
 namespace island
 
 /// How long after the last of them.
@@ -41,8 +41,7 @@ pub fn Trim.step(mut t: island.Trim, mut s: island.State, now_ns: u64) -> bool {
         t.seen = .Some(holding)
         s.trim_ns = now_ns + TRIM_NS
     }
-    // An open island is using that memory. Closing it asks anew.
-    if s.trim_ns == 0 || now_ns < s.trim_ns || s.presence.open { return false }
+    if s.trim_ns == 0 || now_ns < s.trim_ns { return false }
     s.trim_ns = 0
     true
 }
