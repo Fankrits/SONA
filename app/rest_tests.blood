@@ -77,16 +77,16 @@ test "the island is quiet only while nobody uses it and nothing moves that a sta
         State { dragging_out: .Some("/tmp/a") },
         State { settings_open: true },
         State { screen_changed: true },
-        State { agent_busy: true, agent_status: "Thinking…" },
     ]
     for s in busy { assert !s.is_quiet(SEC) }
     let s = State {}
     update(mut s, .StartTimer(300), Now {})
     assert !s.is_quiet(SEC)
-    // A paused countdown stands still, and the equalizer's bars can be moved on the stand-in.
+    // A paused countdown stands still, and the stand-in can move the equalizer and the agent mark.
     update(mut s, .ToggleTimer, Now { mono_ns: SEC })
     assert s.is_quiet(SEC)
     assert State { media: playing() }.is_quiet(SEC)
+    assert State { agent_busy: true, agent_status: "Thinking…" }.is_quiet(SEC)
 }
 
 test "waiting without a window is cut short for what is due" {

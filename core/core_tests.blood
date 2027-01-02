@@ -217,12 +217,21 @@ test "the painted bars stand where the canvas draws them, over opaque black" {
     for i in 0..18 * 14 { assert frame[i * 4 + 3] == 255 }
 }
 
-test "the equalizer ends the closed island, in the middle of its height" {
-    let (pill_x, pill_y) = equalizer_origin(CLOSED_PILL, false)
+test "what ends the closed island stands inside its padding, in the middle of its height" {
+    let (pill_x, pill_y) = closed_end_origin(CLOSED_PILL, false, EQUALIZER_W, EQUALIZER_H)
     assert pill_x == 170.0 && pill_y == 10.0
     // The ears stand before the body.
-    let (notch_x, notch_y) = equalizer_origin(CLOSED_NOTCH, false)
+    let (notch_x, notch_y) = closed_end_origin(CLOSED_NOTCH, false, EQUALIZER_W, EQUALIZER_H)
     assert notch_x == 176.0 && notch_y == 9.0
+}
+
+test "see-through pixels become opaque over black, mixed as light" {
+    // Full colour, none, and a quarter of white, which as light is still half bright.
+    let frame: Vec<u8> = [200, 100, 0, 255, 9, 9, 9, 0, 255, 255, 255, 64]
+    over_black(mut frame)
+    assert frame[0] == 200 && frame[1] == 100 && frame[2] == 0 && frame[3] == 255
+    assert frame[4] == 0 && frame[5] == 0 && frame[7] == 255
+    assert frame[8] > 120 && frame[8] < 150 && frame[11] == 255
 }
 
 test "a wide cover is cropped to its middle square" {

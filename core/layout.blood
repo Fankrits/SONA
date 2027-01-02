@@ -52,11 +52,10 @@ pub fn hides_center(shape: island.core.Shape, cutout: island.core.Cutout) -> boo
 /// Space at each end of what the closed island shows: less beside a camera notch.
 pub fn closed_pad(split: bool) -> f32 { if split { 6.0 } else { 12.0 } }
 
-/// Where the equalizer's box stands on the closed island, from the top left of its outline,
-/// ears and all: at the right end, in the middle of the height.
-pub fn equalizer_origin(closed: island.core.Silhouette, split: bool) -> (f32, f32) {
-    let left = closed.ear + closed.w - island.core.closed_pad(split) - island.core.EQUALIZER_W
-    (left, (closed.h - island.core.EQUALIZER_H) / 2.0)
+/// Where a `w` by `h` box stands at the right end of the closed island, from the top left of its
+/// outline, ears and all: inside the padding, in the middle of the height.
+pub fn closed_end_origin(closed: island.core.Silhouette, split: bool, w: f32, h: f32) -> (f32, f32) {
+    (closed.ear + closed.w - island.core.closed_pad(split) - w, (closed.h - h) / 2.0)
 }
 
 /// Space between a pill and the top of the usable screen area.

@@ -1,9 +1,9 @@
 /// While nobody is using the island and it only shows what a still picture can, or the moving
-/// equalizer, its window is closed. That gives back what the GPU holds, which is most of the app's
-/// memory. A stand-in drawn by the system without a GPU takes the window's place until the pointer
-/// comes to it or what the island shows changes. It draws a blank island itself, and copies any
-/// other from the window, which needs a compositor. Only X11 has one so far
-/// (native/linux/standin.c).
+/// equalizer or agent mark, its window is closed. That gives back what the GPU holds, which is most
+/// of the app's memory. A stand-in drawn by the system without a GPU takes the window's place
+/// (standin.blood) until the pointer comes to it or what the island shows changes. It draws a blank
+/// island itself, and copies any other from the window, which needs a compositor. Only X11 has one
+/// so far (native/linux/standin.c).
 ///
 /// Mesa's software renderer does not give back all it compiled for a window that closes: a machine
 /// without a GPU keeps about 20 KB of it each time.
@@ -11,23 +11,6 @@ namespace island
 
 /// How long the island has to stay quiet first, so that coming back to it soon costs nothing.
 pub const REST_NS: u64 = 5_000_000_000
-
-/// The system's side of it.
-pub extern service StandIn {
-    /// 0 where there is none, 1 where it can stand in for a blank island, 2 where it can also
-    /// copy what the window shows.
-    fn supported() -> u32 = "sona_standin_supported";
-    /// Puts it where the window shows the closed island: `w` by `h` points, its ear and corner
-    /// radii, and its 1-point border as 0xAARRGGBB, or 0 for none. With `copy` 1 it takes the
-    /// window's picture, else it draws the blank island. 1 when it is up.
-    fn show(w: f32, h: f32, ear: f32, top: f32, bottom: f32, border: u32, copy: u32) -> u32 = "sona_standin_show";
-    /// Paints opaque `w` by `h` RGBA pixels over its picture, their top left at (x, y) of it.
-    fn paint(x: u32, y: u32, w: u32, h: u32, rgba: [u8]) = "sona_standin_paint";
-    /// The window is on its way back: the stand-in goes once it is up.
-    fn retire() = "sona_standin_retire";
-    /// Waits at most `ms` for the system to have something to report.
-    fn wait(ms: u32) = "sona_standin_wait";
-}
 
 /// What the loop has to do about the window after a turn.
 @derive(Copy, Eq, Show)
@@ -93,11 +76,11 @@ pub fn Rest.refused(mut r: island.Rest, now_ns: u64) {
 pub fn Rest.sleeps(r: island.Rest) -> bool { r.closed && r.trimmed }
 
 /// Nothing is being done with the island, and nothing on it moves that a stand-in could not move:
-/// it does the equalizer's bars, but not the agent mark or a running countdown.
+/// it does the equalizer's bars and the agent mark, but not a running countdown.
 pub fn State.is_quiet(s: island.State, now_ns: u64) -> bool {
     s.window_ready && !s.presence.needs_room(now_ns) && s.opens_ns is .None && !s.hovering
         && s.drag is .None && s.dragging_out is .None && !s.settings_open && !s.screen_changed
-        && !s.shows_mark() && !(s.timer.phase is .Running { .. })
+        && !(s.timer.phase is .Running { .. })
 }
 
 /// How long the loop may sleep while it waits by itself: `idle_ms`, or less when something is due

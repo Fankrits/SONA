@@ -2,11 +2,14 @@
 copy of the closed island stands in until the island is wanted or what it shows changes. Only X11
 has the copy."""
 from harness import png, wait
+from harness.chat import has_colour, send
 from harness.music import RED, is_colour, track
 
 NAME = "resting"
 GREEN = (16, 200, 64)
+DONE = (61, 220, 132)  # the agent mark once a turn is over
 BARS = (60, 5, 96, 27)  # the closed equalizer
+MARK = (46, 6, 86, 26)  # the closed agent mark
 
 
 def run(t):
@@ -17,6 +20,7 @@ def run(t):
     reached(t)
     music(t)
     countdown(t)
+    agent(t)
     tray(t)
 
 
@@ -136,6 +140,28 @@ def countdown(t):
     wait.settle(1.0)
     shown = island.region(-106, 0, 106, 32)
     t.check("a paused one rests with its figure", rests(t) and island.region(-106, 0, 106, 32) == shown)
+
+
+def agent(t):
+    """A working agent's mark goes on moving on the copy, and the window comes back when it goes."""
+    island = t.island
+    app = t.app()
+    mark = lambda: island.region(*MARK)
+    blank = island.still(*MARK)
+    island.tab("agent")
+    wait.until(lambda: app.records("session"))
+    send(t, "wait for the mark")
+    app.prompted("wait for the mark")
+    wait.settle(0.5)
+    island.close()
+    rested = rests(t)
+    first = mark()
+    t.check("while the agent works the island rests too, moving its mark",
+            rested and first != blank and wait.until(lambda: mark() != first))
+    (app.work / "release").write_text("done")
+    t.check("which turns green when the work is done", wait.until(lambda: has_colour(mark(), DONE), timeout=4))
+    t.check("and the window comes back once it goes",
+            wait.until(lambda: t.desk.windows("SONA"), timeout=8) and wait.until(lambda: mark() == blank))
 
 
 def tray(t):

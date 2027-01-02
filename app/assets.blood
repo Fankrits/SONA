@@ -227,18 +227,23 @@ priv fn logo_mask(w: u64, h: u64) -> Vec<u8> {
     mask
 }
 
+/// The agent mark's pixels at `now_ns`, `w` by `h` in straight RGBA, or none while there is
+/// nothing to tell. `mask` is the logo's coverage, and `cover` the colours of what is playing.
+pub fn State.agent_mark(s: island.State, mask: [u8], w: u64, h: u64, cover: Option<island.core.Palette>, now_ns: u64) -> Option<Vec<u8>> {
+    let .Some(mood) = s.mood() else { return .None }
+    let ended = s.agent_ended_ns ?? 0
+    let t = if mood == .Done || mood == .Failed { now_ns - std.num.min(ended, now_ns) } else { now_ns }
+    .Some(island.core.mark_frame(mask, w, h, mood, island.core.mark_ink(s.settings, cover), t))
+}
+
 /// Draws the agent mark for this moment, while the closed island shows it. True when it has a
 /// new image to be drawn with.
 pub fn Assets.show_mark(mut a: island.Assets, mut w: ui.Window, s: island.State) -> bool needs { ui.WindowHost } {
     if s.presence.open || a.mark_ns == s.now.mono_ns { return false }
-    let .Some(mood) = s.mood() else { return false }
-    a.mark_ns = s.now.mono_ns
     let width = island.pixels(MARK_W, a.scale)
     let height = island.pixels(MARK_H, a.scale)
-    let ended = s.agent_ended_ns ?? 0
-    let t = if mood == .Done || mood == .Failed { s.now.mono_ns - std.num.min(ended, s.now.mono_ns) } else { s.now.mono_ns }
-    let music = island.core.mark_ink(s.settings, a.palette)
-    let frame = island.core.mark_frame(a.mark_mask.view_of(), width, height, mood, music, t)
+    let .Some(frame) = s.agent_mark(a.mark_mask.view_of(), width, height, a.palette, s.now.mono_ns) else { return false }
+    a.mark_ns = s.now.mono_ns
     let before = a.mark.raw
     a.mark = w.replace_image(a.mark, frame.view_of(), width, height)
     a.mark.raw != before

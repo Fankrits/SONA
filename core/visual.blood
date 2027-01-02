@@ -43,6 +43,15 @@ pub fn equalizer_frame(w: u64, h: u64, scale: f32, ink: island.core.Rgb, t_ns: u
     out
 }
 
+/// Turns straight RGBA into opaque pixels over black.
+pub fn over_black(mut frame: Vec<u8>) {
+    for i in 0..frame.len() / 4 {
+        let cover = frame[i * 4 + 3].to_f32() / 255.0
+        for channel in 0..3 { frame[i * 4 + channel] = island.core.faded(frame[i * 4 + channel], cover) }
+        frame[i * 4 + 3] = 255u8
+    }
+}
+
 /// A channel of a colour over black, covering `cover` of its pixel. The two are mixed as light,
 /// as the screen mixes them: a quarter of white still looks half bright.
 priv fn faded(channel: u8, cover: f32) -> u8 {

@@ -1,0 +1,59 @@
+/// The app's side of the stand-in (native/linux/standin.c), which takes the window's place while
+/// it is closed (rest.blood): what it is given to show, and what is painted on it while that moves.
+namespace island
+
+/// The system's side of it.
+pub extern service StandIn {
+    /// 0 where there is none, 1 where it can stand in for a blank island, 2 where it can also
+    /// copy what the window shows.
+    fn supported() -> u32 = "sona_standin_supported";
+    /// Puts it where the window shows the closed island: `w` by `h` points, its ear and corner
+    /// radii, and its 1-point border as 0xAARRGGBB, or 0 for none. With `copy` 1 it takes the
+    /// window's picture, else it draws the blank island. 1 when it is up.
+    fn show(w: f32, h: f32, ear: f32, top: f32, bottom: f32, border: u32, copy: u32) -> u32 = "sona_standin_show";
+    /// Paints opaque `w` by `h` RGBA pixels over its picture, their top left at (x, y) of it.
+    fn paint(x: u32, y: u32, w: u32, h: u32, rgba: [u8]) = "sona_standin_paint";
+    /// The window is on its way back: the stand-in goes once it is up.
+    fn retire() = "sona_standin_retire";
+    /// Waits at most `ms` for the system to have something to report.
+    fn wait(ms: u32) = "sona_standin_wait";
+}
+
+/// Puts the stand-in up where the window shows the closed island. False where it can't be.
+pub fn show_standin(face: island.Face) -> bool needs { island.StandIn } {
+    let border: u32 = if face.bordered { 0xFF00_0000 + island.BORDER.to_u32() * 0x01_0101 } else { 0 }
+    // A blank island it draws itself; any other it takes from the window.
+    let copy: u32 = if face.is_blank() { 0 } else { 1 }
+    let o = face.outline
+    island.StandIn.show(o.w, o.h, o.ear, o.top, o.bottom, border, copy) == 1
+}
+
+/// Paints what moves by itself, the equalizer's bars or the agent mark, on the stand-in, whose
+/// picture is otherwise still. `mask` is the logo's coverage the mark is made from.
+pub fn animate_standin(face: island.Face, s: island.State, mask: [u8], scale: f32, now_ns: u64) needs { island.StandIn } {
+    match face.right {
+        .Bars { ink, moving: true } => {
+            let (w, h) = (island.core.EQUALIZER_W, island.core.EQUALIZER_H)
+            let frame = island.core.equalizer_frame(pixels(w, scale), pixels(h, scale), scale, ink, now_ns)
+            paint_end(face, w, h, scale, frame)
+        }
+        .Mark => {
+            let (w, h) = (pixels(island.MARK_W, scale), pixels(island.MARK_H, scale))
+            if s.agent_mark(mask, w, h, s.palette, now_ns) is .Some(frame) {
+                island.core.over_black(mut frame)
+                paint_end(face, island.MARK_W, island.MARK_H, scale, frame)
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Paints a picture `w` by `h` points at the right end of the closed island, where the view puts
+/// it.
+priv fn paint_end(face: island.Face, w: f32, h: f32, scale: f32, rgba: Vec<u8>) needs { island.StandIn } {
+    let (x, y) = island.core.closed_end_origin(face.outline, face.split, w, h)
+    island.StandIn.paint(
+        pixels(x, scale).to_u32(), pixels(y, scale).to_u32(),
+        pixels(w, scale).to_u32(), pixels(h, scale).to_u32(), rgba.view_of(),
+    )
+}
