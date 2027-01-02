@@ -51,15 +51,18 @@ The login item and the updater work only in the packaged `.app`.
   loads its pictures in `Assets.follow`, adds a wake in `app/schedule.blood` only for what is on
   screen or running, and subscribes to system events only while it is on. One that holds memory is
   listed in `app/trim.blood`, so that the memory goes back to the system when it is switched.
-- On X11 the island's window is closed while nobody uses it (`app/rest.blood`), and a stand-in shows
-  a copy of it. Whatever shows on the closed island is part of its `Face` (`app/closed.blood`): a
-  change of the face brings the window back, unless it is only a countdown's figure (`Face.still`).
+- On Linux the island's window is closed while nobody uses it (`app/rest.blood`), and a stand-in
+  shows a copy of it. Whatever shows on the closed island is part of its `Face` (`app/closed.blood`):
+  a change of the face brings the window back, unless it is only a countdown's figure (`Face.still`).
   What moves or changes on its own is drawn on the stand-in by `app/standin.blood` (the equalizer's
   bars, the agent mark, the figure), or else counts in `State.is_quiet`. A change to how a blank
   island is drawn also goes in `app/native/linux/standin.c`, one to the bars in `equalizer_frame`
   (`core/visual.blood`), and one to how the figure is written in `app/native/linux/figures.c`, which
   writes it as the toolkit does. A window that comes back is new: it has no
   pictures yet, and has heard nothing of the pointer.
+- In a Wayland session (XWayland) the island's window and the stand-in are both managed windows, and
+  the compositor places and stacks them by their properties: one added to the island's window for
+  that also goes in `TOLD` (`app/native/linux/window.c`), which the stand-in is given.
 - On Linux the media helper runs only while a media player is on the session bus
   (`app/native/linux/players.c`). The feature test puts a stand-in there when it gives `player.json`.
 - An icon that `Art.draws` (`app/assets.blood`) gives to one feature is blank while that feature is

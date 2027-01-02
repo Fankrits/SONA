@@ -25,6 +25,7 @@
 static struct {
     xcb_window_t window;
     bool override_redirect;
+    bool returns;              // the window before it was closed to rest
     int searches;
     uint16_t width, height;    // of the window, in pixels
     float w, h;                // the hit box in points; 0 for the whole window
@@ -107,6 +108,12 @@ static void set_property_atoms(xcb_window_t window, const char *name, const char
     xcb_change_property(sona_x.conn, XCB_PROP_MODE_REPLACE, window, sona_atom(name), XCB_ATOM_ATOM, 32, 1, &atom);
 }
 
+void sona_window_accept_keys(xcb_window_t window, bool accept) {
+    uint32_t hints[9] = { 1, accept }; // WM_HINTS with its input field alone
+    xcb_change_property(sona_x.conn, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_HINTS, XCB_ATOM_WM_HINTS, 32, 9,
+                        hints);
+}
+
 static void set_up_window(void) {
     xcb_connection_t *c = sona_x.conn;
     xcb_get_geometry_reply_t *geometry = xcb_get_geometry_reply(c, xcb_get_geometry(c, island.window), NULL);
@@ -125,9 +132,15 @@ static void set_up_window(void) {
         uint32_t hints[5] = { 2, 0, 0, 0, 0 };
         xcb_atom_t motif = sona_atom("_MOTIF_WM_HINTS");
         xcb_change_property(c, XCB_PROP_MODE_REPLACE, island.window, motif, motif, 32, 5, hints);
+        // A compositor may give a managed window the keyboard as it appears, which one that comes
+        // back from a rest must not take from what is being typed into. The first window is left
+        // as it is: sway carries drags to X windows only once one of them has had the keyboard.
+        if (island.returns) sona_window_accept_keys(island.window, false);
     }
     uint32_t events = XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_VISIBILITY_CHANGE |
                       XCB_EVENT_MASK_ENTER_WINDOW;
+    // In a Wayland session the stand-in has to know the pointer left as this window took over.
+    if (!island.override_redirect) events |= XCB_EVENT_MASK_LEAVE_WINDOW;
     xcb_change_window_attributes(c, island.window, XCB_CW_EVENT_MASK, &events);
     // Blood UI's X11 window passes only vertical scrolling on, so sideways scrolling (a
     // two-finger swipe or a tilted wheel) is taken from it here.
@@ -203,15 +216,37 @@ bool sona_window_hit_box(float pad_w, float pad_h, int *x, int *y, int *w, int *
     return true;
 }
 
-bool sona_window_top(int width, int *x, int *y) {
+bool sona_window_frame(int *x, int *y, int *w, int *h) {
     if (!sona_x.conn || !island.window) return false;
     xcb_translate_coordinates_reply_t *at = xcb_translate_coordinates_reply(
         sona_x.conn, xcb_translate_coordinates(sona_x.conn, island.window, sona_x.root, 0, 0), NULL);
     if (!at) return false;
-    *x = at->dst_x + ((int)island.width - width) / 2;
+    *x = at->dst_x;
     *y = at->dst_y;
+    *w = island.width;
+    *h = island.height;
     free(at);
     return true;
+}
+
+// What a Wayland compositor is told of the island's window, and places and stacks it by.
+static const char *const TOLD[] = {
+    "WM_CLASS", "WM_NAME", "_NET_WM_NAME", "WM_NORMAL_HINTS", "WM_PROTOCOLS",
+    "_MOTIF_WM_HINTS", "_NET_WM_WINDOW_TYPE", "_NET_WM_STATE",
+};
+
+void sona_window_dress(xcb_window_t window) {
+    if (!sona_x.conn || !island.window) return;
+    for (size_t i = 0; i < sizeof TOLD / sizeof *TOLD; i++) {
+        xcb_atom_t name = sona_atom(TOLD[i]);
+        xcb_get_property_reply_t *value = xcb_get_property_reply(
+            sona_x.conn, xcb_get_property(sona_x.conn, 0, island.window, name, XCB_GET_PROPERTY_TYPE_ANY, 0, 64), NULL);
+        if (value && value->type != XCB_ATOM_NONE) {
+            xcb_change_property(sona_x.conn, XCB_PROP_MODE_REPLACE, window, name, value->type, value->format,
+                                value->value_len, xcb_get_property_value(value));
+        }
+        free(value);
+    }
 }
 
 bool sona_window_copy(int width, int height, uint32_t *pixels) {
@@ -254,6 +289,7 @@ void sona_window_report_pointer(void) {
 
 void sona_window_release(void) {
     sona_set_key_window(0);
+    island.returns = true;
     // Nothing more is heard from it: the next window may well get the same id.
     uint32_t none = XCB_EVENT_MASK_NO_EVENT;
     if (island.window) xcb_change_window_attributes(sona_x.conn, island.window, XCB_CW_EVENT_MASK, &none);
@@ -302,6 +338,7 @@ static void take_focus(xcb_timestamp_t time) {
     if (island.override_redirect) {
         xcb_set_input_focus(sona_x.conn, XCB_INPUT_FOCUS_PARENT, island.window, time);
     } else {
+        sona_window_accept_keys(island.window, true);
         activate(island.window, time);
     }
 }

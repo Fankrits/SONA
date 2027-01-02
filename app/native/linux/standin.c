@@ -4,7 +4,10 @@
 // pointer coming onto it is reported as hovering, and the app then brings the island's window
 // back to take its place.
 //
-// X11 only: on a Wayland session the island's window stays managed, which this could not copy.
+// On X11 it is an override-redirect window the size of the island, as the island's own window is
+// one. In a Wayland session, which is seen through XWayland, the island's window is managed, so
+// the stand-in takes that window's whole frame and is told the window manager as it is. The
+// compositor then places and stacks the two alike, and only the island is seen of it.
 #include "linux.h"
 
 #include <math.h>
@@ -20,7 +23,8 @@ static struct {
     xcb_window_t window;      // made once, mapped while it stands in
     xcb_gcontext_t gc;        // for painting into it
     bool up;
-    int x, y, width, height;  // in root pixels
+    int x, y, width, height;  // the island's box, in root pixels
+    int inset;                // from the window's left edge to that box
     bool hovered;             // the app was told the pointer is on it
     bool parked;              // the pointer was on it as it appeared, which is not coming onto it
     int timer;                // while it retires
@@ -100,29 +104,41 @@ static void make_window(xcb_visualid_t visual) {
     standin.window = xcb_generate_id(c);
     uint32_t events = XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW | XCB_EVENT_MASK_POINTER_MOTION |
                       XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_VISIBILITY_CHANGE; // clicks stop here
+    // A managed window can be moved by the compositor, which is then told.
+    if (sona_x.wayland) events |= XCB_EVENT_MASK_STRUCTURE_NOTIFY;
+    uint32_t override = !sona_x.wayland;
     if (visual) {
         xcb_colormap_t colormap = xcb_generate_id(c);
         xcb_create_colormap(c, XCB_COLORMAP_ALLOC_NONE, colormap, sona_x.root, visual);
-        uint32_t values[] = { 0, 0, 1, events, colormap };
+        uint32_t values[] = { 0, 0, override, events, colormap };
         xcb_create_window(c, 32, standin.window, sona_x.root, 0, 0, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, visual,
                           XCB_CW_BACK_PIXEL | XCB_CW_BORDER_PIXEL | XCB_CW_OVERRIDE_REDIRECT | XCB_CW_EVENT_MASK |
                               XCB_CW_COLORMAP, values);
     } else {
-        uint32_t values[] = { 1, events };
+        uint32_t values[] = { override, events };
         xcb_create_window(c, XCB_COPY_FROM_PARENT, standin.window, sona_x.root, 0, 0, 1, 1, 0,
                           XCB_WINDOW_CLASS_INPUT_OUTPUT, XCB_COPY_FROM_PARENT,
                           XCB_CW_OVERRIDE_REDIRECT | XCB_CW_EVENT_MASK, values);
     }
-    xcb_atom_t type = sona_atom("_NET_WM_WINDOW_TYPE_NOTIFICATION"); // as the island's window
-    xcb_change_property(c, XCB_PROP_MODE_REPLACE, standin.window, sona_atom("_NET_WM_WINDOW_TYPE"), XCB_ATOM_ATOM,
-                        32, 1, &type);
+    if (sona_x.wayland) {
+        // The compositor is not to give it the keyboard: nothing here is ever typed into, and no
+        // action of the user's brought it up.
+        sona_window_accept_keys(standin.window, false);
+        uint32_t never = 0;
+        xcb_change_property(c, XCB_PROP_MODE_REPLACE, standin.window, sona_atom("_NET_WM_USER_TIME"),
+                            XCB_ATOM_CARDINAL, 32, 1, &never);
+    } else {
+        xcb_atom_t type = sona_atom("_NET_WM_WINDOW_TYPE_NOTIFICATION"); // as the island's window
+        xcb_change_property(c, XCB_PROP_MODE_REPLACE, standin.window, sona_atom("_NET_WM_WINDOW_TYPE"), XCB_ATOM_ATOM,
+                            32, 1, &type);
+    }
     standin.gc = xcb_generate_id(c);
     xcb_create_gc(c, standin.gc, standin.window, 0, NULL);
 }
 
-// Gives the window its picture, which the server repaints it from by itself: the island's
-// window's with `copy`, else a blank island.
-static bool show_picture(const Shape *s, uint32_t colour, bool copy) {
+// Gives the window, `width` by `height`, its picture, which the server repaints it from by
+// itself: the island's window's with `copy`, else a blank island, `inset` from the left.
+static bool show_picture(const Shape *s, uint32_t colour, bool copy, int width, int height, int inset) {
     xcb_connection_t *c = sona_x.conn;
     xcb_visualid_t visual = sona_x.composited ? sona_x_argb_visual() : 0;
     uint32_t *pixels = malloc((size_t)s->width * (size_t)s->height * sizeof *pixels);
@@ -136,15 +152,22 @@ static bool show_picture(const Shape *s, uint32_t colour, bool copy) {
     if (!standin.window) make_window(visual);
     uint8_t depth = visual ? 32 : sona_x.screen->root_depth;
     xcb_pixmap_t picture = xcb_generate_id(c);
-    xcb_create_pixmap(c, depth, picture, sona_x.root, (uint16_t)s->width, (uint16_t)s->height);
+    xcb_create_pixmap(c, depth, picture, sona_x.root, (uint16_t)width, (uint16_t)height);
     xcb_gcontext_t gc = xcb_generate_id(c);
-    xcb_create_gc(c, gc, picture, 0, NULL);
-    xcb_put_image(c, XCB_IMAGE_FORMAT_Z_PIXMAP, picture, gc, (uint16_t)s->width, (uint16_t)s->height, 0, 0, 0, depth,
-                  (uint32_t)(s->width * s->height * 4), (const uint8_t *)pixels);
+    uint32_t nothing = 0; // what is around the island: see-through, where the window can be
+    xcb_create_gc(c, gc, picture, XCB_GC_FOREGROUND, &nothing);
+    xcb_rectangle_t whole = { 0, 0, (uint16_t)width, (uint16_t)height };
+    xcb_poly_fill_rectangle(c, picture, gc, 1, &whole);
+    xcb_put_image(c, XCB_IMAGE_FORMAT_Z_PIXMAP, picture, gc, (uint16_t)s->width, (uint16_t)s->height, (int16_t)inset,
+                  0, 0, depth, (uint32_t)(s->width * s->height * 4), (const uint8_t *)pixels);
     free(pixels);
     xcb_change_window_attributes(c, standin.window, XCB_CW_BACK_PIXMAP, &picture);
     xcb_free_gc(c, gc);
     xcb_free_pixmap(c, picture); // the window keeps it
+    // The pointer meets the island alone, whatever the window holds around it.
+    xcb_rectangle_t box = { (int16_t)inset, 0, (uint16_t)s->width, (uint16_t)s->height };
+    xcb_shape_rectangles(c, XCB_SHAPE_SO_SET, XCB_SHAPE_SK_INPUT, XCB_CLIP_ORDERING_UNSORTED, standin.window, 0, 0,
+                         1, &box);
     if (!visual) cut(s);
     return true;
 }
@@ -164,6 +187,17 @@ static bool pointer_on_it(void) {
     return on;
 }
 
+// Finds where the compositor has the window, which may not be where it was asked to be.
+static void follow(void) {
+    xcb_translate_coordinates_reply_t *at = xcb_translate_coordinates_reply(
+        sona_x.conn, xcb_translate_coordinates(sona_x.conn, standin.window, sona_x.root, 0, 0), NULL);
+    if (!at) return;
+    standin.x = at->dst_x + standin.inset;
+    standin.y = at->dst_y;
+    free(at);
+    sona_dnd_moved();
+}
+
 static void take_down(void) {
     if (!standin.up) return;
     standin.up = false;
@@ -178,8 +212,11 @@ static void take_down(void) {
 }
 
 uint32_t sona_standin_supported(void) {
-    if (!sona_x.conn || sona_x.wayland || !sona_x.shape || sona_loop_open() < 0) return 0;
-    return sona_x.composited && sona_x_argb_visual() ? 2 : 1;
+    if (!sona_x.conn || !sona_x.shape || sona_loop_open() < 0) return 0;
+    bool see_through = sona_x.composited && sona_x_argb_visual();
+    // A Wayland session's stand-in is as large as the window, most of which has to show nothing.
+    if (sona_x.wayland && !see_through) return 0;
+    return see_through ? 2 : 1;
 }
 
 uint32_t sona_standin_show(float w, float h, float ear, float top, float bottom, uint32_t border, uint32_t copy) {
@@ -189,22 +226,33 @@ uint32_t sona_standin_show(float w, float h, float ear, float top, float bottom,
     if (ear < 1) ear = 0; // too small for the island's view to draw
     Shape s = { (int)lroundf((w + 2 * ear) * k), (int)lroundf(h * k), ear * k, top * k, bottom * k,
                 border ? k : 0 };
-    int x, y;
-    if (s.width <= 0 || s.height <= 0 || !sona_window_top(s.width, &x, &y)) return 0;
-    if (!show_picture(&s, border, copy != 0)) return 0;
+    int x, y, width, height;
+    if (s.width <= 0 || s.height <= 0 || !sona_window_frame(&x, &y, &width, &height)) return 0;
+    int inset = (width - s.width) / 2; // the island sits in the middle of the window's top
+    if (!sona_x.wayland) {             // where the stand-in is the island's box alone
+        x += inset;
+        inset = 0;
+        width = s.width;
+        height = s.height;
+    }
+    if (!show_picture(&s, border, copy != 0, width, height, inset)) return 0;
     xcb_connection_t *c = sona_x.conn;
-    uint32_t place[] = { (uint32_t)x, (uint32_t)y, (uint32_t)s.width, (uint32_t)s.height, XCB_STACK_MODE_ABOVE };
+    if (sona_x.wayland) sona_window_dress(standin.window);
+    uint32_t place[] = { (uint32_t)x, (uint32_t)y, (uint32_t)width, (uint32_t)height, XCB_STACK_MODE_ABOVE };
     xcb_configure_window(c, standin.window,
                          XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH |
                              XCB_CONFIG_WINDOW_HEIGHT | XCB_CONFIG_WINDOW_STACK_MODE, place);
     xcb_map_window(c, standin.window);
     watch_screen(true);
     standin.up = true;
-    standin.x = x;
+    standin.x = x + inset;
     standin.y = y;
+    standin.inset = inset;
     standin.width = s.width;
     standin.height = s.height;
-    standin.parked = pointer_on_it();
+    // XWayland only knows where the pointer was last over an X window, so in a Wayland session
+    // there is no asking where it is. Its coming over the stand-in is told all the same.
+    standin.parked = !sona_x.wayland && pointer_on_it();
     // The window under it is about to close: nothing more is done with it.
     sona_window_release();
     sona_dnd_moved(); // a drag under way elsewhere keeps its drop window above this one
@@ -223,7 +271,7 @@ void sona_standin_paint(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const ui
         pixels[i] = 0xff000000u | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
     }
     xcb_put_image(sona_x.conn, XCB_IMAGE_FORMAT_Z_PIXMAP, standin.window, standin.gc, (uint16_t)w, (uint16_t)h,
-                  (int16_t)x, (int16_t)y, 0, 32, (uint32_t)len, (const uint8_t *)pixels);
+                  (int16_t)(standin.inset + (int)x), (int16_t)y, 0, 32, (uint32_t)len, (const uint8_t *)pixels);
     free(pixels);
     xcb_flush(sona_x.conn);
 }
@@ -240,9 +288,12 @@ static void retire_tick(void *ctx) {
     (void)ctx;
     standin.shown = sona_window_viewable() ? standin.shown + 1 : 0;
     if (standin.shown < RETIRE_TICKS && ++standin.ticks < RETIRE_LIMIT) return;
+    // The window has appeared without the keyboard, and from here may be given it as usual.
+    if (sona_x.wayland && sona_window_island()) sona_window_accept_keys(sona_window_island(), true);
     // The window follows the pointer from here. One that left before it could do so is reported.
     if (standin.hovered) {
-        if (sona_window_pointer_over()) sona_window_report_pointer();
+        // A Wayland compositor has told of a pointer that left, and XWayland cannot be asked.
+        if (sona_x.wayland || sona_window_pointer_over()) sona_window_report_pointer();
         else hover(false);
     }
     take_down();
@@ -268,12 +319,23 @@ bool sona_standin_box(float pad_w, float pad_h, int *x, int *y, int *w, int *h) 
     return true;
 }
 
+// Whether a leave is another window coming over the stand-in, rather than the pointer leaving.
+// On X11 such a leave ends inside it. XWayland is not told where a pointer went, but the window
+// that comes over the stand-in under a still pointer is the island's own.
+static bool covered(const xcb_leave_notify_event_t *leave) {
+    if (sona_x.wayland) return standin.timer >= 0 && sona_window_viewable();
+    return leave->event_x >= 0 && leave->event_x < standin.width && leave->event_y >= 0 &&
+           leave->event_y < standin.height;
+}
+
 void sona_standin_event(const xcb_generic_event_t *event) {
     if (!standin.up) return;
     switch (event->response_type & 0x7f) {
     case XCB_ENTER_NOTIFY: {
         const xcb_enter_notify_event_t *enter = (const void *)event;
-        if (enter->event == standin.window) hover(true);
+        // In a Wayland session an enter can come of XWayland's idea of the pointer alone, which
+        // is where it last was over an X window. Only motion says that the pointer is here.
+        if (enter->event == standin.window && !sona_x.wayland) hover(true);
         break;
     }
     case XCB_MOTION_NOTIFY: {
@@ -283,9 +345,13 @@ void sona_standin_event(const xcb_generic_event_t *event) {
     }
     case XCB_LEAVE_NOTIFY: {
         const xcb_leave_notify_event_t *leave = (const void *)event;
-        // One that ends inside it is another window coming over it, not the pointer leaving.
-        if (leave->event != standin.window || (leave->event_x >= 0 && leave->event_x < standin.width &&
-            leave->event_y >= 0 && leave->event_y < standin.height)) break;
+        // In a Wayland session the pointer may leave the returning window before Blood UI has
+        // heard of it at all, which only this tells.
+        if (sona_x.wayland && standin.timer >= 0 && leave->event == sona_window_island()) {
+            hover(false);
+            break;
+        }
+        if (leave->event != standin.window || covered(leave)) break;
         standin.parked = false;
         hover(false);
         break;
@@ -293,14 +359,25 @@ void sona_standin_event(const xcb_generic_event_t *event) {
     case XCB_VISIBILITY_NOTIFY: {
         const xcb_visibility_notify_event_t *visibility = (const void *)event;
         // Another window that asks to be on top covered it. The returning island and our own drop
-        // window do so as well, and stay above.
+        // window do so as well, and stay above. A managed window is stacked by the compositor.
         if (visibility->window == standin.window && visibility->state != XCB_VISIBILITY_UNOBSCURED &&
-            standin.timer < 0 && !sona_dnd_active()) sona_window_raise(standin.window);
+            standin.timer < 0 && !sona_x.wayland && !sona_dnd_active()) sona_window_raise(standin.window);
+        break;
+    }
+    case XCB_MAP_NOTIFY: {
+        const xcb_map_notify_event_t *map = (const void *)event;
+        // Sway centers a managed window by what it holds when mapped, which for one the X server
+        // paints by itself is nothing yet. It is placed again once painted.
+        if (map->window == standin.window && sona_x.wayland) {
+            xcb_clear_area(sona_x.conn, 0, standin.window, 0, 0, 0, 0);
+            xcb_flush(sona_x.conn);
+        }
         break;
     }
     case XCB_CONFIGURE_NOTIFY: {
         const xcb_configure_notify_event_t *configure = (const void *)event;
         if (configure->window == sona_x.root) sona_event("screen", NULL);
+        else if (configure->window == standin.window && sona_x.wayland) follow();
         break;
     }
     default:

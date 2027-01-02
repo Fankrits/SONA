@@ -3,7 +3,7 @@
 /// closed. That gives back what the GPU holds, which is most of the app's memory. A stand-in drawn
 /// by the system without a GPU takes the window's place (standin.blood) until the pointer comes to
 /// it or what the island shows changes. It draws a blank island itself, and copies any other from
-/// the window, which needs a compositor. Only X11 has one so far (native/linux/standin.c).
+/// the window, which needs a compositor. Only Linux has one so far (native/linux/standin.c).
 ///
 /// Mesa's software renderer does not give back all it compiled for a window that closes: a machine
 /// without a GPU keeps about 20 KB of it each time.
