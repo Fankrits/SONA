@@ -318,6 +318,11 @@ pub struct State {
     pub os: island.core.Os = island.core.Os.Mac
     /// The window is set up by the system side, so it may show.
     pub window_ready: bool = true
+    /// The window is coming back after resting: it is drawn closed once, so that it opens with
+    /// its morph.
+    pub reopening: bool = false
+    /// The screen changed while the window was closed (app/rest.blood).
+    pub screen_changed: bool = false
     /// Clicks outside the island pass through the window, so it stays at its open size.
     pub click_through: bool = true
     /// Who holds the global shortcuts.

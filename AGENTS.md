@@ -51,6 +51,10 @@ The login item and the updater work only in the packaged `.app`.
   loads its pictures in `Assets.follow`, adds a wake in `app/schedule.blood` only for what is on
   screen or running, and subscribes to system events only while it is on. One that holds memory is
   listed in `app/trim.blood`, so that the memory goes back to the system when it is switched.
+- On X11 the island's window is closed while it shows nothing (`app/rest.blood`). Whatever shows on
+  the closed island, or needs the window while it is closed, counts in `State.is_quiet`. A change to
+  how the closed island is drawn also goes in the stand-in (`app/native/linux/standin.c`). A window
+  that comes back is new: it has no pictures yet, and has heard nothing of the pointer.
 - An icon that `Art.draws` (`app/assets.blood`) gives to one feature is blank while that feature is
   off: take it out of that list before drawing it anywhere else.
 - Each `sona_*` function declared in `app/native/sona.h` needs an implementation on every system,

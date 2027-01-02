@@ -60,6 +60,7 @@ Desktop only. AirDrop and installing updates from inside the app are macOS-only;
 | Windows 10/11 | Windows media controls via PowerShell | Not on real hardware yet — built for Windows and run under Wine; the media script was tested only against stand-in sessions, and Blood's Windows target is still experimental |
 
 **Linux notes**
+- On X11, SONA closes its window while the closed island shows nothing (no music, timer or working agent, and nobody using it), which gives back most of its memory. A plain copy of the island stands in until the pointer or a dragged file reaches it, a shortcut is pressed or there is something to show. On Wayland the window stays open, as it does on macOS and Windows.
 - Rounded corners and shadows need a compositor. GNOME, KDE, and most desktops have one already; on a bare window manager, run something like `picom` or you'll get a black box behind the island.
 - Album art hosted on the web and update checks use `curl`.
 - The tray icon uses StatusNotifierItem, which KDE, Cinnamon, XFCE and Budgie show; GNOME needs the AppIndicator extension (Ubuntu includes it).

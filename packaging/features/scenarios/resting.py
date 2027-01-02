@@ -1,0 +1,109 @@
+"""Resting: with nothing to show the island's window closes, which frees what the GPU held, and a
+plain copy stands in until the island is wanted. Only X11 has the copy."""
+from harness import png, wait
+from harness.music import RED, is_colour, track
+
+NAME = "resting"
+
+
+def run(t):
+    if not t.desk.rests:
+        t.skip("the island resting", "only X11 has a stand-in for its window")
+        return
+    pointer(t)
+    reached(t)
+    music(t)
+    tray(t)
+
+
+def rests(t):
+    """Whether the island's window closes, which it does after a quiet spell."""
+    return wait.until(lambda: not t.desk.windows("SONA"), timeout=15)
+
+
+def pointer(t):
+    """The stand-in itself, and coming back to the island with the pointer."""
+    island, desk = t.island, t.desk
+    t.app()
+    island.rest()
+    t.check("with nothing to show, the island's window closes", rests(t))
+    t.check("and a copy of the closed island stays", sum(desk.pixel(island.centre, 16)) < 12
+            and desk.shows_desktop(island.centre - 300, 4))
+    beside = desk.catcher((island.centre + 120, 4, 60, 24))
+    desk.click(island.centre + 150, 16)
+    t.check("which leaves clicks beside it to the window underneath", wait.until(beside.clicks))
+    t.check("the pointer on the copy opens the island", island.open())
+    island.rest()  # a jump away: the window that came back never saw the pointer move over it
+    t.check("and moving away closes it", wait.until(lambda: not island.is_open()))
+    t.check("after which it rests again", rests(t))
+
+
+def reached(t):
+    """The other ways back: a dragged file, a shortcut and a second launch."""
+    island, desk = t.island, t.desk
+    app = t.app()
+    one = app.work / f"one{desk.document_suffix}"
+    one.write_text("one")
+
+    rested = rests(t)
+    dnd = desk.drag_window(app, [one])
+    desk.drag(dnd.source, (island.centre, 12), (island.centre, 100))
+    t.check("a file dragged onto the copy is kept on the shelf",
+            rested and wait.until(lambda: app.shelf() == [str(one)]), app.shelf())
+    island.close()
+    held_over_rest(t, app, one)
+
+    rested = rests(t)
+    desk.key("ctrl+alt+space")
+    t.check("the search shortcut brings it back", rested and wait.until(lambda: island.shows_tab("search")))
+    empty = island.still(-190, 108, 190, 134)
+    desk.type("6*7")
+    t.check("ready to type in", wait.until(lambda: island.region(-190, 108, 190, 134) != empty))
+    island.close()
+
+    rested = rests(t)
+    again = app.launch_again("--search")
+    t.check("so does a second launch",
+            rested and again.returncode == 0 and wait.until(lambda: island.shows_tab("search")))
+
+
+def held_over_rest(t, app, first):
+    """A drag that is already under way as the island goes to rest."""
+    island, desk = t.island, t.desk
+    two = app.work / f"two{desk.document_suffix}"
+    two.write_text("two")
+    dnd = desk.drag_window(app, [two])
+    desk.move(*dnd.source)
+    desk.button(True)
+    desk.move(dnd.source[0] + 16, dnd.source[1] - 8)
+    rested = rests(t)
+    for y in (12, 100):
+        for x in (island.centre + 1, island.centre):
+            desk.move(x, y)
+            wait.settle(0.2)
+    desk.button(False)
+    t.check("and one held since before the island rested",
+            rested and wait.until(lambda: sorted(app.shelf()) == sorted([str(first), str(two)])), app.shelf())
+    island.close()
+
+
+def music(t):
+    island = t.island
+    app = t.app()
+    cover = png.solid(app.work / "local.png", RED)
+    rested = rests(t)
+    app.give("player.json", track(cover.as_uri()))
+    t.check("a track that starts playing brings it back, with its cover",
+            rested and wait.until(lambda: is_colour(island.pixel("closed-art"), RED)), island.pixel("closed-art"))
+
+
+def tray(t):
+    """The tray's menu, while there is no window at all."""
+    app = t.app(tray=True)
+    rested = rests(t)
+    t.desk.tray_click(app, "Settings…")
+    t.check("the tray opens Settings while it rests", rested and t.window.wait())
+    t.window.close()
+    rested = rests(t)
+    t.desk.tray_click(app, "Quit SONA")
+    t.check("and quits it", rested and wait.until(lambda: not app.running()))

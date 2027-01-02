@@ -66,7 +66,7 @@ class Catcher:
 class Desktop(desktop.Desktop):
     dnd_script = STANDINS / "linux/dnd.py"
     document_suffix = ".txt"
-    opens_links = lists_apps = reveals = web_covers = True
+    opens_links = lists_apps = reveals = web_covers = rests = True
     clock_missing = "libfaketime is not installed"
 
     def __init__(self, folder):

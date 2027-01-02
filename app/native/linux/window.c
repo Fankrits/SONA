@@ -34,8 +34,9 @@ static struct {
     bool keys;                 // the app has the keyboard
     xcb_window_t focus_before;
     xcb_window_t active_before;
-    int64_t raised_ms;
 } island;
+
+static int64_t raised_ms; // when a window of ours was last put back on top
 
 static int64_t now_ms(void) {
     struct timespec t;
@@ -185,7 +186,8 @@ void sona_set_hit_rect(float w, float h, uint32_t flags) {
 uint32_t sona_window_hit_flags(void) { return island.flags; }
 
 bool sona_window_hit_box(float pad_w, float pad_h, int *x, int *y, int *w, int *h) {
-    if (!sona_x.conn || !island.window) return false;
+    if (!sona_x.conn) return false;
+    if (!island.window) return sona_standin_box(pad_w, pad_h, x, y, w, h);
     xcb_translate_coordinates_reply_t *at = xcb_translate_coordinates_reply(
         sona_x.conn, xcb_translate_coordinates(sona_x.conn, island.window, sona_x.root, 0, 0), NULL);
     if (!at) return false;
@@ -199,6 +201,50 @@ bool sona_window_hit_box(float pad_w, float pad_h, int *x, int *y, int *w, int *
     *h = (int)height;
     free(at);
     return true;
+}
+
+bool sona_window_top(int width, int *x, int *y) {
+    if (!sona_x.conn || !island.window) return false;
+    xcb_translate_coordinates_reply_t *at = xcb_translate_coordinates_reply(
+        sona_x.conn, xcb_translate_coordinates(sona_x.conn, island.window, sona_x.root, 0, 0), NULL);
+    if (!at) return false;
+    *x = at->dst_x + ((int)island.width - width) / 2;
+    *y = at->dst_y;
+    free(at);
+    return true;
+}
+
+bool sona_window_shown(void) { return island.window || sona_standin_up(); }
+
+void sona_window_report_pointer(void) {
+    if (!sona_x.conn || !island.window) return;
+    xcb_query_pointer_reply_t *at =
+        xcb_query_pointer_reply(sona_x.conn, xcb_query_pointer(sona_x.conn, island.window), NULL);
+    if (!at) return;
+    xcb_motion_notify_event_t motion = { 0 };
+    motion.response_type = XCB_MOTION_NOTIFY;
+    motion.root = sona_x.root;
+    motion.event = island.window;
+    motion.root_x = at->root_x;
+    motion.root_y = at->root_y;
+    motion.event_x = at->win_x;
+    motion.event_y = at->win_y;
+    motion.state = at->mask;
+    motion.same_screen = 1;
+    xcb_send_event(sona_x.conn, 0, island.window, XCB_EVENT_MASK_POINTER_MOTION, (const char *)&motion);
+    xcb_flush(sona_x.conn);
+    free(at);
+}
+
+void sona_window_release(void) {
+    sona_set_key_window(0);
+    // Nothing more is heard from it: the next window may well get the same id.
+    uint32_t none = XCB_EVENT_MASK_NO_EVENT;
+    if (island.window) xcb_change_window_attributes(sona_x.conn, island.window, XCB_CW_EVENT_MASK, &none);
+    island.keys = false;
+    island.window = XCB_WINDOW_NONE;
+    island.searches = 0;
+    island.shaped = false;
 }
 
 // ---- The keyboard ----
@@ -234,6 +280,8 @@ static bool viewable(void) {
     return shown;
 }
 
+bool sona_window_viewable(void) { return island.window && viewable(); }
+
 static void take_focus(xcb_timestamp_t time) {
     if (island.override_redirect) {
         xcb_set_input_focus(sona_x.conn, XCB_INPUT_FOCUS_PARENT, island.window, time);
@@ -251,7 +299,7 @@ static void give_focus_back(xcb_timestamp_t time) {
     if (island.active_before && island.active_before != island.window) activate(island.active_before, time);
 }
 
-static bool pointer_over_island(void) {
+bool sona_window_pointer_over(void) {
     int x, y, w, h;
     if (!sona_window_hit_box(0, 0, &x, &y, &w, &h)) return false;
     xcb_query_pointer_reply_t *at =
@@ -269,7 +317,7 @@ void sona_set_key_window(uint32_t on) {
         island.focus_before = focused_window();
         island.active_before = active_window();
         take_focus(sona_x_now());
-    } else if ((island.flags & SONA_HIT_OPEN) && pointer_over_island()) {
+    } else if ((island.flags & SONA_HIT_OPEN) && sona_window_pointer_over()) {
         // Blood UI cancels its input when the window loses the keyboard, which reads as the
         // pointer leaving and would close the island (switching tabs from a text field, say).
         // It is asked again every turn, so the keys go back once the pointer has left.
@@ -296,12 +344,12 @@ void sona_window_take_focus(void) {
     }
 }
 
-static void raise_window(void) {
+void sona_window_raise(xcb_window_t window) {
     int64_t now = now_ms();
-    if (now - island.raised_ms < RAISE_EVERY_MS) return;
-    island.raised_ms = now;
+    if (now - raised_ms < RAISE_EVERY_MS) return;
+    raised_ms = now;
     uint32_t above = XCB_STACK_MODE_ABOVE;
-    xcb_configure_window(sona_x.conn, island.window, XCB_CONFIG_WINDOW_STACK_MODE, &above);
+    xcb_configure_window(sona_x.conn, window, XCB_CONFIG_WINDOW_STACK_MODE, &above);
 }
 
 void sona_window_event(const xcb_generic_event_t *event) {
@@ -329,7 +377,7 @@ void sona_window_event(const xcb_generic_event_t *event) {
         const xcb_visibility_notify_event_t *visibility = (const void *)event;
         // Another window that asks to be on top covered it. During a drag our own drop window does.
         if (visibility->window == island.window && visibility->state != XCB_VISIBILITY_UNOBSCURED &&
-            island.override_redirect && !sona_dnd_active()) raise_window();
+            island.override_redirect && !sona_dnd_active()) sona_window_raise(island.window);
         break;
     }
     case XCB_ENTER_NOTIFY: {

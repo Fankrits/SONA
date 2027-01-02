@@ -12,6 +12,8 @@ pub fn on_native(mut s: island.State, event: island.core.NativeEvent, now: islan
                 island.open_island(mut s)
             }
         }
+        .Hover(inside) => island.update(mut s, .Hover(inside), now)
+        .ScreenChanged => s.screen_changed = true
         .DragLeave => {
             if !(s.drag is .None) {
                 s.drag = .None

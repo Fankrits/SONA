@@ -1,0 +1,96 @@
+/// While the island shows nothing and nobody is using it, its window is closed. That gives back
+/// what the GPU holds, which is most of the app's memory. A plain copy of the closed island, drawn
+/// by the system without a GPU, stands in until the pointer comes to it or there is something to
+/// show. Only X11 has one so far (native/linux/standin.c).
+///
+/// Mesa's software renderer does not give back all it compiled for a window that closes: a machine
+/// without a GPU keeps about 20 KB of it each time.
+namespace island
+
+/// How long the island has to stay quiet first, so that coming back to it soon costs nothing.
+pub const REST_NS: u64 = 5_000_000_000
+
+/// The system's side of it.
+pub extern service StandIn {
+    /// 1 when this system can draw one.
+    fn supported() -> u32 = "sona_standin_supported";
+    /// Draws it where the window shows the closed island: `w` by `h` points, its ear and corner
+    /// radii, and its 1-point border as 0xAARRGGBB, or 0 for none. 1 when it is up.
+    fn show(w: f32, h: f32, ear: f32, top: f32, bottom: f32, border: u32) -> u32 = "sona_standin_show";
+    /// The window is on its way back: the stand-in goes once it is up.
+    fn retire() = "sona_standin_retire";
+    /// Waits at most `ms` for the system to have something to report.
+    fn wait(ms: u32) = "sona_standin_wait";
+}
+
+/// What the loop has to do about the window after a turn.
+@derive(Copy, Eq, Show)
+pub enum RestStep {
+    Keep
+    /// Put the stand-in up and stop declaring the window.
+    Close
+    /// The window has gone: ask for its memory back.
+    Trim
+    /// Declare the window again.
+    Reopen
+}
+
+@derive(Copy)
+pub struct Rest {
+    /// The window is closed, or closing, and the stand-in is up.
+    pub closed: bool = false
+    /// Its memory has been asked back.
+    trimmed: bool = false
+    /// Since when there has been nothing to show; 0 while there is something.
+    quiet_ns: u64 = 0
+}
+
+/// Whether the window can close now, or has to come back.
+pub fn Rest.step(mut r: island.Rest, s: island.State, now_ns: u64) -> island.RestStep {
+    if !s.is_quiet(now_ns) {
+        r.quiet_ns = 0
+        if !r.closed { return .Keep }
+        r.closed = false
+        return .Reopen
+    }
+    if r.closed {
+        if r.trimmed { return .Keep }
+        r.trimmed = true
+        return .Trim
+    }
+    if r.quiet_ns == 0 { r.quiet_ns = now_ns }
+    if now_ns < r.quiet_ns + island.REST_NS { return .Keep }
+    r.closed = true
+    r.trimmed = false
+    .Close
+}
+
+/// The stand-in could not be drawn: the window stays, and closing it is tried again later.
+pub fn Rest.refused(mut r: island.Rest, now_ns: u64) {
+    r.closed = false
+    r.quiet_ns = now_ns
+}
+
+/// The window has closed, so nothing of the toolkit's wakes the loop for the system: it waits.
+pub fn Rest.sleeps(r: island.Rest) -> bool { r.closed && r.trimmed }
+
+/// Nothing shows on the closed island, and nothing is being done with it.
+pub fn State.is_quiet(s: island.State, now_ns: u64) -> bool {
+    s.window_ready && !s.presence.needs_room(now_ns) && s.opens_ns is .None && !s.hovering
+        && s.drag is .None && s.dragging_out is .None && !s.settings_open && !s.screen_changed
+        && !s.shows_music() && s.timer.phase is .Idle && !s.shows_mark()
+}
+
+/// How long the loop may sleep while it waits by itself: `idle_ms`, or less when something is due
+/// sooner.
+pub fn State.sleep_ms(s: island.State, idle_ms: u64, now_ns: u64) -> u64 {
+    let ms = idle_ms
+    for wake in s.wakes() {
+        if wake.every_ms > 0 {
+            ms = std.num.min(ms, wake.every_ms.to_u64())
+        } else if wake.at_ns > now_ns {
+            ms = std.num.min(ms, (wake.at_ns - now_ns + 999_999) / 1_000_000)
+        }
+    }
+    ms
+}

@@ -282,6 +282,14 @@ priv fn system_taken(settings: island.core.Settings) -> Vec<island.core.Shortcut
     taken
 }
 
+/// Puts the stand-in up where the window shows the closed island. False where it can't be.
+priv fn show_standin(s: island.State) -> bool needs { island.StandIn } {
+    let shape = island.core.closed(s.settings.shape, s.notch()).with_corners(s.settings.corners)
+    // Only the pill has a border.
+    let border: u32 = if s.settings.shape == .Pill { 0xFF00_0000 + island.BORDER.to_u32() * 0x01_0101 } else { 0 }
+    island.StandIn.show(shape.w, shape.h, shape.ear, shape.top, shape.bottom, border) == 1
+}
+
 /// Takes up what was copied since the last turn. True when there was something.
 priv fn read_copied(mut state: island.State, folder: str, mut buf: Vec<u8>) -> bool needs { island.Desktop } {
     let on: u32 = if state.settings.clipboard { 1 } else { 0 }
@@ -323,7 +331,10 @@ priv fn run(
     mut release_check: island.ReleaseCheck,
     path: Option<str>,
 ) -> u8
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, island.Pin, island.Desktop } {
+    needs {
+        std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, island.Pin, island.Desktop,
+        island.StandIn,
+    } {
     let runner = ui.app.Runner.open<island.Win, island.Msg>()
     defer runner.close()
     let os = island.current_os()
@@ -366,14 +377,20 @@ priv fn run(
     let trim = island.Trim {}
     let tray_drawn = false
     let quit = false
+    // While the island is quiet its window closes (app/rest.blood), which must not end the app.
+    let can_rest = island.StandIn.supported() == 1
+    if can_rest { runner.set_quit_policy(.Explicit) }
+    let rest = island.Rest {}
     // The first turns look in at once: the window and the display are not known yet.
     runner.set_idle_wait_ms(island.idle_wait_ms(island.Watch { starting: true }, os))
 
-    while !quit && runner.next(
+    while !quit && !runner.quit_requested() && runner.next(
         mut state,
         { s, mut sh =>
-            sh.window_with(island.Win.Island, "SONA", island.window_spec(s, screen))
-            sh.on_close(.Quit)
+            if !rest.closed {
+                sh.window_with(island.Win.Island, "SONA", island.window_spec(s, screen))
+                sh.on_close(.Quit)
+            }
             if s.settings_open {
                 sh.window_with(island.Win.Settings, "SONA Settings", island.settings_spec(s))
                 sh.on_close(.CloseSettings)
@@ -416,6 +433,10 @@ priv fn run(
                 state.click_through = window & 2 != 0
                 redraw = true
             }
+        } else if state.reopening {
+            // It has been drawn closed, so the island can open from there.
+            state.reopening = false
+            redraw = true
         }
         // What an action changes is drawn again.
         if !state.actions.is_empty() { redraw = true }
@@ -554,12 +575,18 @@ priv fn run(
         was_open = state.presence.open
         let _ = runner.with_window(island.Win.Island) { mut w =>
             // macOS keeps the island under its notch itself; elsewhere a display can change.
-            if screen is .None || (!(state.os is .Mac) && now >= screen_ns) {
+            // A window that is new, or has come back, has no pictures yet.
+            let bare = assets.icons.len() == 0
+            if bare || state.screen_changed || screen is .None || (!(state.os is .Mac) && now >= screen_ns) {
                 screen_ns = now + SCREEN_NS
                 if ui.Window.window_display(w) is .Some(d) {
                     let found = island.screen_of(d)
-                    if screen is .None {
+                    state.screen_changed = false
+                    if bare {
                         assets.load_icons(mut w, d.scale)
+                        redraw = true
+                    }
+                    if screen is .None {
                         // Also starts the updater, which checks on its own schedule.
                         if island.look_up(mut state) { redraw = true }
                     }
@@ -675,12 +702,37 @@ priv fn run(
         if redraw { runner.invalidate_all() }
         stores.save(mut state, now)
         if trim.step(mut state, now) { let _ = std.mem.trim_heap() }
-        runner.set_idle_wait_ms(island.idle_wait_ms(island.Watch {
+        let wait = island.idle_wait_ms(island.Watch {
             starting: !state.window_ready || screen is .None
             busy: file_search.is_busy() || (acp.is_running() && state.awaits_agent())
             expecting: release_check.is_busy() || features.is_expecting(now)
             listening: features.is_listening() || acp.is_running() || (mac && state.settings.clipboard)
-        }, os))
+        }, os)
+        if can_rest {
+            match rest.step(state, now) {
+                .Keep => {}
+                .Close => {
+                    if island.show_standin(state) {
+                        // The window's pictures go with it. Its scale is kept for the Settings window.
+                        let scale = assets.scale
+                        assets = island.Assets.new()
+                        assets.scale = scale
+                        runner.invalidate_all()
+                    } else {
+                        rest.refused(now)
+                    }
+                }
+                .Trim => { let _ = std.mem.trim_heap() }
+                .Reopen => {
+                    island.StandIn.retire()
+                    state.window_ready = false
+                    state.reopening = true
+                    runner.invalidate_all()
+                }
+            }
+        }
+        runner.set_idle_wait_ms(if rest.closed { 0 } else { wait })
+        if rest.sleeps() { island.StandIn.wait(state.sleep_ms(wait, now).to_u32()) }
     }
     stores.close(mut state)
     if runner.open_error_count() > 0 { 2 } else { 0 }
@@ -689,7 +741,7 @@ priv fn run(
 pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio,
-        ui.WindowHost, island.Pin, island.Desktop,
+        ui.WindowHost, island.Pin, island.Desktop, island.StandIn,
     } {
         // A second launch, such as `sona --search` from a desktop shortcut, hands its command to
         // the running app and leaves. On macOS the system starts only one.

@@ -1,0 +1,63 @@
+namespace island
+
+test "a quiet island closes its window after a while, and has it back when there is something to show" {
+    let s = State {}
+    let rest = Rest {}
+    assert rest.step(s, SEC) == .Keep
+    assert rest.step(s, SEC + REST_NS - 1) == .Keep
+    assert rest.step(s, SEC + REST_NS) == .Close
+    assert rest.closed && !rest.sleeps()
+    // The memory is asked back once the window has gone, and then there is only waiting.
+    assert rest.step(s, SEC + REST_NS + 1) == .Trim
+    assert rest.sleeps()
+    assert rest.step(s, SEC + REST_NS + 2) == .Keep
+    s.media = playing()
+    assert rest.step(s, SEC + REST_NS + 3) == .Reopen
+    assert !rest.closed && !rest.sleeps()
+    // The spell starts over once it is quiet again.
+    s.media = island.core.Track {}
+    assert rest.step(s, 2 * SEC + REST_NS) == .Keep
+    assert rest.step(s, 2 * SEC + 2 * REST_NS) == .Close
+}
+
+test "a window that cannot be stood in for stays, and is tried again later" {
+    let s = State {}
+    let rest = Rest {}
+    let _ = rest.step(s, SEC)
+    assert rest.step(s, SEC + REST_NS) == .Close
+    rest.refused(SEC + REST_NS)
+    assert !rest.closed
+    assert rest.step(s, SEC + 2 * REST_NS - 1) == .Keep
+    assert rest.step(s, SEC + 2 * REST_NS) == .Close
+}
+
+test "the island is quiet only with nothing to show and nobody using it" {
+    assert State {}.is_quiet(SEC)
+    let busy: Vec<State> = [
+        State { window_ready: false },
+        State { presence: island.core.Presence { open: true } },
+        // Closing, with the morph still under way.
+        State { presence: island.core.Presence { settles_ns: 2 * SEC } },
+        State { opens_ns: .Some(2 * SEC) },
+        State { hovering: true },
+        State { drag: .Some(0.0) },
+        State { dragging_out: .Some("/tmp/a") },
+        State { settings_open: true },
+        State { screen_changed: true },
+        State { media: playing() },
+        State { agent_busy: true, agent_status: "Thinking…" },
+    ]
+    for s in busy { assert !s.is_quiet(SEC) }
+    let s = State {}
+    update(mut s, .StartTimer(300), Now {})
+    assert !s.is_quiet(SEC)
+}
+
+test "waiting without a window is cut short for what is due" {
+    let s = State {}
+    assert s.sleep_ms(2000, SEC) == 2000
+    s.trim_ns = SEC + 1_500_000_000
+    assert s.sleep_ms(2000, SEC) == 1500
+    // One that has passed wakes nothing.
+    assert s.sleep_ms(2000, 3 * SEC) == 2000
+}

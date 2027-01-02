@@ -50,6 +50,8 @@ bool sona_x_wait(bool (*done)(void *ctx), void *ctx, int ms);
 // A property's value, to free; NULL when absent. `len` is in bytes.
 void *sona_x_property(xcb_window_t window, xcb_atom_t property, xcb_atom_t type, size_t *len);
 xcb_timestamp_t sona_x_now(void); // a current server time, for taking selections
+// A 32-bit true-colour visual, for windows whose empty parts show what is behind; 0 without one.
+xcb_visualid_t sona_x_argb_visual(void);
 void sona_x_message(xcb_window_t to, xcb_window_t about, xcb_atom_t type, const uint32_t data[5], uint32_t mask);
 
 // window.c: Blood UI's island window.
@@ -60,6 +62,23 @@ bool sona_window_hit_box(float pad_w, float pad_h, int *x, int *y, int *w, int *
 uint32_t sona_window_hit_flags(void); // SONA_HIT_*
 void sona_window_event(const xcb_generic_event_t *event);
 void sona_window_take_focus(void); // gives the island the keyboard, and waits for it
+// Where a shape `width` pixels wide sits at the top of the island's window, as its hit box does.
+bool sona_window_top(int width, int *x, int *y);
+bool sona_window_viewable(void); // the island's window is on screen
+bool sona_window_shown(void);    // the island is there: its window, or the stand-in for it
+bool sona_window_pointer_over(void); // the pointer is on the island
+// Tells Blood UI where the pointer is. It learns that from motion alone, so a window appearing
+// under a still pointer would never hear of it leaving.
+void sona_window_report_pointer(void);
+// Blood UI is about to close the island's window: the next one is found and set up afresh.
+void sona_window_release(void);
+void sona_window_raise(xcb_window_t window); // back on top, now and then
+
+// standin.c: the island while its window is closed.
+void sona_standin_event(const xcb_generic_event_t *event);
+bool sona_standin_up(void);
+// As sona_window_hit_box, for the stand-in. False when there is none.
+bool sona_standin_box(float pad_w, float pad_h, int *x, int *y, int *w, int *h);
 
 // hotkeys.c
 void sona_hotkeys_init(void);

@@ -433,6 +433,10 @@ test "native events parse, and anything else is ignored" {
     assert parse_native("picked\0shelf") == .None
     assert parse_native("over\0east") == .None
     assert parse_native("menu\0dance") == .None
+    assert parse_native("hover\01") == .Some(.Hover(true))
+    assert parse_native("hover\00") == .Some(.Hover(false))
+    assert parse_native("hover") == .None
+    assert parse_native("screen") == .Some(.ScreenChanged)
     assert parse_native("thumbnail\0/tmp/clip.mov") == .Some(.Thumbnail("/tmp/clip.mov"))
     assert parse_native("thumbnail\0") == .None
     assert parse_native("thumbnail") == .None

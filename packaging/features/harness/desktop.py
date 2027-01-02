@@ -29,6 +29,7 @@ class Desktop:
     dnd_script = None  # the system's drag-and-drop stand-in
     drags_out = True  # whether a file can be dragged out of SONA here
     see_through = True  # whether the desktop shows round the island's corners and under its shadow
+    rests = False  # whether SONA closes the island's window while it shows nothing
 
     def __init__(self):
         self.processes = []  # for the whole run
