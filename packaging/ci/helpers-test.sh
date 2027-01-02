@@ -11,7 +11,7 @@ pid=
 trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null || true; rm -rf "${work:?}"' EXIT
 mkdir -p "$work/bin" "$work/home" "$work/adapter/Resources" \
     "$work/adapter/Frameworks/MediaRemoteAdapter.framework"
-export FAKE_LOG=$work/control FAKE_PLAYING=$work/playing
+export FAKE_LOG=$work/control FAKE_PLAYING=$work/playing FAKE_TRACK=$work/track FAKE_POSITION=$work/position FAKE_ASKED=$work/asked
 
 # Both players run, and each names itself as the artist.
 cat >"$work/bin/osascript" <<'SH'
@@ -23,12 +23,30 @@ case "$*" in
     *'"Music"'*) printf 'paused\037Song\037Music\0372000\037100000\037\n' ;;
 esac
 SH
+# A player names itself as the artist. Its status and title are in FAKE_TRACK, if there is one,
+# and it tells of a change to that file the way `--follow` does. It seeks a moment after it is
+# asked to, and tells nothing of that.
 cat >"$work/bin/playerctl" <<'SH'
 #!/bin/bash
 player=any
 case $1 in --player=*) player=${1#--player=}; shift ;; esac
 case $1 in
-    metadata) printf 'playing\037Song\037%s\0371000000\037200000000\037\n' "$player" ;;
+    metadata)
+        echo >>"$FAKE_ASKED"
+        status=playing title=Song
+        [ -f "$FAKE_TRACK" ] && { status=$(head -n 1 "$FAKE_TRACK"); title=$(tail -n +2 "$FAKE_TRACK"); }
+        position=$(cat "$FAKE_POSITION" 2>/dev/null || echo 1000000)
+        printf '%s\037%s\037%s\037%s\037200000000\037\n' "$status" "$title" "$player" "$position" ;;
+    position)
+        echo "$player $*" >>"$FAKE_LOG"
+        (sleep 0.5 && echo "${2%.*}000000" >"$FAKE_POSITION") >/dev/null 2>&1 & ;;
+    --all-players)
+        told=
+        while true; do
+            now=$(cat "$FAKE_TRACK" 2>/dev/null)
+            [ "$now" = "$told" ] || { told=$now; printf '%s\n' "$now"; }
+            sleep 0.1
+        done ;;
     *) echo "$player $*" >>"$FAKE_LOG" ;;
 esac
 SH
@@ -95,6 +113,8 @@ stop() {
 }
 
 say() { printf '%s\n' "$1" >&3; }
+track() { printf '%s\n' "$@" >"$FAKE_TRACK.new" && mv "$FAKE_TRACK.new" "$FAKE_TRACK"; } # STATUS TITLE...
+fail() { echo "FAIL: $1" >&2; exit 1; }
 
 # Waits for TEXT in the newest line of FILE.
 expect() { # FILE TEXT [TENTHS OF A SECOND]
@@ -143,5 +163,34 @@ expect "$FAKE_LOG" 'spotify play-pause'
 say 'source music'
 expect "$work/out" "${tab}any${tab}"
 stop
+
+# A paused player is asked again only after many seconds, so a change seen at once was told. What a
+# track is called is never taken as a command.
+track paused First
+start linux LINUX
+expect "$work/out" "${tab}First${tab}"
+track paused Second toggle
+expect "$work/out" "${tab}Second toggle${tab}" 30
+if grep -q play-pause "$FAKE_LOG" 2>/dev/null; then fail "a track's title was run as a command"; fi
+# A seek is not told, so the player is looked at again a second after it.
+say 'seek 5000'
+expect "$FAKE_LOG" 'position 5.000'
+expect "$work/out" "${tab}5000${tab}200000${tab}" 30
+# Twenty changes in two seconds are not twenty looks, and the last one still shows.
+: >"$FAKE_ASKED"
+for i in $(seq 20); do
+    track paused "Busy $i"
+    sleep 0.1
+done
+expect "$work/out" "${tab}Busy 20${tab}" 30
+if [ "$(wc -l <"$FAKE_ASKED")" -gt 8 ]; then fail "a busy player was asked $(wc -l <"$FAKE_ASKED") times"; fi
+# The listener goes with the helper: the next change wakes the loop, which finds its script gone.
+stop
+track paused Third
+for _ in $(seq 60); do
+    pgrep -f "$work/bin/playerctl" >/dev/null || break
+    sleep 0.1
+done
+if pgrep -f "$work/bin/playerctl" >/dev/null; then fail "the listener outlived the helper"; fi
 
 echo "media helpers passed"

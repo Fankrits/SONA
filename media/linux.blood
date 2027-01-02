@@ -1,4 +1,6 @@
 /// Linux helper: MPRIS players through `playerctl`, with `curl` for covers kept on a server.
+/// `playerctl` also says when something changes, so the players are asked only then, and now and
+/// again for a seek made in one of them.
 namespace island.media
 
 pub const LINUX_SCRIPT: str = r#"
@@ -45,33 +47,79 @@ pctl() {
 
 source_choice=auto
 format="{{lc(status)}}$sep{{title}}$sep{{artist}}$sep{{position}}$sep{{mpris:length}}$sep{{mpris:artUrl}}"
-while true; do
-    # Players are asked every second only while one plays, to save the battery.
-    wait=2
-    found=$(pctl metadata --format "$format" 2>/dev/null)
-    if [ -n "$found" ]; then
-        found=${found//$tab/ }
-        found=${found//$'\n'/ }
-        IFS=$sep read -r status title artist position length art <<< "$found"
-        [ "$status" = playing ] && wait=1
-        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$status" "$title" "$artist" \
-            "$(to_ms "$position")" "$(to_ms "$length")" "$(art_path "$art")" || exit 0
-    else
-        printf 'stopped\t\t\t0\t0\t\n' || exit 0
-    fi
-    if IFS= read -r -t "$wait" cmd; then
-        case $cmd in
-            toggle) pctl play-pause ;;
-            next) pctl next ;;
-            prev) pctl previous ;;
-            'source auto'|'source music'|'source spotify') source_choice=${cmd#source } ;;
-            'seek '*)
-                ms=${cmd#seek }
-                case $ms in
-                    ''|*[!0-9]*) ;;
-                    *) pctl position "$((ms / 1000)).$(printf '%03d' "$((ms % 1000))")" ;;
-                esac ;;
-        esac >/dev/null 2>&1
-    fi
-done
+# What a player says of itself, apart from how far it is, which only ever moves on. A field added
+# to the report belongs here too, or its changes wait until the players are next asked.
+facts="{{playerInstance}}$sep{{status}}$sep{{mpris:trackid}}$sep{{title}}$sep{{artist}}$sep{{mpris:length}}$sep{{mpris:artUrl}}"
+rm -f "$cache"/art-*.part # a download cut off when the last run ended
+
+# Does what the app asks: a player's button, a place in the track or another source.
+control() {
+    case $1 in
+        toggle) pctl play-pause ;;
+        next) pctl next ;;
+        prev) pctl previous ;;
+        'source auto'|'source music'|'source spotify') source_choice=${1#source } ;;
+        'seek '*)
+            ms=${1#seek }
+            case $ms in
+                ''|*[!0-9]*) ;;
+                *) pctl position "$((ms / 1000)).$(printf '%03d' "$((ms % 1000))")" ;;
+            esac ;;
+    esac >/dev/null 2>&1
+}
+
+# Reads the app's commands, and from the listener its `follower` number, a `changed` for each
+# change and `deaf` once it can tell no more.
+follower=
+serve() {
+    local cmd wait asked found status title artist position length art deaf= soon=
+    trap '[ -z "$follower" ] || kill "$follower" 2>/dev/null' EXIT
+    trap 'exit 0' PIPE
+    while true; do
+        kill -0 $$ 2>/dev/null || exit 0
+        status=
+        found=$(pctl metadata --format "$format" 2>/dev/null)
+        if [ -n "$found" ]; then
+            found=${found//$tab/ }
+            found=${found//$'\n'/ }
+            IFS=$sep read -r status title artist position length art <<< "$found"
+            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$status" "$title" "$artist" \
+                "$(to_ms "$position")" "$(to_ms "$length")" "$(art_path "$art")" || exit 0
+        else
+            printf 'stopped\t\t\t0\t0\t\n' || exit 0
+        fi
+        # Seconds until the players are asked again. Changes are told, so this is for a seek made
+        # in one of them. Without the listener (`deaf`) it is for every change, so far sooner.
+        case $status:$deaf in
+            playing:) wait=5 ;;
+            *:) wait=15 ;;
+            playing:*) wait=1 ;;
+            *) wait=2 ;;
+        esac
+        # A cover on its way from a server is looked for again soon, and so is what a command
+        # changes: the player may not have got to it when it was first asked.
+        { [ -n "$soon" ] || compgen -G "$cache/art-*.part" >/dev/null; } && wait=1
+        soon=
+        asked=$SECONDS
+        while IFS= read -r -t "$wait" cmd; do
+            case $cmd in
+                # A player that never stops changing is asked once a second at most.
+                changed*) [ "$SECONDS" != "$asked" ] || { wait=1; continue; } ;;
+                'follower '*) follower=${cmd#follower }; continue ;;
+                deaf) deaf=1 follower= ;;
+                *) soon=1; control "$cmd" ;;
+            esac
+            break
+        done
+    done
+}
+
+# `cat` hands the app's commands on, beside what the players tell. That holds whatever a player
+# calls its track, so none of it is passed on: each line of it becomes `changed`.
+{
+    playerctl --all-players --follow metadata --format "$facts" 2>/dev/null \
+        > >(while IFS= read -r _; do echo changed; done; echo deaf) &
+    echo "follower $!"
+    exec cat
+} | serve
 "#
