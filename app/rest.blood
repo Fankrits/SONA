@@ -1,0 +1,98 @@
+/// While nobody is using the island and it only shows what a still picture can, or what the
+/// stand-in draws itself (the moving equalizer or agent mark, a countdown's figure), its window is
+/// closed. That gives back what the GPU holds, which is most of the app's memory. A stand-in drawn
+/// by the system without a GPU takes the window's place (standin.blood) until the pointer comes to
+/// it or what the island shows changes. It draws a blank island itself, and copies any other from
+/// the window, which needs a compositor. Only Linux has one so far (native/linux/standin.c).
+///
+/// Mesa's software renderer does not give back all it compiled for a window that closes: a machine
+/// without a GPU keeps about 20 KB of it each time.
+namespace island
+
+/// How long the island has to stay quiet first, so that coming back to it soon costs nothing.
+pub const REST_NS: u64 = 5_000_000_000
+
+/// What the loop has to do about the window after a turn.
+@derive(Copy, Eq, Show)
+pub enum RestStep {
+    Keep
+    /// Put the stand-in up and stop declaring the window.
+    Close
+    /// The window has gone: ask for its memory back.
+    Trim
+    /// Declare the window again.
+    Reopen
+}
+
+pub struct Rest {
+    /// The window is closed, or closing, and the stand-in is up.
+    pub closed: bool = false
+    /// The stand-in can copy the window's picture, so it can take the place of more than a blank.
+    pub copies: bool = false
+    /// Its memory has been asked back.
+    trimmed: bool = false
+    /// Since when nobody has used the island and it has shown the same; 0 while that is not so.
+    quiet_ns: u64 = 0
+    /// What the closed island showed at the last look, as `Face.still` has it.
+    face: Option<island.Face> = .None
+}
+
+/// Whether the window can close now, or has to come back. `face` is what the closed island shows.
+pub fn Rest.step(mut r: island.Rest, s: island.State, face: island.Face, now_ns: u64) -> island.RestStep {
+    let still = face.still()
+    let same = match r.face {
+        .Some(before) => before == still
+        .None => false
+    }
+    if !same {
+        r.face = .Some(still)
+        r.quiet_ns = 0
+    }
+    // The stand-in keeps the picture it was given, so any other change needs the window again.
+    if !s.is_quiet(now_ns) || !(r.copies || face.is_blank()) || (r.closed && !same) {
+        r.quiet_ns = 0
+        if !r.closed { return .Keep }
+        r.closed = false
+        return .Reopen
+    }
+    if r.closed {
+        if r.trimmed { return .Keep }
+        r.trimmed = true
+        return .Trim
+    }
+    if r.quiet_ns == 0 { r.quiet_ns = now_ns }
+    if now_ns < r.quiet_ns + island.REST_NS { return .Keep }
+    r.closed = true
+    r.trimmed = false
+    .Close
+}
+
+/// The stand-in could not be drawn: the window stays, and closing it is tried again later.
+pub fn Rest.refused(mut r: island.Rest, now_ns: u64) {
+    r.closed = false
+    r.quiet_ns = now_ns
+}
+
+/// The window has closed, so nothing of the toolkit's wakes the loop for the system: it waits.
+pub fn Rest.sleeps(r: island.Rest) -> bool { r.closed && r.trimmed }
+
+/// Nothing is being done with the island. What moves on it by itself, a stand-in that copies the
+/// window moves too (standin.blood). Settings is a window of its own, which may stay open.
+pub fn State.is_quiet(s: island.State, now_ns: u64) -> bool {
+    s.window_ready && !s.presence.needs_room(now_ns) && s.opens_ns is .None && !s.hovering
+        && s.drag is .None && s.dragging_out is .None && !s.screen_changed
+}
+
+/// How long the loop may sleep while it waits by itself: `idle_ms`, or less when something is due
+/// sooner.
+pub fn State.sleep_ms(s: island.State, idle_ms: u64, now_ns: u64) -> u64 {
+    let ms = idle_ms
+    for wake in s.wakes() {
+        if wake.every_ms > 0 {
+            ms = std.num.min(ms, wake.every_ms.to_u64())
+        } else if wake.at_ns > now_ns {
+            ms = std.num.min(ms, (wake.at_ns - now_ns + 999_999) / 1_000_000)
+        }
+    }
+    ms
+}

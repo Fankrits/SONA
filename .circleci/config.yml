@@ -42,6 +42,18 @@ executors:
     resource_class: windows.medium
 
 commands:
+  linux-build-deps:
+    description: Install what a Linux build needs. The wgpu-native it compiles is kept between runs.
+    steps:
+      - restore_cache:
+          keys:
+            - wgpu-{{ checksum "packaging/linux/build-wgpu.sh" }}
+      - run:
+          name: Install build dependencies
+          command: bash packaging/linux/install-deps.sh
+      - save_cache:
+          key: wgpu-{{ checksum "packaging/linux/build-wgpu.sh" }}
+          paths: [~/.cache/sona-wgpu]
   store-packages:
     description: Keep the packages and screenshots, and hand the packages to the publish job.
     steps:
@@ -65,9 +77,7 @@ jobs:
           command: |
             sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck >/dev/null
             shellcheck packaging/*/*.sh
-      - run:
-          name: Install build dependencies
-          command: bash packaging/linux/install-deps.sh
+      - linux-build-deps
       - run:
           name: Get Blood
           command: bash packaging/ci/get-blood.sh "$HOME/blood"
@@ -110,9 +120,7 @@ jobs:
     executor: linux
     steps:
       - checkout
-      - run:
-          name: Install build dependencies
-          command: bash packaging/linux/install-deps.sh
+      - linux-build-deps
       - run:
           name: Get Blood
           command: bash packaging/ci/get-blood.sh "$HOME/blood"

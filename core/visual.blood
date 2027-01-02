@@ -2,6 +2,65 @@
 namespace island.core
 
 pub const EQUALIZER_BARS: u64 = 4
+/// The box the bars are drawn in, and how wide each is, in points.
+pub const EQUALIZER_W: f32 = 18.0
+pub const EQUALIZER_H: f32 = 14.0
+pub const BAR_WIDTH: f32 = 2.6
+/// The level of a bar that does not move, as while a track is paused.
+pub const BAR_LOW: f32 = 0.25
+/// How far a bar at level 1 reaches above and below the middle of the box.
+priv const BAR_REACH: f32 = 5.6
+
+/// Where bar `bar` stands across the box, and how far it reaches from the middle at `level`.
+pub fn bar_place(bar: u64, level: f32) -> (f32, f32) { (2.1 + bar.to_f32() * 4.6, BAR_REACH * level) }
+
+/// The moving bars over black at time `t_ns`, drawn into `w` by `h` RGBA pixels with `scale` of
+/// them to the point. It looks as the toolkit's canvas draws them, for where there is no window
+/// to draw into (app/rest.blood).
+pub fn equalizer_frame(w: u64, h: u64, scale: f32, ink: island.core.Rgb, t_ns: u64) -> Vec<u8> {
+    let cover: Vec<f32> = Vec.filled(w * h, 0.0)
+    for bar in 0..EQUALIZER_BARS {
+        let (across, reach) = island.core.bar_place(bar, island.core.bar_level(bar, t_ns))
+        for y in 0..h {
+            // How far the pixel is above or below the bar's straight part.
+            let past = std.f32.max(std.f32.abs((y.to_f32() + 0.5) / scale - EQUALIZER_H / 2.0) - reach, 0.0)
+            for x in 0..w {
+                let aside = (x.to_f32() + 0.5) / scale - across
+                let inside = (BAR_WIDTH / 2.0 - std.f32.sqrt(aside * aside + past * past)) * scale
+                // Smoothed over the one pixel the edge runs through.
+                let k = std.f32.min(std.f32.max(inside + 0.5, 0.0), 1.0)
+                cover[y * w + x] = std.f32.max(cover[y * w + x], k * k * (3.0 - 2.0 * k))
+            }
+        }
+    }
+    let out: Vec<u8> = []
+    out.resize_u8(w * h * 4, 255u8)
+    for i in 0..w * h {
+        out[i * 4] = island.core.faded(ink.r, cover[i])
+        out[i * 4 + 1] = island.core.faded(ink.g, cover[i])
+        out[i * 4 + 2] = island.core.faded(ink.b, cover[i])
+    }
+    out
+}
+
+/// Turns straight RGBA into opaque pixels over black.
+pub fn over_black(mut frame: Vec<u8>) {
+    for i in 0..frame.len() / 4 {
+        let cover = frame[i * 4 + 3].to_f32() / 255.0
+        for channel in 0..3 { frame[i * 4 + channel] = island.core.faded(frame[i * 4 + channel], cover) }
+        frame[i * 4 + 3] = 255u8
+    }
+}
+
+/// A channel of a colour over black, covering `cover` of its pixel. The two are mixed as light,
+/// as the screen mixes them: a quarter of white still looks half bright.
+priv fn faded(channel: u8, cover: f32) -> u8 {
+    let c = channel.to_f32() / 255.0
+    let light = if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) }
+    let l = light * cover
+    let s = if l <= 0.0031308 { l * 12.92 } else { 1.055 * std.f32.pow(l, 1.0 / 2.4) - 0.055 }
+    std.f32.round(s * 255.0).to_u8()
+}
 
 /// Height of equalizer bar `bar`, within 0.25..=1.0, at time `t_ns`. It moves to its own beat:
 /// no audio is analysed.

@@ -81,6 +81,14 @@ pub fn parse_track(line: str) -> Option<island.core.Track> {
     })
 }
 
+/// Whether a report changes what is drawn. A playing track's position is counted on between
+/// reports, so a new one alone changes nothing.
+pub fn redraws(was: island.core.Track, now: island.core.Track) -> bool {
+    was.playback != now.playback || was.title != now.title || was.artist != now.artist
+        || was.duration_ms != now.duration_ms || was.art != now.art
+        || (now.playback != .Playing && was.position_ms != now.position_ms)
+}
+
 /// The position now, counting on from a report received at `reported_ns` while playing.
 pub fn position_at(track: island.core.Track, reported_ns: u64, now_ns: u64) -> u64 {
     if track.playback != .Playing || now_ns <= reported_ns { return track.position_ms }

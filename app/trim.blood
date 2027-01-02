@@ -1,0 +1,47 @@
+/// Freed memory stays with the allocator until it is asked back. Most is freed at the start, when
+/// the island or Settings opens or closes (a new window and its shaders leave some behind) and when
+/// a feature is switched, so it is asked back a little after each.
+namespace island
+
+/// How long after the last of them.
+pub const TRIM_NS: u64 = 5_000_000_000
+
+/// What memory is held for.
+@derive(Copy, Eq, Show)
+pub struct Holding {
+    pub open: bool
+    pub settings_window: bool
+    pub music: bool
+    pub shelf: bool
+    pub search: bool
+    pub apps: bool
+    pub agent: bool
+    pub clipboard: bool
+}
+
+@derive(Copy)
+pub struct Trim {
+    /// What it was held for on the last turn.
+    seen: Option<island.Holding> = .None
+}
+
+/// True when it is time to ask for freed memory back.
+pub fn Trim.step(mut t: island.Trim, mut s: island.State, now_ns: u64) -> bool {
+    let holding = island.Holding {
+        open: s.presence.open
+        settings_window: s.settings_open
+        music: s.settings.music
+        shelf: s.settings.shelf
+        search: s.settings.search
+        apps: s.settings.search_apps_on
+        agent: s.settings.agent
+        clipboard: s.settings.clipboard
+    }
+    if t.seen != .Some(holding) {
+        t.seen = .Some(holding)
+        s.trim_ns = now_ns + TRIM_NS
+    }
+    if s.trim_ns == 0 || now_ns < s.trim_ns { return false }
+    s.trim_ns = 0
+    true
+}

@@ -15,6 +15,32 @@ priv const TRAY_PX: u64 = 64
 pub const MARK_W: f32 = 24.0
 pub const MARK_H: f32 = 12.0
 
+/// The pictures only some features draw with. Each is loaded while its feature is on.
+@derive(Copy)
+pub struct Art {
+    pub music: bool = false
+    pub agent: bool = false
+    pub clipboard: bool = false
+    pub timer: bool = false
+    pub airdrop: bool = false
+}
+
+/// All of them: the Settings window draws them whatever is switched on.
+pub fn Art.all() -> island.Art {
+    island.Art { music: true, agent: true, clipboard: true, timer: true, airdrop: true }
+}
+
+/// Whether `icon` is loaded. One that a single feature's views draw comes and goes with it.
+pub fn Art.draws(art: island.Art, icon: island.Icon) -> bool {
+    match icon {
+        .SkipBack | .SkipForward | .Note => art.music
+        .History | .Terminal | .Check | .CaretRight | .CaretDown | .ListChecks | .Warning | .Folder => art.agent
+        .Pin | .Pinned => art.clipboard
+        .Bell => art.timer
+        _ => true
+    }
+}
+
 pub struct Assets {
     pub icons: Map<island.Icon, ui.ImageId>
     pub cover: ui.ImageId
@@ -31,6 +57,8 @@ pub struct Assets {
     pub app_icon: ui.ImageId
     /// The system's full-colour AirDrop icon, uploaded for this window.
     pub airdrop_icon: ui.ImageId
+    /// The system has been asked for it.
+    pub airdrop_asked: bool
     /// Brand SVG logos for each ACP agent preset, indexed by `agent_logo_index`.
     pub agent_logos: Vec<ui.ImageId>
     /// The logos of `agent_catalog`'s agents, in its order.
@@ -53,6 +81,7 @@ pub fn Assets.new() -> island.Assets {
         thumbs: Map.new()
         app_icon: ui.ImageId.none()
         airdrop_icon: ui.ImageId.none()
+        airdrop_asked: false
         agent_logos: []
         catalog_logos: []
         mark: ui.ImageId.none()
@@ -87,16 +116,64 @@ pub fn Assets.thumb(a: island.Assets, path: str) -> ui.ImageId {
     a.thumbs.lookup(path.clone()) ?? ui.ImageId.none()
 }
 
-/// Rasterizes and uploads every icon for a display with `scale` pixels per point.
+/// Loads the icons no single feature owns, for a display with `scale` pixels per point.
 pub fn Assets.load_icons(mut a: island.Assets, mut w: ui.Window, scale: f32) needs { ui.WindowHost } {
     a.scale = std.f32.max(scale, 1.0)
+    let _ = a.match_icons(mut w, island.Art {})
+}
+
+/// Loads the icons `art` draws that are missing and releases the rest. True when one came or went.
+priv fn Assets.match_icons(mut a: island.Assets, mut w: ui.Window, art: island.Art) -> bool needs { ui.WindowHost } {
     let side = island.pixels(ICON_RASTER_PT, a.scale)
+    let changed = false
     for icon in island.ALL_ICONS {
-        // The icons are built in and checked by a test; a failure would only lose that glyph.
+        let wanted = art.draws(icon)
+        if wanted == (a.icons.lookup(icon) is .Some) { continue }
+        changed = true
+        if !wanted {
+            if a.icons.remove(icon) is .Some(image) { w.release_image(image) }
+            continue
+        }
+        // The icons are built in and checked by a test; one that fails stays blank.
         let document = std.bytes.of_str(island.icon_svg(icon))
-        let .Some(surface) = (try svg.render(document.view_of(), side, side)).ok() else { continue }
-        a.icons.insert(icon, w.upload_image(surface.pixels.view_of(), surface.width, surface.height))
+        let image = match (try svg.render(document.view_of(), side, side)).ok() {
+            .Some(surface) => w.upload_image(surface.pixels.view_of(), surface.width, surface.height)
+            .None => ui.ImageId.none()
+        }
+        a.icons.insert(icon, image)
     }
+    changed
+}
+
+/// Loads what a switched-on feature draws with and releases what a switched-off one left behind.
+/// True when a picture came or went.
+pub fn Assets.follow(mut a: island.Assets, mut w: ui.Window, art: island.Art) -> bool needs { island.Desktop, ui.WindowHost } {
+    // The icons come first, with the scale everything is drawn at.
+    if a.icons.len() == 0 { return false }
+    let changed = a.match_icons(mut w, art)
+    if art.agent && a.agent_logos.is_empty() {
+        a.load_agent_art(mut w)
+        changed = true
+    } else if !art.agent && !a.agent_logos.is_empty() {
+        a.drop_agent_art(mut w)
+        changed = true
+    }
+    if art.airdrop && !a.airdrop_asked {
+        a.airdrop_asked = true
+        a.load_airdrop_icon(mut w)
+        changed = true
+    } else if !art.airdrop && a.airdrop_asked {
+        a.airdrop_asked = false
+        w.release_image(a.airdrop_icon)
+        a.airdrop_icon = ui.ImageId.none()
+        changed = true
+    }
+    changed
+}
+
+/// The agents' logos and the shape the agent mark is made from.
+priv fn Assets.load_agent_art(mut a: island.Assets, mut w: ui.Window) needs { ui.WindowHost } {
+    let side = island.pixels(ICON_RASTER_PT, a.scale)
     a.agent_logos = []
     for preset in island.ALL_AGENT_PRESETS {
         let doc = std.bytes.of_str(island.agent_logo_svg(preset))
@@ -116,6 +193,17 @@ pub fn Assets.load_icons(mut a: island.Assets, mut w: ui.Window, scale: f32) nee
         }
     }
     a.mark_mask = island.logo_mask(island.pixels(MARK_W, a.scale), island.pixels(MARK_H, a.scale))
+}
+
+priv fn Assets.drop_agent_art(mut a: island.Assets, mut w: ui.Window) needs { ui.WindowHost } {
+    for i in 0..a.agent_logos.len() { w.release_image(a.agent_logos[i]) }
+    for i in 0..a.catalog_logos.len() { w.release_image(a.catalog_logos[i]) }
+    w.release_image(a.mark)
+    a.agent_logos = []
+    a.catalog_logos = []
+    a.mark = ui.ImageId.none()
+    a.mark_mask = []
+    a.mark_ns = 0
 }
 
 /// The ∞ of the logo as coverage: its black path, without the white tile behind it.
@@ -139,18 +227,23 @@ priv fn logo_mask(w: u64, h: u64) -> Vec<u8> {
     mask
 }
 
+/// The agent mark's pixels at `now_ns`, `w` by `h` in straight RGBA, or none while there is
+/// nothing to tell. `mask` is the logo's coverage, and `cover` the colours of what is playing.
+pub fn State.agent_mark(s: island.State, mask: [u8], w: u64, h: u64, cover: Option<island.core.Palette>, now_ns: u64) -> Option<Vec<u8>> {
+    let .Some(mood) = s.mood() else { return .None }
+    let ended = s.agent_ended_ns ?? 0
+    let t = if mood == .Done || mood == .Failed { now_ns - std.num.min(ended, now_ns) } else { now_ns }
+    .Some(island.core.mark_frame(mask, w, h, mood, island.core.mark_ink(s.settings, cover), t))
+}
+
 /// Draws the agent mark for this moment, while the closed island shows it. True when it has a
 /// new image to be drawn with.
 pub fn Assets.show_mark(mut a: island.Assets, mut w: ui.Window, s: island.State) -> bool needs { ui.WindowHost } {
     if s.presence.open || a.mark_ns == s.now.mono_ns { return false }
-    let .Some(mood) = s.mood() else { return false }
-    a.mark_ns = s.now.mono_ns
     let width = island.pixels(MARK_W, a.scale)
     let height = island.pixels(MARK_H, a.scale)
-    let ended = s.agent_ended_ns ?? 0
-    let t = if mood == .Done || mood == .Failed { s.now.mono_ns - std.num.min(ended, s.now.mono_ns) } else { s.now.mono_ns }
-    let music = island.core.mark_ink(s.settings, a.palette)
-    let frame = island.core.mark_frame(a.mark_mask.view_of(), width, height, mood, music, t)
+    let .Some(frame) = s.agent_mark(a.mark_mask.view_of(), width, height, a.palette, s.now.mono_ns) else { return false }
+    a.mark_ns = s.now.mono_ns
     let before = a.mark.raw
     a.mark = w.replace_image(a.mark, frame.view_of(), width, height)
     a.mark.raw != before
@@ -165,7 +258,7 @@ pub fn Assets.load_app_icon(mut a: island.Assets, mut w: ui.Window) needs { ui.W
     }
 }
 
-pub fn Assets.load_airdrop_icon(mut a: island.Assets, mut w: ui.Window) needs { island.Desktop, ui.WindowHost } {
+priv fn Assets.load_airdrop_icon(mut a: island.Assets, mut w: ui.Window) needs { island.Desktop, ui.WindowHost } {
     let pixels: Vec<u8> = []
     pixels.resize_u8(THUMB_PX * THUMB_PX * 4, 0u8)
     if island.Desktop.airdrop_icon(mut pixels.view_of_mut()) == 0 {
@@ -270,6 +363,8 @@ priv fn load_square(path: str) -> Option<image.Image> needs { std.sys.Fs } {
     let .Some(art) = (try image.decode(bytes.view_of(), image.Caps.default())).ok() else { return .None }
     let w = art.w.to_u64()
     let h = art.h.to_u64()
+    // Covers are mostly square already, and cropping one would only copy it at full size.
+    if w == h { return .Some(art) }
     let side = std.num.min(w, h)
     .Some(image.Image { w: side.to_u32(), h: side.to_u32(), pixels: island.core.center_square(art.pixels.view_of(), w, h) })
 }

@@ -148,13 +148,15 @@ priv fn control_color(s: island.State, assets: island.Assets, fallback: u8, perc
 
 /// Four bars that bounce while music plays and rest low while it is paused.
 priv fn equalizer(mut v: ui.View<island.Msg>, key: str, ink: ui.Color, playing: bool) {
-    v.canvas(key, ui.Size { w: 18.0, h: 14.0 }) { mut c, time =>
+    let size = ui.Size { w: island.core.EQUALIZER_W, h: island.core.EQUALIZER_H }
+    v.canvas(key, size) { mut c, time =>
         for bar in 0..island.core.EQUALIZER_BARS {
-            let level = if playing { island.core.bar_level(bar, time.ns) } else { 0.25 }
-            let x = 2.1 + bar.to_f32() * 4.6
-            let top = ui.canvas.Pt.new(x, 7.0 - 5.6 * level)
-            let bottom = ui.canvas.Pt.new(x, 7.0 + 5.6 * level)
-            c.line(top, bottom, ui.canvas.StrokeStyle { width: 2.6, ink, caps: ui.CAP_ROUND })
+            let level = if playing { island.core.bar_level(bar, time.ns) } else { island.core.BAR_LOW }
+            let (x, reach) = island.core.bar_place(bar, level)
+            let middle = island.core.EQUALIZER_H / 2.0
+            let top = ui.canvas.Pt.new(x, middle - reach)
+            let bottom = ui.canvas.Pt.new(x, middle + reach)
+            c.line(top, bottom, ui.canvas.StrokeStyle { width: island.core.BAR_WIDTH, ink, caps: ui.CAP_ROUND })
         }
     }
 }

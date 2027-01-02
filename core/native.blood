@@ -33,6 +33,10 @@ pub enum NativeEvent {
     HotkeySendToAgent
     /// The global clipboard shortcut was pressed.
     HotkeyClipboard
+    /// The pointer came onto the stand-in for the closed window, or left it.
+    Hover(bool)
+    /// The screen changed while the window was closed, so the island may be out of place.
+    ScreenChanged
 }
 
 /// One event, or `.None` for anything that does not follow the protocol.
@@ -43,6 +47,12 @@ pub fn parse_native(bytes: [u8]) -> Option<island.core.NativeEvent> {
     let kind = parts[0].clone()
     let second: str = if parts.len() > 1 { parts[1].clone() } else { "" }
     if kind == "leave" { return .Some(.DragLeave) }
+    if kind == "screen" { return .Some(.ScreenChanged) }
+    if kind == "hover" {
+        if second == "1" { return .Some(.Hover(true)) }
+        if second == "0" { return .Some(.Hover(false)) }
+        return .None
+    }
     if kind == "swipe" {
         let .Some(dx) = (try std.num.parse_f32(second)).ok() else { return .None }
         return .Some(.Swipe(dx))

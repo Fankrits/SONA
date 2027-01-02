@@ -87,7 +87,10 @@ while ($true) {
     }
     [Console]::Out.WriteLine($line)
     [Console]::Out.Flush()
-    if ($pending.Wait(1000)) {
+    # Players are asked every second only while one plays, to save the battery.
+    $wait = 2000
+    if ($line.StartsWith('playing')) { $wait = 1000 }
+    if ($pending.Wait($wait)) {
         $command = $pending.Result
         if ($null -eq $command) { break }
         if ($command -like 'source *') { $follow = $command.Substring(7) }

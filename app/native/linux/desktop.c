@@ -9,6 +9,9 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #include "../common/sound.h"
 #include "dbus.h"
@@ -18,12 +21,23 @@ static void x_ready(void *ctx) {
     sona_x_dispatch();
 }
 
+// glibc raises its thresholds as large blocks are freed and then keeps that memory. Held down,
+// freed buffers and pictures go back to the system, about 5 MB of it while idle.
+static void return_freed_memory(void) {
+#ifdef __GLIBC__
+    mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+    mallopt(M_TRIM_THRESHOLD, 128 * 1024);
+#endif
+}
+
 int32_t sona_start(const uint8_t *drops, size_t len) {
+    return_freed_memory();
     char *dir = sona_text(drops, len);
     sona_drops_set(dir);
     free(dir);
     int loop = sona_loop_open();
     if (loop < 0) return -1;
+    sona_gl_hide();
     signal(SIGPIPE, SIG_IGN); // a tray host or selection owner that goes must not end the app
     if (sona_x_open()) {
         sona_loop_watch(xcb_get_file_descriptor(sona_x.conn), x_ready, NULL);

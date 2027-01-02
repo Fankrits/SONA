@@ -29,6 +29,8 @@ class Desktop:
     dnd_script = None  # the system's drag-and-drop stand-in
     drags_out = True  # whether a file can be dragged out of SONA here
     see_through = True  # whether the desktop shows round the island's corners and under its shadow
+    rests = False  # whether SONA closes the island's window while it shows nothing
+    watches_players = False  # whether SONA runs its media helper only while a player is there
 
     def __init__(self):
         self.processes = []  # for the whole run
@@ -41,6 +43,16 @@ class Desktop:
         return False
 
     # ---- The programs ----
+
+    def show_player(self, app):
+        """Puts the stand-in player where SONA looks for players."""
+
+    def drop_player(self):
+        """Takes it away again, as when a player is quit."""
+
+    def started_by(self, app):
+        """The command lines of the processes SONA has running, or None where that is not looked at."""
+        return None
 
     def spawn(self, command, keep=False, **options):
         options.setdefault("stdout", subprocess.DEVNULL)

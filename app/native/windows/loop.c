@@ -66,7 +66,6 @@ int32_t sona_start(const uint8_t *drops, size_t len) {
     (void)OleInitialize(NULL); // drag and drop; Blood UI's own COM setup is compatible
     if (sona_message_window()) {
         sona_events_on_push(wake);
-        AddClipboardFormatListener(window);
         atexit(sona_tray_remove);
     }
     return -1;

@@ -72,10 +72,14 @@ void sona_clipboard_init(void) {
     if (!sona_x.conn || history.window) return;
     history.window = new_window();
     asking.window = new_window();
-    if (sona_x.xfixes) {
-        xcb_xfixes_select_selection_input(sona_x.conn, history.window, sona_atom("CLIPBOARD"),
-                                          XCB_XFIXES_SELECTION_EVENT_MASK_SET_SELECTION_OWNER);
-    }
+}
+
+// Other programs' copies wake the app only while history is on.
+static void watch_copies(bool on) {
+    if (!sona_x.conn || !sona_x.xfixes || !history.window) return;
+    xcb_xfixes_select_selection_input(sona_x.conn, history.window, sona_atom("CLIPBOARD"),
+                                      on ? XCB_XFIXES_SELECTION_EVENT_MASK_SET_SELECTION_OWNER : 0);
+    xcb_flush(sona_x.conn);
 }
 
 static xcb_window_t owner_of(xcb_atom_t selection) {
@@ -300,7 +304,10 @@ void sona_clipboard_focused(void) {
 }
 
 uint64_t sona_read_clipboard(uint32_t on, const uint8_t *folder, size_t folder_len, uint8_t *out, size_t cap) {
-    history.recording = on != 0;
+    if ((on != 0) != history.recording) {
+        history.recording = on != 0;
+        watch_copies(history.recording);
+    }
     if (!history.folder || strlen(history.folder) != folder_len ||
         memcmp(history.folder, folder, folder_len) != 0) {
         free(history.folder);

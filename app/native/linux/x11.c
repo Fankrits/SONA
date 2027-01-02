@@ -132,6 +132,18 @@ bool sona_x_open(void) {
     return true;
 }
 
+xcb_visualid_t sona_x_argb_visual(void) {
+    xcb_depth_iterator_t depth = xcb_screen_allowed_depths_iterator(sona_x.screen);
+    for (; depth.rem; xcb_depth_next(&depth)) {
+        if (depth.data->depth != 32) continue;
+        xcb_visualtype_iterator_t visual = xcb_depth_visuals_iterator(depth.data);
+        for (; visual.rem; xcb_visualtype_next(&visual)) {
+            if (visual.data->_class == XCB_VISUAL_CLASS_TRUE_COLOR) return visual.data->visual_id;
+        }
+    }
+    return 0;
+}
+
 static void note_time(const xcb_generic_event_t *event) {
     xcb_timestamp_t time = XCB_CURRENT_TIME;
     switch (event->response_type & 0x7f) {
@@ -172,6 +184,7 @@ static void handle(xcb_generic_event_t *event) {
     note_time(event);
     note_stamp(event);
     sona_window_event(event);
+    sona_standin_event(event);
     sona_hotkeys_event(event);
     sona_clipboard_event(event);
     sona_dnd_event(event);
@@ -187,6 +200,8 @@ void sona_x_dispatch(void) {
     if (xcb_connection_has_error(sona_x.conn)) {
         sona_loop_unwatch(xcb_get_file_descriptor(sona_x.conn));
         sona_x.conn = NULL; // the server has gone, and Blood UI with it
+        // With only the stand-in up, nothing of Blood UI's is left to notice.
+        if (sona_standin_up()) sona_event("menu", "quit");
         return;
     }
     xcb_flush(sona_x.conn);

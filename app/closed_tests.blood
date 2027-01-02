@@ -1,0 +1,43 @@
+namespace island
+
+priv fn song(playback: island.core.Playback) -> island.core.Track {
+    island.core.Track { playback, title: "Song", art: "/tmp/cover" }
+}
+
+test "the closed island shows the cover and the equalizer while there is a track" {
+    let s = State {}
+    assert s.face().is_blank()
+    s.media = song(.Playing)
+    assert s.face().left is .Cover { .. }
+    assert s.face().right is .Bars { moving: true, .. }
+    s.media.playback = .Paused
+    assert s.face().right is .Bars { moving: false, .. }
+    s.settings.closed_art = false
+    s.settings.closed_equalizer = false
+    assert s.face().is_blank()
+}
+
+test "what the closed island shows does not change with the position in the track" {
+    let s = State { media: song(.Playing) }
+    let before = s.face()
+    s.media.position_ms = 42000
+    assert s.face() == before
+    s.media.title = "Next"
+    assert s.face() != before
+}
+
+test "a countdown takes the equalizer's place, and the agent mark its place in turn" {
+    let s = State { media: song(.Paused) }
+    update(mut s, .StartTimer(300), Now {})
+    update(mut s, .ToggleTimer, Now { mono_ns: SEC })
+    assert s.face().right is .Countdown { icon: .Some(.Timer), .. }
+    s.settings.closed_art = false
+    assert s.face().left is .Glyph(.Timer)
+    assert s.face().right is .Countdown { icon: .None, .. }
+    // A working agent leaves the countdown its place.
+    s.agent_busy = true
+    s.agent_status = "Thinking…"
+    assert s.face().right is .Countdown { .. }
+    update(mut s, .ResetTimer, Now {})
+    assert s.face().right is .Mark
+}

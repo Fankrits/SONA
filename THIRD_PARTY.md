@@ -39,7 +39,9 @@ notices (`BLOOD-THIRD-PARTY-NOTICES.md`, `UNICODE-LICENSE.txt`).
 ## wgpu-native 29.0.1.1
 
 The Linux programs contain [wgpu-native](https://github.com/gfx-rs/wgpu-native), linked
-statically. It is offered under Apache 2.0 or the MIT License; this is the latter:
+statically and built from its source with one setting changed
+(`packaging/linux/build-wgpu.sh`). It is offered under Apache 2.0 or the MIT License; this is the
+latter:
 
 ```
 MIT License

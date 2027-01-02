@@ -203,6 +203,37 @@ test "equalizer bars stay within bounds and move" {
     }
 }
 
+test "the painted bars stand where the canvas draws them, over opaque black" {
+    let frame = equalizer_frame(18, 14, 1.0, Rgb { r: 200, g: 100, b: 0 }, 0)
+    assert frame.len() == 18 * 14 * 4
+    // Every bar reaches past the middle row: its column there has the full colour.
+    for bar in 0..EQUALIZER_BARS {
+        let (across, _) = bar_place(bar, BAR_LOW)
+        let at = (7 * 18 + across.to_u64()) * 4
+        assert frame[at] == 200 && frame[at + 1] == 100 && frame[at + 2] == 0
+    }
+    // Between the bars and in the corners there is only black.
+    assert frame[(7 * 18 + 4) * 4] == 0 && frame[0] == 0
+    for i in 0..18 * 14 { assert frame[i * 4 + 3] == 255 }
+}
+
+test "what ends the closed island stands inside its padding, in the middle of its height" {
+    let (pill_x, pill_y) = closed_end_origin(CLOSED_PILL, false, EQUALIZER_W, EQUALIZER_H)
+    assert pill_x == 170.0 && pill_y == 10.0
+    // The ears stand before the body.
+    let (notch_x, notch_y) = closed_end_origin(CLOSED_NOTCH, false, EQUALIZER_W, EQUALIZER_H)
+    assert notch_x == 176.0 && notch_y == 9.0
+}
+
+test "see-through pixels become opaque over black, mixed as light" {
+    // Full colour, none, and a quarter of white, which as light is still half bright.
+    let frame: Vec<u8> = [200, 100, 0, 255, 9, 9, 9, 0, 255, 255, 255, 64]
+    over_black(mut frame)
+    assert frame[0] == 200 && frame[1] == 100 && frame[2] == 0 && frame[3] == 255
+    assert frame[4] == 0 && frame[5] == 0 && frame[7] == 255
+    assert frame[8] > 120 && frame[8] < 150 && frame[11] == 255
+}
+
 test "a wide cover is cropped to its middle square" {
     // 4 by 2 pixels, each pixel's red channel holding its index.
     let wide: Vec<u8> = []
@@ -433,6 +464,10 @@ test "native events parse, and anything else is ignored" {
     assert parse_native("picked\0shelf") == .None
     assert parse_native("over\0east") == .None
     assert parse_native("menu\0dance") == .None
+    assert parse_native("hover\01") == .Some(.Hover(true))
+    assert parse_native("hover\00") == .Some(.Hover(false))
+    assert parse_native("hover") == .None
+    assert parse_native("screen") == .Some(.ScreenChanged)
     assert parse_native("thumbnail\0/tmp/clip.mov") == .Some(.Thumbnail("/tmp/clip.mov"))
     assert parse_native("thumbnail\0") == .None
     assert parse_native("thumbnail") == .None
@@ -543,4 +578,12 @@ test "a batch file's line quotes every word, and refuses what quoting cannot kee
     assert batch_line("bot.cmd", ["say \"hi\""]) == .None
     assert batch_line("bot.cmd", ["%PATH%"]) == .None
     assert batch_line("bot.cmd", ["a\nb"]) == .None
+}
+
+test "a playing track's new position changes nothing on screen" {
+    let was = island.core.Track { playback: .Playing, title: "Song", position_ms: 1000, duration_ms: 200000 }
+    assert !island.core.redraws(was, island.core.Track { playback: .Playing, title: "Song", position_ms: 2000, duration_ms: 200000 })
+    assert island.core.redraws(was, island.core.Track { playback: .Playing, title: "Next", position_ms: 0, duration_ms: 200000 })
+    let paused = island.core.Track { playback: .Paused, title: "Song", position_ms: 1000, duration_ms: 200000 }
+    assert island.core.redraws(paused, island.core.Track { playback: .Paused, title: "Song", position_ms: 5000, duration_ms: 200000 })
 }

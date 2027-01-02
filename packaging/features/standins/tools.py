@@ -63,7 +63,21 @@ def control(track, command, source, seconds=None):
     save("player.json", track)
 
 
+def follow():
+    """As `playerctl --follow`: what the player says of itself, whenever that changes."""
+    told = None
+    while True:
+        track = load("player.json") or {}
+        facts = " ".join(str(track.get(field, "")) for field in TRACK_FIELDS if field != "position")
+        if facts != told:
+            told = facts
+            say(facts)
+        time.sleep(0.05)
+
+
 def playerctl(args):
+    if "--follow" in args:
+        follow()
     source = "auto"
     if args and args[0].startswith("--player="):
         source = args.pop(0).split("=", 1)[1]

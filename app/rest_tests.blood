@@ -1,0 +1,117 @@
+namespace island
+
+/// One turn of the loop.
+priv fn turn(mut rest: island.Rest, s: island.State, now_ns: u64) -> island.RestStep {
+    rest.step(s, s.face(), now_ns)
+}
+
+test "a quiet island closes its window after a while, and has it back when there is something to show" {
+    let s = State {}
+    let rest = Rest {}
+    assert turn(mut rest, s, SEC) == .Keep
+    assert turn(mut rest, s, SEC + REST_NS - 1) == .Keep
+    assert turn(mut rest, s, SEC + REST_NS) == .Close
+    assert rest.closed && !rest.sleeps()
+    // The memory is asked back once the window has gone, and then there is only waiting.
+    assert turn(mut rest, s, SEC + REST_NS + 1) == .Trim
+    assert rest.sleeps()
+    assert turn(mut rest, s, SEC + REST_NS + 2) == .Keep
+    s.media = playing()
+    assert turn(mut rest, s, SEC + REST_NS + 3) == .Reopen
+    assert !rest.closed && !rest.sleeps()
+    // The spell starts over once it is quiet again.
+    s.media = island.core.Track {}
+    assert turn(mut rest, s, 2 * SEC + REST_NS) == .Keep
+    assert turn(mut rest, s, 2 * SEC + 2 * REST_NS) == .Close
+}
+
+test "a window that cannot be stood in for stays, and is tried again later" {
+    let s = State {}
+    let rest = Rest {}
+    let _ = turn(mut rest, s, SEC)
+    assert turn(mut rest, s, SEC + REST_NS) == .Close
+    rest.refused(SEC + REST_NS)
+    assert !rest.closed
+    assert turn(mut rest, s, SEC + 2 * REST_NS - 1) == .Keep
+    assert turn(mut rest, s, SEC + 2 * REST_NS) == .Close
+}
+
+test "with something on it, the window closes only where its picture can be copied" {
+    let s = State { media: playing() }
+    let without = Rest {}
+    let rest = Rest { copies: true }
+    assert turn(mut without, s, SEC) == .Keep && turn(mut rest, s, SEC) == .Keep
+    assert turn(mut without, s, SEC + REST_NS) == .Keep
+    assert turn(mut rest, s, SEC + REST_NS) == .Close
+    assert turn(mut rest, s, SEC + REST_NS + 1) == .Trim
+    // The track goes on and the bars move: nothing that shows has changed.
+    s.media.position_ms = 5000
+    assert turn(mut rest, s, 2 * SEC + REST_NS) == .Keep
+    // Another track needs the window to draw it, and it is copied once it has stayed a while.
+    s.media.title = "Next"
+    assert turn(mut rest, s, 3 * SEC + REST_NS) == .Reopen
+    assert turn(mut rest, s, 4 * SEC + REST_NS) == .Keep
+    assert turn(mut rest, s, 4 * SEC + 2 * REST_NS - 1) == .Keep
+    assert turn(mut rest, s, 4 * SEC + 2 * REST_NS) == .Close
+}
+
+test "what has just changed is not copied before it has been drawn" {
+    let s = State { media: playing() }
+    let rest = Rest { copies: true }
+    assert turn(mut rest, s, SEC) == .Keep
+    s.media.playback = .Paused
+    assert turn(mut rest, s, SEC + REST_NS) == .Keep
+    assert turn(mut rest, s, SEC + 2 * REST_NS) == .Close
+}
+
+test "a countdown rests while it runs, until its figure takes more or less room" {
+    let s = State {}
+    update(mut s, .StartTimer(602), Now {})
+    let rest = Rest { copies: true }
+    s.now = Now { mono_ns: SEC }
+    assert s.face().right is .Countdown { text: "10:01", .. }
+    assert turn(mut rest, s, SEC) == .Keep
+    assert turn(mut rest, s, SEC + REST_NS) == .Close
+    assert turn(mut rest, s, SEC + REST_NS + 1) == .Trim
+    // The stand-in writes the next figure itself.
+    s.now = Now { mono_ns: 2 * SEC }
+    assert s.face().right is .Countdown { text: "10:00", .. }
+    assert turn(mut rest, s, 2 * SEC + REST_NS) == .Keep
+    // A shorter one leaves other room beside it, which the window has to draw.
+    s.now = Now { mono_ns: 3 * SEC }
+    assert s.face().right is .Countdown { text: "9:59", .. }
+    assert turn(mut rest, s, 3 * SEC + REST_NS) == .Reopen
+}
+
+test "the island is quiet only while nobody uses it" {
+    assert State {}.is_quiet(SEC)
+    let busy: Vec<State> = [
+        State { window_ready: false },
+        State { presence: island.core.Presence { open: true } },
+        // Closing, with the morph still under way.
+        State { presence: island.core.Presence { settles_ns: 2 * SEC } },
+        State { opens_ns: .Some(2 * SEC) },
+        State { hovering: true },
+        State { drag: .Some(0.0) },
+        State { dragging_out: .Some("/tmp/a") },
+        State { screen_changed: true },
+    ]
+    for s in busy { assert !s.is_quiet(SEC) }
+    // Settings is a window of its own: the island rests behind it.
+    assert State { settings_open: true }.is_quiet(SEC)
+    // What moves by itself is not use of it: the stand-in moves that too.
+    let s = State {}
+    update(mut s, .StartTimer(300), Now {})
+    assert s.is_quiet(SEC)
+    assert State { media: playing() }.is_quiet(SEC)
+    assert State { agent_busy: true, agent_status: "Thinking…" }.is_quiet(SEC)
+}
+
+test "waiting without a window is cut short for what is due" {
+    let s = State {}
+    assert s.sleep_ms(2000, SEC) == 2000
+    s.trim_ns = SEC + 1_500_000_000
+    assert s.sleep_ms(2000, SEC) == 1500
+    // One that has passed wakes nothing.
+    assert s.sleep_ms(2000, 3 * SEC) == 2000
+}

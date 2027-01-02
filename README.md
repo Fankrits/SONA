@@ -56,10 +56,12 @@ Desktop only. AirDrop and installing updates from inside the app are macOS-only;
 |---|---|---|
 | macOS 15+ (Apple Silicon) | Anything macOS treats as Now Playing (including browsers) via [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) | Yes — MacBook with a camera notch running macOS 27, music in Zen Browser |
 | Linux (X11) | Any MPRIS player via `playerctl` (install it separately) | Yes — virtual X display with a real player (mpv); `.deb` and AppImage installed and launched on a clean Ubuntu 24.04, and every feature tried on the installed `.deb` |
-| Linux (Wayland) | Same as X11 | Not yet on a real compositor — SONA runs through XWayland, so the compositor has the last word on where it sits, and shortcuts go through the desktop's portal |
+| Linux (Wayland) | Same as X11 | Not on real hardware yet — tried under headless GNOME Shell, KWin, mutter and sway. SONA runs through XWayland, so the compositor has the last word on where it sits, and shortcuts go through the desktop's portal |
 | Windows 10/11 | Windows media controls via PowerShell | Not on real hardware yet — built for Windows and run under Wine; the media script was tested only against stand-in sessions, and Blood's Windows target is still experimental |
 
 **Linux notes**
+- On Linux, SONA closes the island's window while nobody is using it, even with Settings open, which gives back most of its memory. A plain copy of the closed island stands in until the pointer or a dragged file reaches it, a shortcut is pressed or what it shows changes, and the equalizer, the agent mark and a countdown keep moving in it. On X11, copying anything but an empty island needs a compositor. On macOS and Windows the window always stays.
+- The music helper starts only while a media player is open.
 - Rounded corners and shadows need a compositor. GNOME, KDE, and most desktops have one already; on a bare window manager, run something like `picom` or you'll get a black box behind the island.
 - Album art hosted on the web and update checks use `curl`.
 - The tray icon uses StatusNotifierItem, which KDE, Cinnamon, XFCE and Budgie show; GNOME needs the AppIndicator extension (Ubuntu includes it).
@@ -127,7 +129,7 @@ On Windows it runs on the real desktop, so use a CI machine or a throwaway VM, a
 .\packaging\windows\feature-test.ps1 -Setup (Get-Item dist\packages\*-setup.exe).FullName -Shots shots
 ```
 
-Linux builds also need Clang 19+ (the UI uses C23 `#embed`), a Vulkan driver, `wgpu-native` v29 in `/usr/local`, and dev headers for Wayland, XCB, xkbcommon, FreeType, HarfBuzz, and Fontconfig. [`packaging/linux/install-deps.sh`](packaging/linux/install-deps.sh) installs them on Ubuntu 22.04.
+Linux builds also need Clang 19+ (the UI uses C23 `#embed`), a Vulkan driver, `wgpu-native` v29 in `/usr/local`, and dev headers for Wayland, XCB, xkbcommon, FreeType, HarfBuzz, and Fontconfig. [`packaging/linux/install-deps.sh`](packaging/linux/install-deps.sh) installs them on Ubuntu 22.04. It builds `wgpu-native` from source with Rust (installed first if missing), which leaves the app about 4 MB lighter than the official download ([`build-wgpu.sh`](packaging/linux/build-wgpu.sh)).
 
 ## Releasing
 

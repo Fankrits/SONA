@@ -9,7 +9,8 @@ pub fn draw(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) 
     let open = s.presence.open
     let hovering = s.hovering
     let token = island.motion_token(s.settings.animation)
-    let t = v.spring("open", if open { 1.0 } else { 0.0 }, token)
+    // A window that has just come back draws closed first, so that it opens with the morph.
+    let t = v.spring("open", if open && !s.reopening { 1.0 } else { 0.0 }, token)
     let tall_t = v.spring("search-h", if s.is_tall() { 1.0 } else { 0.0 }, token)
     let agent_t = v.spring("agent-t", if s.is_agent_open() { 1.0 } else { 0.0 }, token)
     let sil = island.core.morph_panel(s.settings.shape, s.notch(), s.settings.corners, t, tall_t, agent_t)

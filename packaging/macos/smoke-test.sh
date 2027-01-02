@@ -63,6 +63,12 @@ expect_window() {
 
 expect_window 516 closed
 
+# What the app costs while idle: its footprint, Activity Monitor's "Memory", broken down by kind
+# of memory (window buffers are IOSurface, Metal's are IOAccelerator), and its helpers'.
+sudo -n vmmap --summary "$pid" 2>/dev/null || echo "could not read the app's memory footprint"
+ps -ax -o pid=,ppid=,rss=,comm= | awk -v app="$pid" \
+    '$2 == app || child[$2] { child[$1] = 1; print "helper: " $3 " kB " $4 }'
+
 pkill -x sona
 pkill -x fake-player
 echo "SONA shows the song and stays centred"

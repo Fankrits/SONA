@@ -16,6 +16,14 @@ pub fn text_clip(text: str) -> island.core.Clip { island.core.Clip { body: text.
 
 pub fn image_clip(path: str) -> island.core.Clip { island.core.Clip { body: path.clone(), image: true } }
 
+/// Names an entry by what it holds, which no other listed entry does, so that the list's buttons
+/// need not each keep a copy of it.
+pub fn Clip.key(c: island.core.Clip) -> u64 {
+    let hash = std.hash.Xxh64.new(if c.image { 1 } else { 0 })
+    hash.update(c.body)
+    hash.finish()
+}
+
 @derive(Eq, Show)
 pub struct Clips {
     pub pinned: Vec<island.core.Clip> = []
@@ -60,6 +68,17 @@ pub fn Clips.toggle_pin(mut c: island.core.Clips, clip: island.core.Clip) {
 pub fn Clips.remove(mut c: island.core.Clips, clip: island.core.Clip) {
     c.pinned = island.core.without(clip, c.pinned)
     c.recent = island.core.without(clip, c.recent)
+}
+
+/// The listed entry with that `key`, if it is still there.
+pub fn Clips.find(c: island.core.Clips, key: u64) -> Option<island.core.Clip> {
+    for i in 0..c.pinned.len() {
+        if c.pinned[i].key() == key { return .Some(c.pinned[i].clone()) }
+    }
+    for i in 0..c.recent.len() {
+        if c.recent[i].key() == key { return .Some(c.recent[i].clone()) }
+    }
+    .None
 }
 
 /// The files of the pictures in either list.

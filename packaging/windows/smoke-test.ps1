@@ -58,6 +58,22 @@ if (-not ($windows | Where-Object { $_.Top -eq 0 })) {
     throw 'SONA has no window at the top of the screen'
 }
 
+# What the app costs while idle: the private working set, Task Manager's "Memory", of it and of the
+# processes it started.
+try {
+    $processes = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process
+    $family = @($app.Id)
+    do {
+        $started = @($processes | Where-Object {
+            $family -contains $_.CreatingProcessID -and $family -notcontains $_.IDProcess })
+        $family += @($started | ForEach-Object { $_.IDProcess })
+    } while ($started)
+    $processes | Where-Object { $family -contains $_.IDProcess } |
+        ForEach-Object { Write-Host ('memory: {0:N1} MB {1}' -f ($_.WorkingSetPrivate / 1MB), $_.Name) }
+} catch {
+    Write-Warning "could not read the app's memory: $_"
+}
+
 # A build machine may have no desktop to capture, which is not the app's fault.
 try {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing

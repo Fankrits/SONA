@@ -115,6 +115,9 @@ priv fn file_search_command(query: str) -> std.sys.Command {
     cmd
 }
 
+/// A search is under way, and has to be looked in on.
+pub fn FileSearch.is_busy(fs: island.FileSearch) -> bool { fs.active is .Some(_) }
+
 /// Starts a fresh background file search for `query`, aborting any previous search.
 pub fn FileSearch.start(mut fs: island.FileSearch, query: str) needs { std.sys.Process } {
     let q = query.trim().clone()
@@ -144,13 +147,25 @@ pub fn FileSearch.start(mut fs: island.FileSearch, query: str) needs { std.sys.P
     }
 }
 
-/// Reads any newly arrived file paths without blocking. Returns `.Some(paths)` when new lines arrived.
+/// Reads any newly arrived file paths without blocking. Returns `.Some(paths)` when new lines
+/// arrived, and lets go of a search that has ended.
 pub fn FileSearch.poll(mut fs: island.FileSearch) -> Option<Vec<str>> needs { std.sys.Process } {
     let taken = std.mem.replace(mut fs.active, .None)
     match move taken {
         .None => .None
         .Some(child) => {
-            let n = child.read_stdout_within(mut fs.buffer, 0) ?? 0
+            // Nothing to read yet is an error; zero bytes is the end of the search.
+            let n: u64 = 0
+            match try child.read_stdout_within(mut fs.buffer, 0) {
+                .Ok(read) => {
+                    if read == 0 {
+                        child.abort()
+                        return .None
+                    }
+                    n = read
+                }
+                .Err(_) => {}
+            }
             let prev = std.mem.replace(mut fs.active, .Some(move child))
             match move prev {
                 .Some(c) => c.abort()

@@ -108,6 +108,12 @@ void sona_dbus_match(const char *rule) {
     dbus_connection_flush(bus);
 }
 
+void sona_dbus_unmatch(const char *rule) {
+    if (!bus) return;
+    dbus_bus_remove_match(bus, rule, NULL);
+    dbus_connection_flush(bus);
+}
+
 const char *sona_dbus_name(void) { return bus ? dbus_bus_get_unique_name(bus) : NULL; }
 
 void sona_dbus_send(DBusMessage *message) {

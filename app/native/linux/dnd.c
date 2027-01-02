@@ -80,23 +80,11 @@ static bool composited(void) {
     return yes;
 }
 
-static xcb_visualid_t argb_visual(void) {
-    xcb_depth_iterator_t depth = xcb_screen_allowed_depths_iterator(sona_x.screen);
-    for (; depth.rem; xcb_depth_next(&depth)) {
-        if (depth.data->depth != 32) continue;
-        xcb_visualtype_iterator_t visual = xcb_depth_visuals_iterator(depth.data);
-        for (; visual.rem; xcb_visualtype_next(&visual)) {
-            if (visual.data->_class == XCB_VISUAL_CLASS_TRUE_COLOR) return visual.data->visual_id;
-        }
-    }
-    return 0;
-}
-
 static xcb_window_t make_drop_window(void) {
     xcb_connection_t *c = sona_x.conn;
     xcb_window_t window = xcb_generate_id(c);
     uint32_t events = XCB_EVENT_MASK_PROPERTY_CHANGE;
-    xcb_visualid_t visual = composited() ? argb_visual() : 0;
+    xcb_visualid_t visual = composited() ? sona_x_argb_visual() : 0;
     if (visual) {
         xcb_colormap_t colormap = xcb_generate_id(c);
         xcb_create_colormap(c, XCB_COLORMAP_ALLOC_NONE, colormap, sona_x.root, visual);
@@ -174,7 +162,7 @@ static void watch_drag(void *ctx) {
 }
 
 static void show(void) {
-    if (in.up || !in.taking || out.active || !sona_window_island()) return;
+    if (in.up || !in.taking || out.active || !sona_window_shown()) return;
     if (!in.window) in.window = make_drop_window();
     place_drop_window();
     xcb_map_window(sona_x.conn, in.window);
@@ -189,8 +177,21 @@ void sona_dnd_moved(void) {
     if (in.up) place_drop_window();
 }
 
+// Other programs' drags wake the app only while something takes drops.
+static void watch_drags(bool on) {
+    if (!sona_x.conn || !sona_x.xfixes || !out.window) return;
+    uint32_t events = XCB_XFIXES_SELECTION_EVENT_MASK_SET_SELECTION_OWNER |
+                      XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_WINDOW_DESTROY |
+                      XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_CLIENT_CLOSE;
+    xcb_xfixes_select_selection_input(sona_x.conn, out.window, sona_atom("XdndSelection"), on ? events : 0);
+    xcb_flush(sona_x.conn);
+}
+
 void sona_accept_drops(uint32_t on) {
-    in.taking = on != 0;
+    if ((on != 0) != in.taking) {
+        in.taking = on != 0;
+        watch_drags(in.taking);
+    }
     if (!in.taking && sona_x.conn) hide();
 }
 
@@ -510,12 +511,6 @@ void sona_dnd_init(void) {
     uint32_t events = XCB_EVENT_MASK_PROPERTY_CHANGE;
     xcb_create_window(sona_x.conn, XCB_COPY_FROM_PARENT, out.window, sona_x.root, -1, -1, 1, 1, 0,
                       XCB_WINDOW_CLASS_INPUT_ONLY, XCB_COPY_FROM_PARENT, XCB_CW_EVENT_MASK, &events);
-    if (sona_x.xfixes) {
-        xcb_xfixes_select_selection_input(sona_x.conn, out.window, sona_atom("XdndSelection"),
-                                          XCB_XFIXES_SELECTION_EVENT_MASK_SET_SELECTION_OWNER |
-                                              XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_WINDOW_DESTROY |
-                                              XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_CLIENT_CLOSE);
-    }
 }
 
 void sona_dnd_event(const xcb_generic_event_t *event) {
