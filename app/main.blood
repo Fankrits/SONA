@@ -11,6 +11,8 @@ priv const CLIP_BYTES: u64 = 65536
 priv const LOOK_NS: u64 = 1000000000
 /// How often Linux and Windows read the display again, which can change under the island.
 priv const SCREEN_NS: u64 = 2000000000
+/// Between the tries at a window that couldn't be opened.
+priv const REOPEN_MS: i64 = 2000
 priv const WEBSITE: str = "https://github.com/Fankrits/SONA"
 priv const RELEASES: str = "https://github.com/Fankrits/SONA/releases"
 
@@ -333,7 +335,7 @@ priv fn run(
 ) -> u8
     needs {
         std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, ui.WindowHost, island.Pin, island.Desktop,
-        island.StandIn,
+        island.StandIn, std.sys.Clock,
     } {
     let runner = ui.app.Runner.open<island.Win, island.Msg>()
     defer runner.close()
@@ -733,6 +735,9 @@ priv fn run(
         }
         runner.set_idle_wait_ms(if rest.closed { 0 } else { wait })
         if rest.sleeps() { island.StandIn.wait(state.sleep_ms(wait, now).to_u32()) }
+        // Opening the window failed, as without a graphics driver. The runner then neither waits
+        // nor stops trying, and each try is costly.
+        if runner.has_open_error(island.Win.Island) { std.time.sleep(std.time.millis(REOPEN_MS)) }
     }
     stores.close(mut state)
     if runner.open_error_count() > 0 { 2 } else { 0 }
@@ -741,7 +746,7 @@ priv fn run(
 pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio,
-        ui.WindowHost, island.Pin, island.Desktop, island.StandIn,
+        ui.WindowHost, island.Pin, island.Desktop, island.StandIn, std.sys.Clock.Live,
     } {
         // A second launch, such as `sona --search` from a desktop shortcut, hands its command to
         // the running app and leaves. On macOS the system starts only one.
