@@ -214,6 +214,22 @@ bool sona_window_top(int width, int *x, int *y) {
     return true;
 }
 
+bool sona_window_copy(int width, int height, uint32_t *pixels) {
+    if (!sona_x.conn || !island.window || !sona_x.composited || width > island.width || height > island.height) {
+        return false;
+    }
+    xcb_get_image_reply_t *image = xcb_get_image_reply(
+        sona_x.conn,
+        xcb_get_image(sona_x.conn, XCB_IMAGE_FORMAT_Z_PIXMAP, island.window,
+                      (int16_t)((island.width - width) / 2), 0, (uint16_t)width, (uint16_t)height, ~0u),
+        NULL);
+    bool copied = image && image->depth == 32 && xcb_get_image_data_length(image) == width * height * 4;
+    if (copied) memcpy(pixels, xcb_get_image_data(image), (size_t)width * (size_t)height * 4);
+    free(image);
+    // A window not drawn into yet has nothing; the island's body is never see-through.
+    return copied && pixels[height / 2 * width + width / 2] >> 24 == 0xff;
+}
+
 bool sona_window_shown(void) { return island.window || sona_standin_up(); }
 
 void sona_window_report_pointer(void) {

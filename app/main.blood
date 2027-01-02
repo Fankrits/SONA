@@ -285,11 +285,24 @@ priv fn system_taken(settings: island.core.Settings) -> Vec<island.core.Shortcut
 }
 
 /// Puts the stand-in up where the window shows the closed island. False where it can't be.
-priv fn show_standin(s: island.State) -> bool needs { island.StandIn } {
-    let shape = island.core.closed(s.settings.shape, s.notch()).with_corners(s.settings.corners)
-    // Only the pill has a border.
-    let border: u32 = if s.settings.shape == .Pill { 0xFF00_0000 + island.BORDER.to_u32() * 0x01_0101 } else { 0 }
-    island.StandIn.show(shape.w, shape.h, shape.ear, shape.top, shape.bottom, border) == 1
+priv fn show_standin(face: island.Face) -> bool needs { island.StandIn } {
+    let border: u32 = if face.bordered { 0xFF00_0000 + island.BORDER.to_u32() * 0x01_0101 } else { 0 }
+    // A blank island it draws itself; any other it takes from the window.
+    let copy: u32 = if face.is_blank() { 0 } else { 1 }
+    let o = face.outline
+    island.StandIn.show(o.w, o.h, o.ear, o.top, o.bottom, border, copy) == 1
+}
+
+/// Moves the equalizer's bars on the stand-in, whose picture is otherwise still.
+priv fn move_bars(face: island.Face, scale: f32, now_ns: u64) needs { island.StandIn } {
+    let .Bars { ink, moving } = face.right else { return }
+    if !moving { return }
+    let (x, y) = island.core.equalizer_origin(face.outline, face.split)
+    let w = pixels(island.core.EQUALIZER_W, scale)
+    let h = pixels(island.core.EQUALIZER_H, scale)
+    let frame = island.core.equalizer_frame(w, h, scale, ink, now_ns)
+    let (left, top) = (pixels(x, scale), pixels(y, scale))
+    island.StandIn.paint(left.to_u32(), top.to_u32(), w.to_u32(), h.to_u32(), frame.view_of())
 }
 
 /// Takes up what was copied since the last turn. True when there was something.
@@ -380,9 +393,10 @@ priv fn run(
     let tray_drawn = false
     let quit = false
     // While the island is quiet its window closes (app/rest.blood), which must not end the app.
-    let can_rest = island.StandIn.supported() == 1
+    let stand_in = island.StandIn.supported()
+    let can_rest = stand_in > 0
     if can_rest { runner.set_quit_policy(.Explicit) }
-    let rest = island.Rest {}
+    let rest = island.Rest { copies: stand_in > 1 }
     // The first turns look in at once: the window and the display are not known yet.
     runner.set_idle_wait_ms(island.idle_wait_ms(island.Watch { starting: true }, os))
 
@@ -711,10 +725,11 @@ priv fn run(
             listening: features.is_listening() || acp.is_running() || (mac && state.settings.clipboard)
         }, os)
         if can_rest {
-            match rest.step(state, now) {
+            let face = state.face()
+            match rest.step(state, face, now) {
                 .Keep => {}
                 .Close => {
-                    if island.show_standin(state) {
+                    if island.show_standin(face) {
                         // The window's pictures go with it. Its scale is kept for the Settings window.
                         let scale = assets.scale
                         assets = island.Assets.new()
@@ -732,6 +747,7 @@ priv fn run(
                     runner.invalidate_all()
                 }
             }
+            if rest.closed { island.move_bars(face, assets.scale, now) }
         }
         runner.set_idle_wait_ms(if rest.closed { 0 } else { wait })
         if rest.sleeps() { island.StandIn.wait(state.sleep_ms(wait, now).to_u32()) }

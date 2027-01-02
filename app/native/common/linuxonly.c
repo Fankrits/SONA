@@ -4,14 +4,24 @@
 
 uint32_t sona_standin_supported(void) { return 0; }
 
-uint32_t sona_standin_show(float w, float h, float ear, float top, float bottom, uint32_t border) {
+uint32_t sona_standin_show(float w, float h, float ear, float top, float bottom, uint32_t border, uint32_t copy) {
     (void)w;
     (void)h;
     (void)ear;
     (void)top;
     (void)bottom;
     (void)border;
+    (void)copy;
     return 0;
+}
+
+void sona_standin_paint(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *rgba, size_t len) {
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+    (void)rgba;
+    (void)len;
 }
 
 void sona_standin_retire(void) {}

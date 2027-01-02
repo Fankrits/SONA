@@ -1,6 +1,8 @@
 // The island while Blood UI's window is closed (app/rest.blood): a window of our own in the
-// closed island's shape, which the X server draws without a GPU. The pointer coming onto it is
-// reported as hovering, and the app then brings the island's window back to take its place.
+// closed island's shape, which the X server draws without a GPU. It holds a blank island drawn
+// here, or the picture the island's window showed, which the app may paint what moves on. The
+// pointer coming onto it is reported as hovering, and the app then brings the island's window
+// back to take its place.
 //
 // X11 only: on a Wayland session the island's window stays managed, which this could not copy.
 #include "linux.h"
@@ -16,6 +18,7 @@
 
 static struct {
     xcb_window_t window;      // made once, mapped while it stands in
+    xcb_gcontext_t gc;        // for painting into it
     bool up;
     int x, y, width, height;  // in root pixels
     bool hovered;             // the app was told the pointer is on it
@@ -113,15 +116,23 @@ static void make_window(xcb_visualid_t visual) {
     xcb_atom_t type = sona_atom("_NET_WM_WINDOW_TYPE_NOTIFICATION"); // as the island's window
     xcb_change_property(c, XCB_PROP_MODE_REPLACE, standin.window, sona_atom("_NET_WM_WINDOW_TYPE"), XCB_ATOM_ATOM,
                         32, 1, &type);
+    standin.gc = xcb_generate_id(c);
+    xcb_create_gc(c, standin.gc, standin.window, 0, NULL);
 }
 
-// Gives the window its picture, which the server repaints it from by itself.
-static bool show_picture(const Shape *s, uint32_t colour) {
+// Gives the window its picture, which the server repaints it from by itself: the island's
+// window's with `copy`, else a blank island.
+static bool show_picture(const Shape *s, uint32_t colour, bool copy) {
     xcb_connection_t *c = sona_x.conn;
     xcb_visualid_t visual = sona_x.composited ? sona_x_argb_visual() : 0;
     uint32_t *pixels = malloc((size_t)s->width * (size_t)s->height * sizeof *pixels);
     if (!pixels) return false;
-    paint(s, colour, visual != 0, pixels);
+    if (!copy) {
+        paint(s, colour, visual != 0, pixels);
+    } else if (!visual || !sona_window_copy(s->width, s->height, pixels)) {
+        free(pixels);
+        return false;
+    }
     if (!standin.window) make_window(visual);
     uint8_t depth = visual ? 32 : sona_x.screen->root_depth;
     xcb_pixmap_t picture = xcb_generate_id(c);
@@ -166,10 +177,11 @@ static void take_down(void) {
 }
 
 uint32_t sona_standin_supported(void) {
-    return sona_x.conn && !sona_x.wayland && sona_x.shape && sona_loop_open() >= 0;
+    if (!sona_x.conn || sona_x.wayland || !sona_x.shape || sona_loop_open() < 0) return 0;
+    return sona_x.composited && sona_x_argb_visual() ? 2 : 1;
 }
 
-uint32_t sona_standin_show(float w, float h, float ear, float top, float bottom, uint32_t border) {
+uint32_t sona_standin_show(float w, float h, float ear, float top, float bottom, uint32_t border, uint32_t copy) {
     if (!sona_standin_supported()) return 0;
     take_down();
     float k = sona_x.scale;
@@ -178,7 +190,7 @@ uint32_t sona_standin_show(float w, float h, float ear, float top, float bottom,
                 border ? k : 0 };
     int x, y;
     if (s.width <= 0 || s.height <= 0 || !sona_window_top(s.width, &x, &y)) return 0;
-    if (!show_picture(&s, border)) return 0;
+    if (!show_picture(&s, border, copy != 0)) return 0;
     xcb_connection_t *c = sona_x.conn;
     uint32_t place[] = { (uint32_t)x, (uint32_t)y, (uint32_t)s.width, (uint32_t)s.height, XCB_STACK_MODE_ABOVE };
     xcb_configure_window(c, standin.window,
@@ -197,6 +209,22 @@ uint32_t sona_standin_show(float w, float h, float ear, float top, float bottom,
     sona_dnd_moved(); // a drag under way elsewhere keeps its drop window above this one
     xcb_flush(c);
     return 1;
+}
+
+void sona_standin_paint(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *rgba, size_t len) {
+    // Only a picture copied from the window has anything that moves, and it is 32 bits deep.
+    if (!standin.up || !sona_x.composited || w > (uint32_t)standin.width || h > (uint32_t)standin.height ||
+        len != (size_t)w * h * 4) return;
+    uint32_t *pixels = malloc(len);
+    if (!pixels) return;
+    for (size_t i = 0; i < (size_t)w * h; i++) {
+        const uint8_t *p = rgba + 4 * i;
+        pixels[i] = 0xff000000u | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+    }
+    xcb_put_image(sona_x.conn, XCB_IMAGE_FORMAT_Z_PIXMAP, standin.window, standin.gc, (uint16_t)w, (uint16_t)h,
+                  (int16_t)x, (int16_t)y, 0, 32, (uint32_t)len, (const uint8_t *)pixels);
+    free(pixels);
+    xcb_flush(sona_x.conn);
 }
 
 // ---- While it is up ----

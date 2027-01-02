@@ -203,6 +203,28 @@ test "equalizer bars stay within bounds and move" {
     }
 }
 
+test "the painted bars stand where the canvas draws them, over opaque black" {
+    let frame = equalizer_frame(18, 14, 1.0, Rgb { r: 200, g: 100, b: 0 }, 0)
+    assert frame.len() == 18 * 14 * 4
+    // Every bar reaches past the middle row: its column there has the full colour.
+    for bar in 0..EQUALIZER_BARS {
+        let (across, _) = bar_place(bar, BAR_LOW)
+        let at = (7 * 18 + across.to_u64()) * 4
+        assert frame[at] == 200 && frame[at + 1] == 100 && frame[at + 2] == 0
+    }
+    // Between the bars and in the corners there is only black.
+    assert frame[(7 * 18 + 4) * 4] == 0 && frame[0] == 0
+    for i in 0..18 * 14 { assert frame[i * 4 + 3] == 255 }
+}
+
+test "the equalizer ends the closed island, in the middle of its height" {
+    let (pill_x, pill_y) = equalizer_origin(CLOSED_PILL, false)
+    assert pill_x == 170.0 && pill_y == 10.0
+    // The ears stand before the body.
+    let (notch_x, notch_y) = equalizer_origin(CLOSED_NOTCH, false)
+    assert notch_x == 176.0 && notch_y == 9.0
+}
+
 test "a wide cover is cropped to its middle square" {
     // 4 by 2 pixels, each pixel's red channel holding its index.
     let wide: Vec<u8> = []

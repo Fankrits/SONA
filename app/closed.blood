@@ -1,0 +1,83 @@
+/// What the closed island shows. The view draws from it (view/collapsed.blood), and while it
+/// stays the same the window can close, with a copy of it standing in (rest.blood). So whatever
+/// is added to the closed island belongs here.
+namespace island
+
+/// At the left end.
+@derive(Eq, Show)
+pub enum LeftFace {
+    Blank
+    /// The cover, which is the one loaded for this file and title, its corners at this radius.
+    Cover { art: str, title: str, radius: f32 }
+    Glyph(island.Icon)
+}
+
+/// At the right end.
+@derive(Eq, Show)
+pub enum RightFace {
+    Blank
+    /// The agent mark, which moves.
+    Mark
+    /// The countdown's figure, with the timer's icon before it where the left has the cover.
+    Countdown { text: str, icon: Option<island.Icon> }
+    /// The equalizer, whose bars rest low or move.
+    Bars { ink: island.core.Rgb, moving: bool }
+}
+
+@derive(Eq, Show)
+pub struct Face {
+    /// The closed island's outline.
+    pub outline: island.core.Silhouette
+    /// A pill has a border around it.
+    pub bordered: bool
+    /// A camera notch hides the middle.
+    pub split: bool
+    pub left: island.LeftFace
+    pub right: island.RightFace
+}
+
+/// Nothing is on the island but its outline.
+pub fn Face.is_blank(f: island.Face) -> bool { f.left is .Blank && f.right is .Blank }
+
+/// The equalizer's bars move while a track plays, unless they are set to stay still.
+pub fn State.equalizer_moves(s: island.State) -> bool {
+    s.settings.equalizer && s.media.playback == .Playing
+}
+
+/// What the closed island shows now: the cover and equalizer while music plays, the countdown
+/// while a timer runs, the agent mark in the equalizer's place while the agent works, and nothing
+/// otherwise.
+pub fn State.face(s: island.State) -> island.Face {
+    let music = s.shows_music()
+    let timing = !(s.timer.phase is .Idle)
+    let split = island.core.hides_center(s.settings.shape, s.cutout)
+    let icon: island.Icon = if s.timer.phase is .Done { .Bell } else { .Timer }
+    let covered = music && s.settings.closed_art
+    let left: island.LeftFace = if covered {
+        let radius = island.core.cover_radius(s.settings.cover_shape, island.COVER_SMALL, 5.0)
+        .Cover { art: s.media.art.clone(), title: s.media.title.clone(), radius }
+    } else if timing {
+        .Glyph(icon)
+    } else {
+        .Blank
+    }
+    // A countdown keeps its place, unless the agent is waiting for an answer.
+    let right: island.RightFace = if s.shows_mark() {
+        .Mark
+    } else if timing {
+        // A wing beside the camera notch has room for the countdown alone.
+        let beside: Option<island.Icon> = if covered && !split { .Some(icon) } else { .None }
+        .Countdown { text: island.core.countdown_text(s.timer.remaining_ns(s.now.mono_ns)), icon: beside }
+    } else if music && s.settings.closed_equalizer {
+        .Bars { ink: island.core.look(s.settings, s.palette).accent, moving: s.equalizer_moves() }
+    } else {
+        .Blank
+    }
+    island.Face {
+        outline: island.core.closed(s.settings.shape, s.notch()).with_corners(s.settings.corners)
+        bordered: s.settings.shape == .Pill
+        split
+        left
+        right
+    }
+}

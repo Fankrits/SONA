@@ -568,7 +568,7 @@ pub fn State.shows_mark(s: island.State) -> bool {
 /// The closed island's equalizer is moving.
 pub fn State.bars_dancing(s: island.State) -> bool {
     !s.presence.open && s.shows_music() && !s.shows_mark() && s.timer.phase is .Idle
-        && s.settings.closed_equalizer && s.settings.equalizer && s.media.playback == .Playing
+        && s.settings.closed_equalizer && s.equalizer_moves()
 }
 
 /// The files a thumbnail is drawn for: only what switched-on features show.

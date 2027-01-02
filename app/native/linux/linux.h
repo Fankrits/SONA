@@ -64,6 +64,9 @@ void sona_window_event(const xcb_generic_event_t *event);
 void sona_window_take_focus(void); // gives the island the keyboard, and waits for it
 // Where a shape `width` pixels wide sits at the top of the island's window, as its hit box does.
 bool sona_window_top(int width, int *x, int *y);
+// The picture the window shows there, `width` by `height` BGRA pixels, see-through around the
+// island. False without a compositor, which is what keeps a window's picture however it is covered.
+bool sona_window_copy(int width, int height, uint32_t *pixels);
 bool sona_window_viewable(void); // the island's window is on screen
 bool sona_window_shown(void);    // the island is there: its window, or the stand-in for it
 bool sona_window_pointer_over(void); // the pointer is on the island

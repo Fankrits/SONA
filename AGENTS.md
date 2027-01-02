@@ -51,10 +51,13 @@ The login item and the updater work only in the packaged `.app`.
   loads its pictures in `Assets.follow`, adds a wake in `app/schedule.blood` only for what is on
   screen or running, and subscribes to system events only while it is on. One that holds memory is
   listed in `app/trim.blood`, so that the memory goes back to the system when it is switched.
-- On X11 the island's window is closed while it shows nothing (`app/rest.blood`). Whatever shows on
-  the closed island, or needs the window while it is closed, counts in `State.is_quiet`. A change to
-  how the closed island is drawn also goes in the stand-in (`app/native/linux/standin.c`). A window
-  that comes back is new: it has no pictures yet, and has heard nothing of the pointer.
+- On X11 the island's window is closed while nobody uses it (`app/rest.blood`), and a stand-in shows
+  a copy of it. Whatever shows on the closed island is part of its `Face` (`app/closed.blood`): a
+  change of the face brings the window back. What moves on its own counts in `State.is_quiet`, unless
+  the stand-in moves it too, as it does the equalizer's bars. A change to how a blank island is drawn
+  also goes in `app/native/linux/standin.c`, and one to the bars in `equalizer_frame`
+  (`core/visual.blood`). A window that comes back is new: it has no pictures yet, and has heard
+  nothing of the pointer.
 - On Linux the media helper runs only while a media player is on the session bus
   (`app/native/linux/players.c`). The feature test puts a stand-in there when it gives `player.json`.
 - An icon that `Art.draws` (`app/assets.blood`) gives to one feature is blank while that feature is

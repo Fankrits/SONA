@@ -1,9 +1,12 @@
-"""Resting: with nothing to show the island's window closes, which frees what the GPU held, and a
-plain copy stands in until the island is wanted. Only X11 has the copy."""
+"""Resting: while nobody uses the island its window closes, which frees what the GPU held, and a
+copy of the closed island stands in until the island is wanted or what it shows changes. Only X11
+has the copy."""
 from harness import png, wait
 from harness.music import RED, is_colour, track
 
 NAME = "resting"
+GREEN = (16, 200, 64)
+BARS = (60, 5, 96, 27)  # the closed equalizer
 
 
 def run(t):
@@ -13,6 +16,7 @@ def run(t):
     pointer(t)
     reached(t)
     music(t)
+    countdown(t)
     tray(t)
 
 
@@ -88,13 +92,50 @@ def held_over_rest(t, app, first):
 
 
 def music(t):
-    island = t.island
+    island, desk = t.island, t.desk
     app = t.app()
-    cover = png.solid(app.work / "local.png", RED)
+    cover = png.solid(app.work / "local.png", RED).as_uri()
     rested = rests(t)
-    app.give("player.json", track(cover.as_uri()))
+    app.give("player.json", track(cover))
     t.check("a track that starts playing brings it back, with its cover",
             rested and wait.until(lambda: is_colour(island.pixel("closed-art"), RED)), island.pixel("closed-art"))
+
+    rested = rests(t)
+    bars = island.region(*BARS)
+    t.check("while it plays the island rests too, showing the cover and moving the equalizer",
+            rested and is_colour(island.pixel("closed-art"), RED)
+            and wait.until(lambda: island.region(*BARS) != bars))
+
+    other = png.solid(app.work / "next.png", GREEN).as_uri()
+    app.give("player.json", track(other, title="Next"))
+    t.check("another track brings it back, with that one's cover",
+            wait.until(lambda: is_colour(island.pixel("closed-art"), GREEN)), island.pixel("closed-art"))
+
+    app.give("player.json", track(other, title="Next", status="paused"))
+    wait.settle(1.5)
+    shown = island.region(-106, 0, 106, 32)
+    rested = rests(t)
+    wait.settle(0.5)
+    t.check("a paused track rests as it was drawn", rested and island.region(-106, 0, 106, 32) == shown)
+    desk.move(island.centre, 12)
+    t.check("and the pointer on the copy opens it", wait.until(island.is_open))
+    island.close()
+
+
+def countdown(t):
+    """A paused countdown rests; a running one keeps the window, which draws its seconds."""
+    island = t.island
+    t.app()
+    island.tab("timer")
+    island.click("timer-start")
+    island.close()
+    t.check("a running countdown keeps the window", not rests(t))
+    island.tab("timer")
+    island.click("timer-pause")
+    island.close()
+    wait.settle(1.0)
+    shown = island.region(-106, 0, 106, 32)
+    t.check("a paused one rests with its figure", rests(t) and island.region(-106, 0, 106, 32) == shown)
 
 
 def tray(t):

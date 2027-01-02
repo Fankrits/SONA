@@ -42,13 +42,16 @@ void sona_pin_top(float inset);
 void sona_set_hit_rect(float w, float h, uint32_t flags);
 void sona_set_key_window(uint32_t on);
 
-// The closed island drawn without a GPU, which stands in while its window is closed (app/rest.blood).
-// `supported` says whether this system has one. `show` draws it where the window shows the island,
-// shaped by its size, ear and corner radii in points and its 1-point border (0xAARRGGBB, 0 for
-// none), and returns 1 when it is up. `retire` takes it down once the window is back, and `wait`
-// waits for the system while there is no window.
+// The closed island without a GPU, which stands in while its window is closed (app/rest.blood).
+// `supported` is 0 where this system has none, 1 where it can draw a blank island, and 2 where it
+// can also copy what the window shows. `show` puts it where the window shows the island, shaped by
+// its size, ear and corner radii in points and its 1-point border (0xAARRGGBB, 0 for none): the
+// window's picture with `copy`, else a blank island. It returns 1 when it is up. `paint` puts
+// opaque RGBA pixels on it at (x, y) of it, `retire` takes it down once the window is back, and
+// `wait` waits for the system while there is no window.
 uint32_t sona_standin_supported(void);
-uint32_t sona_standin_show(float w, float h, float ear, float top, float bottom, uint32_t border);
+uint32_t sona_standin_show(float w, float h, float ear, float top, float bottom, uint32_t border, uint32_t copy);
+void sona_standin_paint(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *rgba, size_t len);
 void sona_standin_retire(void);
 void sona_standin_wait(uint32_t ms);
 
