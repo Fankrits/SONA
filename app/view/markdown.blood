@@ -204,7 +204,6 @@ priv fn parse_md_nodes(src: str) -> (Vec<island.view.MdNode>, Vec<island.view.Md
 priv fn markdown_message(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>, index: u64, src: str, is_last: bool) {
     let (nodes, sources) = parse_md_nodes(src)
     let row_st = v.style(ui.Style {
-        hover_bg: .Some(island.gray(0x0b))
         radius: 8.0
     })
     v.col("msg-${index}", ui.Box { w: .Fill, gap: 4.0, style: row_st }) { mut v =>

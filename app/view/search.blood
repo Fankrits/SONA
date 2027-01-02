@@ -132,18 +132,18 @@ priv fn search(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg
 
 /// Single clean capsule search bar with a borderless input inside (no double focus box).
 priv fn search_bar(s: island.State, assets: island.Assets, mut v: ui.View<island.Msg>) {
-    let bar_fill = island.gray(0x0b)
     let bar = v.style(ui.Style {
-        bg: .Some(bar_fill)
+        bg: .Some(island.wash(island.WASH))
         border: .Some(island.gray(0x2c))
         border_w: 1.0
         corners: .Capsule
         pad: ui.Insets { left: 16.0, top: 0.0, right: 10.0, bottom: 0.0 }
     })
+    let clear = island.wash(0.0)
     let input_style = v.style(ui.Style {
-        bg: .Some(bar_fill)
-        hover_bg: .Some(bar_fill)
-        pressed_bg: .Some(bar_fill)
+        bg: .Some(clear)
+        hover_bg: .Some(clear)
+        pressed_bg: .Some(clear)
         border_w: 0.0
         color: .Some(island.gray(island.BRIGHT))
         font: ui.Font.sized(15.0, ui.FACE_MEDIUM)
@@ -181,7 +181,7 @@ priv fn search_empty(s: island.State, assets: island.Assets, mut v: ui.View<isla
         "Type to search apps, files, or the web"
     }
     let card = v.style(ui.Style {
-        bg: .Some(island.gray(0x0b))
+        bg: .Some(island.wash(island.WASH))
         border: .Some(island.gray(0x22))
         border_w: 1.0
         radius: 18.0
@@ -209,7 +209,7 @@ priv fn search_results(s: island.State, assets: island.Assets, mut v: ui.View<is
         search_scroll_start(count, s.search_selected, !ask_highlighted, viewport_h)
     }
     let card = v.style(ui.Style {
-        bg: .Some(island.gray(0x0b))
+        bg: .Some(island.wash(island.WASH))
         border: .Some(island.gray(0x26))
         border_w: SEARCH_CARD_BORDER
         radius: 18.0

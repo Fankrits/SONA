@@ -5,7 +5,7 @@ namespace island.view
 /// full where the list around it does the scrolling (`scroll_h` 0).
 priv fn diff_view(mut v: ui.View<island.Msg>, key: str, diff: str, scroll_h: f32) {
     let frame = v.style(ui.Style {
-        bg: .Some(island.gray(0x0c))
+        bg: .Some(island.wash(island.WASH))
         border: .Some(island.gray(0x26))
         border_w: 1.0
         radius: 8.0
